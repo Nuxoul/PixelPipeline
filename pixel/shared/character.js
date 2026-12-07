@@ -39,7 +39,7 @@ export const MIRROR_OF = { left: "right", up_left: "up_right", down_left: "down_
 
 // action prompts name the key poses in order: image models follow a pose list much better than "a walk cycle"
 export const DEFAULT_ACTIONS = [
-  { id: "walk", name: "移动", frames: 6, fps: 10, loop: true, prompt: "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame" },
+  { id: "walk", name: "移动", frames: 4, fps: 7, loop: true, steps: true, prompt: "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame" },
   { id: "attack", name: "攻击", frames: 6, fps: 12, loop: false, prompt: "a melee weapon attack. Poses in order: ready stance, wind-up (weapon pulled far back, body twisted), fast swing, impact (weapon fully extended forward, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion" },
   { id: "death", name: "死亡", frames: 6, fps: 10, loop: false, prompt: "a death animation. Poses in order: hit reaction (head and body knocked back), stagger, knees buckle, falling toward the ground, landing on the ground, lying flat and still on the ground" },
   { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
@@ -59,6 +59,11 @@ export const DEFAULT_PROMPTS = {
     "Each view is turned to its own angle (do not repeat the reference angle); same size (about {height} art pixels tall), same proportions, same outfit and colors, full body, feet on the same baseline. " +
     "Evenly spaced with clear empty gaps between the views. Large hard square pixels, all the same size, no anti-aliasing, no blur, limited palette like the reference. " +
     "No glow, no aura. {bg} No text, no labels, no grid lines, no shadows. {note}",
+  step:
+    "{view}. Pixel art game sprite of ONE character: exactly the same character as the reference picture, the same view as the reference — same head, hair, face, outfit, armor, colors, " +
+    "proportions and pixel size, about {height} art pixels tall. Only the legs (and a little the arms) change. One step of a walk cycle: {legs} " +
+    "Whole body visible, centered, alone in the picture with empty space around it. " +
+    "Large hard square pixels, all the same size, no anti-aliasing, no blur, no motion blur. No glow, no aura, no light effects. {bg} No text, no shadow, no extra characters. {note}",
   strip:
     "Pixel art sprite sheet: {direction}. Animation: {action}. Same character as the reference picture: same outfit, colors and pixel size, and exactly the same proportions " +
     "(head size, body width, about {height} art pixels tall); do not make it more chibi or bulkier. " +
@@ -503,6 +508,116 @@ export function processStrip(raw, W, H, opts = {}) {
     warnings,
     palette: [...used]
   };
+}
+
+// ─── walking by steps (站立 + 两步) ─────────────────────────────────────────────
+// Image models can't keep one character steady over a whole sheet of poses, but they draw ONE step from the
+// standing picture well. A walk is then: step A, stand, step B, stand (the stand frame is the direction picture
+// itself). Each step comes back at the standing picture's scale with the standing head pasted on, so the head and
+// armour never change; the body goes one pixel down on the steps.
+
+export const STEP_FRAMES = 4;
+/** actions made by steps: the ones that say so; "walk" when nothing is set (work saved before steps existed) */
+export const isStepsAction = a => Boolean(a && (a.steps ?? a.id === "walk"));
+
+const STEP_FACING = { right: "RIGHT", left: "LEFT", down_right: "bottom-right", down_left: "bottom-left", up_right: "top-right", up_left: "top-left" };
+const stepFront = side => `the character's ${side} leg (on the viewer's ${side === "LEFT" ? "RIGHT" : "LEFT"} side of the picture) is stepping forward toward the viewer — ` +
+  "its foot is planted LOWER in the picture with the knee slightly bent; the other leg is behind with its heel lifted, so that foot is drawn HIGHER and partly hidden. " +
+  "The two legs are clearly separate and at clearly different heights. The arms swing slightly, opposite to the legs.";
+const stepBack = side => `walking away from the viewer: the character's ${side} leg (on the viewer's ${side} side of the picture, since we see the back) is stepping forward, away from us — ` +
+  "its foot is drawn HIGHER in the picture and partly hidden; the other leg is behind, closer to us, with its heel lifted and the sole showing, its foot drawn LOWER. " +
+  "The two legs are clearly separate and at clearly different heights. The arms swing slightly, opposite to the legs.";
+const stepSide = (facing, near) => `walking toward the ${facing}, contact pose: the ${near ? "NEAR" : "FAR"} leg (${near ? "closer to the viewer" : "further from the viewer, partly hidden"}) ` +
+  `is stretched FORWARD toward the ${facing} with its heel touching the ground, the ${near ? "FAR" : "NEAR"} leg is stretched BACK with only its toes touching the ground — ` +
+  `the legs form a clear upside-down V with a wide gap between the feet. The ${near ? "near" : "far"} arm swings back, the other arm swings forward.`;
+
+/** the two steps of a direction: what the legs do (English, for the {legs} slot of the step prompt) */
+export function stepLegs(d) {
+  if (d === "down") return [stepFront("LEFT"), stepFront("RIGHT")];
+  if (d === "up") return [stepBack("LEFT"), stepBack("RIGHT")];
+  const f = STEP_FACING[d] || "RIGHT";
+  return [stepSide(f, true), stepSide(f, false)];
+}
+
+const opaqueAt = (f, x, y) => x >= 0 && y >= 0 && x < f.w && y < f.h && f.rgba[(y * f.w + x) * 4 + 3] >= 128;
+/** share of differing pixels between rows y0..y1 of A and B placed so that A (x, y) ↔ B (x − ox, y − oy) */
+function rowsMismatch(A, B, ox, oy, y0, y1) {
+  let bad = 0, n = 0;
+  for (let y = y0; y < y1; y++) for (let x = -6; x < A.w + 6; x++) {
+    const a = opaqueAt(A, x, y), b = opaqueAt(B, x - ox, y - oy);
+    if (!a && !b) continue;
+    n++;
+    if (a !== b) { bad++; continue; }
+    const i = (y * A.w + x) * 4, j = ((y - oy) * B.w + x - ox) * 4;
+    bad += Math.min(1, (Math.abs(A.rgba[i] - B.rgba[j]) + Math.abs(A.rgba[i + 1] - B.rgba[j + 1]) + Math.abs(A.rgba[i + 2] - B.rgba[j + 2])) / 150);
+  }
+  return n ? bad / n : 1;
+}
+/** where B's upper body lines up with A's (tops and anchors first, then ± r pixels) */
+function upperOffset(A, B, rows, r = 3) {
+  let best = { e: 2, ox: A.ax - B.ax, oy: 0 };
+  const ox0 = A.ax - B.ax;
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const e = rowsMismatch(A, B, ox0 + dx, dy, 0, rows);
+    if (e < best.e) best = { e, ox: ox0 + dx, oy: dy };
+  }
+  return best;
+}
+
+/**
+ * One walking step from its own AI picture (raw W×H), fitted to the standing frame `stand`:
+ * cleaned at a pixel size that gives the upper body the standing frame's size, the standing head pasted on
+ * (lock), anchored so the head stays where it is in the standing frame, `bob` pixels lower.
+ * opts: palette / colors (as processStrip), lock (default true), bob (default 1).
+ * Returns { frame, warnings, scale, seam, match } (match: 0 = upper body identical … 1 = nothing alike).
+ */
+export function stepFrame(raw, W, H, stand, opts = {}) {
+  const { lock = true, bob = 1 } = opts;
+  const base = { count: 1, rows: 1, cols: 1, palette: opts.palette, colors: opts.colors ?? (opts.palette ? 0 : 16), matchHeight: false };
+  const rows = Math.max(4, Math.round((stand.by + 1) * 0.45));
+  let r = processStrip(raw, W, H, base);
+  let B = r.frames[0];
+  if (!B || B.w < 2) throw new Error("图里没找到人物");
+  // the AI draws at its own size: measure it on the upper body (the legs move, the head doesn't)
+  let best = { e: 2, s: 1 };
+  for (let s = 0.8; s <= 1.261; s += 0.02) {
+    const o = upperOffset(stand, scaleFrame(B, 1 / s), rows);
+    if (o.e < best.e - 1e-9) best = { ...o, s };
+  }
+  if (Math.abs(best.s - 1) > 0.03 && r.grid.pitchX > 0) {
+    r = processStrip(raw, W, H, { ...base, pixelSize: r.grid.pitchX * best.s });
+    B = r.frames[0];
+  }
+  const o = upperOffset(stand, B, rows, 4);
+  const warnings = [...r.warnings];
+  if (o.e > 0.35) warnings.push("这一步和方向图差得比较多（头或身体不太像），可以重做这一格");
+  const pad = 16, CW = B.w + pad * 2, CH = B.h + pad * 2, out = new Uint8ClampedArray(CW * CH * 4);
+  for (let y = 0; y < B.h; y++) out.set(B.rgba.subarray(y * B.w * 4, (y + 1) * B.w * 4), ((y + pad) * CW + pad) * 4);
+  let seam = 0;
+  if (lock) {
+    // cut where the two pictures agree most, between 30 % and 50 % of the height (around the neck / shoulders)
+    let be = 2;
+    for (let c = Math.round((stand.by + 1) * 0.3); c <= Math.round((stand.by + 1) * 0.5); c++) {
+      const e = rowsMismatch(stand, B, o.ox, o.oy, c, c + 1);
+      if (e < be) { be = e; seam = c; }
+    }
+    for (let y = 0; y < Math.min(CH, seam - o.oy + pad); y++) out.fill(0, y * CW * 4, (y + 1) * CW * 4);
+    for (let y = 0; y < seam; y++) for (let x = 0; x < stand.w; x++) {
+      const tx = x - o.ox + pad, ty = y - o.oy + pad, s = (y * stand.w + x) * 4;
+      if (tx < 0 || ty < 0 || tx >= CW || ty >= CH || stand.rgba[s + 3] < 128) continue;
+      out.set(stand.rgba.subarray(s, s + 4), (ty * CW + tx) * 4);
+    }
+  }
+  const b = contentBounds(out, CW, CH);
+  if (!b) throw new Error("图里没找到人物");
+  const c = crop(out, CW, CH, b);
+  const frame = { rgba: c.rgba, w: c.w, h: c.h, ax: stand.ax - o.ox + pad - b.x, by: stand.by - o.oy + pad - bob - b.y };
+  return { frame, warnings, scale: best.s, seam, match: o.e };
+}
+
+/** the walk: step A, stand, step B, stand */
+export function stepCycle(a, b, stand) {
+  return [a, cloneFrame(stand), b, cloneFrame(stand)];
 }
 
 /** Colours used by a picture (hex list) — the character's palette. */

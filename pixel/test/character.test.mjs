@@ -1,7 +1,8 @@
 // node pixel/test/character.test.mjs — character strip helpers on synthetic "AI" strips
 import { gridFor, sizeForGrid, evenHeights, frameFromRegion,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
-  directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX
+  directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX,
+  stepFrame, stepCycle, stepLegs, isStepsAction, resizeNearest, DIRECTIONS
 } from "../shared/character.js";
 
 let fails = 0;
@@ -179,6 +180,59 @@ check(JSON.stringify(directionsToGenerate(DIRECTION_SETS[4], true)) === JSON.str
 check(directionsToGenerate(DIRECTION_SETS[8], true).length === 5, "8 方向开镜像：只生成 5 个");
 const pr = buildPrompt(DEFAULT_PROMPTS.strip, { count: 6, action: "a walking cycle", direction: "facing right", bg: "magenta", note: "" });
 check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 frames）");
+
+// 8. walking by steps: one AI step → standing scale, standing head pasted on, body one pixel down
+{
+  const SK = [240, 200, 160], HAIR = [90, 60, 40], EYE = [20, 20, 120], BLUE = [30, 160, 220], DK = [40, 30, 50];
+  // stand: 16×32 art pixels — hair, face with eyes, torso, two legs apart
+  const figure = (legs, eyeX = 6) => {
+    const W = 16, H = 34, img = new Uint8ClampedArray(W * H * 4);
+    const put = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) img.set([...c, 255], (y * W + x) * 4); };
+    for (let y = 0; y < 2; y++) for (let x = 4; x < 12; x++) put(x, y, HAIR);
+    for (let y = 2; y < 8; y++) for (let x = 4; x < 12; x++) put(x, y, SK);
+    put(eyeX, 4, EYE); put(eyeX + 3, 4, EYE);
+    for (let y = 8; y < 20; y++) for (let x = 3; x < 13; x++) put(x, y, BLUE);
+    legs(put);
+    return frameFromRegion(img, W, H);
+  };
+  const standLegs = put => { for (let y = 20; y < 32; y++) for (let x = 0; x < 3; x++) { put(4 + x, y, DK); put(9 + x, y, DK); } };
+  // step: left leg (viewer's right) 2 lower, the other leg shorter; the AI also moved an eye
+  const stepLegs2 = put => { for (let y = 20; y < 34; y++) for (let x = 0; x < 3; x++) put(9 + x, y, DK); for (let y = 20; y < 29; y++) for (let x = 0; x < 3; x++) put(4 + x, y, DK); };
+  const stand = figure(standLegs);
+  const stepArt = figure(stepLegs2, 5);
+  // the AI drew it 1.1× bigger (more art pixels), each art pixel 20 picture pixels, with colour noise
+  const big = resizeNearest(stepArt.rgba, stepArt.w, stepArt.h, 1.1);
+  const P = 20, M = 40, RW = big.w * P + M * 2, RH = big.h * P + M * 2, raw = new Uint8ClampedArray(RW * RH * 4), rnd = rng(7);
+  for (let y = 0; y < big.h * P; y++) for (let x = 0; x < big.w * P; x++) {
+    const s = (Math.floor(y / P) * big.w + Math.floor(x / P)) * 4;
+    if (big.rgba[s + 3] < 128) continue;
+    const d = ((y + M) * RW + x + M) * 4;
+    for (let k = 0; k < 3; k++) raw[d + k] = big.rgba[s + k] + Math.round((rnd() - 0.5) * 10);
+    raw[d + 3] = 255;
+  }
+  const r = stepFrame(raw, RW, RH, stand, { colors: 8 });
+  check(r.scale > 1.05 && r.scale < 1.15, `迈步：量出 AI 画大了 ${r.scale.toFixed(2)} 倍（应约 1.1）`);
+  const cv = canvasFor([stand, r.frame], 2), A = placeFrame(stand, cv), B = placeFrame(r.frame, cv);
+  // head rows of the step = the stand's head one row lower (bob), including the eye the AI moved
+  let same = true;
+  for (let y = 0; y < r.seam; y++) for (let x = 0; x < cv.w; x++) {
+    const ya = cv.base - stand.by + y, yb = ya + 1;
+    for (let k = 0; k < 4; k++) if (A.rgba[(ya * cv.w + x) * 4 + k] !== B.rgba[(yb * cv.w + x) * 4 + k]) same = false;
+  }
+  check(same && r.seam >= 9, `迈步：头（前 ${r.seam} 行）换成了方向图的，往下 1 像素，AI 挪了的眼睛也回来了`);
+  const lowest = f => { const p = placeFrame(f, cv); for (let y = cv.h - 1; y >= 0; y--) for (let x = 0; x < cv.w; x++) if (p.rgba[(y * cv.w + x) * 4 + 3] >= 128) return y; return -1; };
+  check(lowest(r.frame) > lowest(stand), `迈步：往前那只脚比站着的脚低（${lowest(r.frame)} > ${lowest(stand)}）`);
+  check(Math.abs((r.frame.by + 1) - (stand.by + 1)) <= 3 && r.frame.w <= stand.w + 3, `迈步：大小和方向图一样（${r.frame.w}×${r.frame.h}，方向图 ${stand.w}×${stand.h}）`);
+  const cyc = stepCycle(r.frame, r.frame, stand);
+  check(cyc.length === 4 && cyc[1].rgba.join() === stand.rgba.join() && cyc[1] !== stand, "走路 = 迈步、站立、迈步、站立（站立是方向图的一份拷贝）");
+}
+{
+  const [a, b] = stepLegs("down"), [c, d2] = stepLegs("right"), [e] = stepLegs("up_left");
+  check(/LEFT leg/.test(a) && /RIGHT leg/.test(b) && /NEAR leg/.test(c) && /FAR leg/.test(d2) && /top-left/.test(e), "两步的腿怎么动：正面左右脚、侧面近远腿、斜方向写对了朝向");
+  const sp = buildPrompt(DEFAULT_PROMPTS.step, { view: DIRECTIONS.right.prompt, legs: c, height: 54, bg: "transparent background", note: "" });
+  check(!/\{/.test(sp) && !/\d+\s*frames/i.test(sp) && /54 art pixels/.test(sp), "迈步提示词能填好（不提帧数，只要一个人）");
+  check(isStepsAction({ id: "walk" }) && !isStepsAction({ id: "walk", steps: false }) && !isStepsAction({ id: "attack" }) && isStepsAction({ id: "run", steps: true }), "哪些动作按「站立 + 两步」做：移动默认是，可以关，别的动作可以开");
+}
 
 console.log(fails ? `${fails} 项没过` : "全部通过");
 process.exit(fails ? 1 : 0);
