@@ -1,16 +1,17 @@
 /**
- * Trains the net of shared/seer.js: goes on from tools/seer/base-weights.js (which has only seen made-up people) with real figures whose
- * parts are known, half and half with made-up ones. Plain Node, runs where the pictures are. See README.md.
+ * Trains the net of shared/seer.js for one kind of body: goes on from tools/seer/base-weights.js (which has only seen made-up people) with real
+ * figures whose parts are known, half and half with made-up ones. Plain Node, runs where the pictures are. See README.md.
  *
  *   node tune.mjs <folder with pictures and maps, see pictures.mjs> <out: seer-weights.js> [--steps 200] [--workers 2] [--seed 1]
- *        [--without name,name] [--from base-weights.js | new] [--rate 0.0004] [--body human]
+ *        [--without name,name] [--from base-weights.js | human | new] [--rate 0.0004] [--body human]
  *
- * A folder "-" = made-up people only. Same arguments and same number of workers = same numbers.
+ * --body <id>: another kind, see kinds.mjs. --from human: everything the net of people has learned about pictures, only the last layer (which
+ * part, which joint) starts from nothing; that is where another kind starts that has no numbers of its own yet.
+ * A folder "-" = made-up figures only. Same arguments and same number of workers = same numbers.
  */
 import fs from "node:fs"; import path from "node:path"; import { pathToFileURL, fileURLToPath } from "node:url"; import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { SIZE, HALF, IN, PARTS, LAYERS, SEER_JOINTS, seen, placing, fillIn } from "../../shared/seer.js"; import { look } from "../../shared/slice.js"; import { BODIES } from "../../shared/bodies.js"; import { KINDS } from "./kinds.mjs"; import { read } from "./pictures.mjs"; import { pack, flat } from "./pack.mjs";
-const BODY = workerData?.body ?? (process.argv.includes("--body") ? process.argv[process.argv.indexOf("--body") + 1] : "human"), KIND = KINDS[BODY], label = id => BODIES[BODY].parts.indexOf(id) + 1;
-if (!KIND) throw new Error(`--body ${BODY}: no such kind`);
+import { SIZE, HALF, IN, seen, fillIn } from "../../shared/seer.js"; import { look } from "../../shared/cut.js"; import { load } from "./kinds.mjs"; import { read } from "./pictures.mjs"; import { pack, flat } from "./pack.mjs";
+const BODY = workerData?.body ?? (process.argv.includes("--body") ? process.argv[process.argv.indexOf("--body") + 1] : "human"), KIND = await load(BODY), { net, label } = KIND, { layers: LAYERS, joints: SEER_JOINTS, placing } = net, PARTS = net.parts.length;
 const SLOPE = 0.1, M = {}; let NP = 0;
 for (const [name, a, b, k] of LAYERS) { M[name] = { a, b, k, w: NP, bias: NP + a * b * k * k }; NP += a * b * k * k + b; }
 
@@ -133,7 +134,7 @@ function changed(g) {
   return out;
 }
 function record(g) {
-  const P = look(g.f), p = placing(P), main = new Uint8Array(SIZE * SIZE), ok = new Uint16Array(SIZE * SIZE), J = {};
+  const P = look(g.f), p = placing(P), main = new Uint8Array(SIZE * SIZE), ok = new Uint32Array(SIZE * SIZE), J = {};
   for (let i = 0; i < main.length; i++) { const X = Math.floor((i % SIZE + 0.5 + p.x) / p.k), Y = Math.floor((((i / SIZE) | 0) + 0.5 + p.y) / p.k), s = Y * g.f.w + X; if (X >= 0 && Y >= 0 && X < g.f.w && Y < g.f.h && g.main[s]) { main[i] = g.main[s]; ok[i] = g.ok[s] >>> 1; } }
   for (const id in g.J) J[id] = { x: g.J[id].x * p.k - p.x, y: g.J[id].y * p.k - p.y };
   const all = 1 + 0.1 * gauss();
@@ -145,11 +146,12 @@ if (isMainThread) {
   const args = process.argv.slice(2), opt = {}, rest = [];
   for (let i = 0; i < args.length; i++) if (args[i].startsWith("--")) opt[args[i].slice(2)] = args[++i]; else rest.push(args[i]);
   const [folder, to] = rest, N = +(opt.steps ?? 200), th = +(opt.workers ?? 2), rate = +(opt.rate ?? 4e-4), sd = +(opt.seed ?? 1), without = (opt.without || "").split(",").filter(Boolean);
-  if (!folder || !to) { console.error("node tune.mjs <folder> <out.js> [--steps 200] [--workers 2] [--seed 1] [--without a,b] [--from file | new]"); process.exit(1); }
-  const W = new Float32Array(new SharedArrayBuffer(NP * 4)), from = opt.from ?? fileURLToPath(new URL("./base-weights.js", import.meta.url));
-  if (from === "new") { seed(sd, 0, 0); for (const [name, a, b, k] of LAYERS) for (let i = 0; i < a * b * k * k; i++) W[M[name].w + i] = gauss() * Math.sqrt(2 / (a * k * k)) * (name === "out" ? 0.1 : 1); }
-  else W.set(flat((await import(pathToFileURL(path.resolve(from)))).WEIGHTS));
-  if (folder !== "-") { const tags = read(folder).map(g => g.tag); for (const t of without) if (!tags.includes(t)) throw new Error(`--without ${t}: no such picture`); console.log(`${tags.filter(t => !without.includes(t)).join(" ")}; ${N} steps, seed ${sd}`); }
+  if (!folder || !to) { console.error("node tune.mjs <folder> <out.js> [--steps 200] [--workers 2] [--seed 1] [--without a,b] [--from file | human | new] [--body human]"); process.exit(1); }
+  const W = new Float32Array(new SharedArrayBuffer(NP * 4)), from = opt.from ?? KIND.base ?? "human";
+  if (from === "new" || from === "human") { seed(sd, 0, 0); for (const [name, a, b, k] of LAYERS) for (let i = 0; i < a * b * k * k; i++) W[M[name].w + i] = gauss() * Math.sqrt(2 / (a * k * k)) * (name === "out" ? 0.1 : 1); }
+  if (from === "human") { const h = flat((await import("./base-weights.js")).WEIGHTS); W.set(h.subarray(0, M.out.w)); }   // (the layers before the last one are the same for every kind)
+  else if (from !== "new") W.set(flat((await import(pathToFileURL(path.resolve(from)))).WEIGHTS, net));
+  if (folder !== "-") { const tags = read(folder, KIND).map(g => g.tag); for (const t of without) if (!tags.includes(t)) throw new Error(`--without ${t}: no such picture`); console.log(`${tags.filter(t => !without.includes(t)).join(" ")}; ${N} steps, seed ${sd}`); }
   const gs = Array.from({ length: th }, () => new Float32Array(new SharedArrayBuffer(NP * 4))), ws = gs.map((G, me) => new Worker(fileURLToPath(import.meta.url), { workerData: { body: BODY, W, G, folder, without, me, th, sd } })), m1 = new Float32Array(NP), m2 = new Float32Array(NP), avg = W.slice();
   for (const w of ws) w.on("error", err => { console.error(err); process.exit(1); });
   const step = s => Promise.all(ws.map(w => new Promise(ok => { w.once("message", ok); w.postMessage(s); })));
@@ -165,10 +167,10 @@ if (isMainThread) {
     for (const q of r) { loss += q.loss; right += q.right; n += q.n; }
     if (s % 50 === 0 || s === N) { console.log(`${s}: loss ${(loss / ((s % 50 || 50) * BATCH)).toFixed(3)}${n ? `, real pictures ${(100 * right / n).toFixed(1)}% right` : ""}, ${((Date.now() - t0) / 1000).toFixed(0)} s`); loss = right = n = 0; }
   }
-  fs.writeFileSync(to, pack(avg, BODY));
+  fs.writeFileSync(to, pack(avg, net));
   for (const w of ws) w.terminate();
 } else {
-  const { W, G, folder, without, me, th, sd } = workerData, real = folder === "-" ? [] : read(folder).filter(g => !without.includes(g.tag)), run = machine();
+  const { W, G, folder, without, me, th, sd } = workerData, real = folder === "-" ? [] : read(folder, KIND).filter(g => !without.includes(g.tag)), run = machine();
   parentPort.on("message", s => {
     G.fill(0);
     let loss = 0, right = 0, n = 0;

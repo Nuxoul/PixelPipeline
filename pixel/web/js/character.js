@@ -140,6 +140,8 @@ function migrateActions(list) {
 const key = (actionId, dir) => `${actionId}|${dir}`;
 // baked by the skeleton editor (骨骼, rig.js): its frames, layers and hands are only changed there
 const isRig = c => c?.mode === "rig" && Boolean(c.frames?.length);
+// … of a body that has no hands (a slime): no 挂点, no weapon
+const noHands = c => isRig(c) && Boolean(c.noHands);
 const speedOf = (a, c) => (isRig(c) ? { fps: c.fps || a.fps, loop: c.loop ?? a.loop } : a);
 const openRig = a => navigate(`#/rig/${S.id}${a ? `?act=${encodeURIComponent(a.id)}` : ""}`);
 const dirSet = () => C.DIRECTION_SETS[S.settings.directions] || C.DIRECTION_SETS[4];
@@ -222,13 +224,14 @@ function guessHands(frames, d, a, st = S) {
 }
 /** make cell.hands line up with cell.frames: keep the ones there are, guess the missing ones */
 function fitHands(cell, d, a, st = S) {
+  if (noHands(cell)) return (cell.hands = []);
   const old = Array.isArray(cell.hands) ? cell.hands : [];
   const frames = cell.frames || [];
   const guesses = old.length >= frames.length ? [] : guessHands(frames, d, a, st);
   cell.hands = frames.map((f, i) => HD.cleanHand(old[i]) || guesses[i]);
   return cell.hands;
 }
-const handsOf = (cell, d, a) => (Array.isArray(cell.hands) && cell.hands.length === cell.frames.length ? cell.hands : fitHands(cell, d, a));
+const handsOf = (cell, d, a) => (noHands(cell) ? [] : Array.isArray(cell.hands) && cell.hands.length === cell.frames.length ? cell.hands : fitHands(cell, d, a));
 const actionOfKey = k => S.actions.find(x => x.id === String(k).split("|")[0]);
 /** the weapon is drawn on this action (not while dying) */
 const weaponShownOn = a => C.actionWeapon(a) !== "hide";
@@ -237,7 +240,7 @@ const weaponShownOn = a => C.actionWeapon(a) !== "hide";
 const dirHandCache = new WeakMap();
 function dirHand(d) {
   const f = S.dirs[d]?.frame;
-  if (!f) return null;
+  if (!f || Object.values(S.cells).some(noHands)) return null;
   if (!dirHandCache.has(f)) dirHandCache.set(f, HD.guessHand(f, d));
   return dirHandCache.get(f);
 }
@@ -403,7 +406,7 @@ async function saveWork() {
     if (v.stepNote) meta.stepNote = v.stepNote;
     if (isRig(v)) {
       // no picture: the baked strip and its layers stay as they are on disk
-      Object.assign(meta, { mode: "rig", layers: v.layers, fps: v.fps, loop: v.loop, frameW: v.frameW, frameH: v.frameH, count: v.count, cx: v.cx, base: v.base, hands: v.hands, handsV: HANDS_V });
+      Object.assign(meta, { mode: "rig", layers: v.layers, fps: v.fps, loop: v.loop, frameW: v.frameW, frameH: v.frameH, count: v.count, cx: v.cx, base: v.base, ...(noHands(v) ? { noHands: true } : { hands: v.hands, handsV: HANDS_V }) });
     } else if (v.frames?.length) {
       const st = C.stripFromFrames(v.frames, cv);
       Object.assign(meta, { png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: v.frames.length, cx: cv.cx, base: cv.base });
@@ -426,7 +429,7 @@ async function saveAnimations() {
       actionId: a.id, actionName: a.name, direction: d, directionName: C.DIRECTIONS[d].name,
       fps: speedOf(a, c).fps, loop: speedOf(a, c).loop, png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base,
       // 不显示武器 (e.g. dying): every frame says so, the game hides the weapon
-      hands: handsOf(c, d, a).map(hd => ({ ...HD.handToFrame(hd, cv), ...(weaponShownOn(a) ? {} : { hidden: true }) }))
+      ...(noHands(c) ? {} : { hands: handsOf(c, d, a).map(hd => ({ ...HD.handToFrame(hd, cv), ...(weaponShownOn(a) ? {} : { hidden: true }) })) })
     });
   }
   if (!animations.length) throw new Error("还没有生成好的动画");
@@ -1307,7 +1310,7 @@ function openRigCell(a, d) {
   const cv = viewCanvas(), sc = fitScale(cv.w, cv.h, 150, 150);
   m.body.append(
     h("div", { class: "stack" },
-      h("div", { class: "callout" }, icon("bone", 14), h("div", {}, "这一格是骨骼编辑器烘出来的，身体、剑、握剑的手是分层的，所以在这里只看不改。要改动作就去骨骼编辑器，改完再烘一次。")),
+      h("div", { class: "callout" }, icon("bone", 14), h("div", {}, `这一格是骨骼编辑器烘出来的，${noHands(cell) ? "" : "身体、剑、握剑的手是分层的，所以"}在这里只看不改。要改动作就去骨骼编辑器，改完再烘一次。`)),
       h("div", { class: "row center" }, h("span", { class: "tag" }, `${cell.frames.length} 帧`), h("span", { class: "tag" }, `${fps} 帧/秒`), h("span", { class: "tag" }, loop ? "循环" : "放一次")),
       h("div", { class: "char-frames" }, cell.frames.map((f, i) => {
         const c = h("canvas", { class: "px" });

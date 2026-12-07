@@ -20,7 +20,9 @@
  *                                            Every template works with any parts missing.
  *   cleanWeaponDir(dir, aim)                 nearest weapon direction whose picture turn is a multiple of 90° (or 45°)
  *   groundPose(rig, pose)                    move a pose up / down so its lowest pixel stands on the feet line
+ *   poseTools                                for the templates of the other kinds of body (bodies/<kind>.js; which kind: rig.body, see bodies.js)
  *
+ * A pose can also change the size of a part: size: { <part>: { w, h, lean, round, shut } }, whole pixels, drawn again with a clean outline (sized).
  * Coordinates: pixels, y down; a point (x, y) is continuous — pixel (i, j) covers i..i+1, its centre is i + 0.5.
  * Angles: degrees, clockwise on screen. World space = the standing picture: the root's joint at the root's `at`
  * (or, without one, the root drawn at its own pixel coordinates).
@@ -113,17 +115,18 @@ function chain(rig) {
  */
 export function forwardKinematics(rig, pose = {}) {
   const { order, byId } = chain(rig);
-  const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {};
-  const out = {};
+  const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {}, size = pose && pose.size;
+  const out = {}, form = new Map();
   for (const p of order) {
     const sh = shift[p.id] || {};
+    if (size && size[p.id]) form.set(p.id, stretched(p, size[p.id]));
     const r = num(rot[p.id]);
     if (!p.parent) {
       const at = rootAt(p);
       out[p.id] = { x: at.x + num(pose.x) + num(sh.x), y: at.y + num(pose.y) + num(sh.y), angle: r };
       continue;
     }
-    const par = out[p.parent], ppv = pivotOf(byId.get(p.parent)), at = atOf(p);
+    const par = out[p.parent], g = form.get(p.parent), ppv = g ? g.pivot : pivotOf(byId.get(p.parent)), at = g ? g.at(atOf(p).x, atOf(p).y) : atOf(p);
     const [vx, vy] = turn(at.x + num(sh.x) - ppv.x, at.y + num(sh.y) - ppv.y, par.angle);
     out[p.id] = { x: par.x + vx, y: par.y + vy, angle: par.angle + r };
   }
@@ -407,13 +410,237 @@ function bent(p, b) {
   return { ...made, pivot: { x: pv.x + left, y: pv.y } };
 }
 
+// ── another size (pose.size) ──
+
+/**
+ * What pose.size of a part makes of its box: { w, h, lean, pivot, at(x, y) → where a point of the part goes }, null = nothing. The pixel the
+ * joint is in stays where it is, so a body that is joined to the ground at its lowest row stays on it. Whole pixels.
+ */
+function stretched(p, v) {
+  const most = n => Math.max(8, 4 * n), W = Math.max(1, Math.min(most(p.w), p.w + Math.round(num(v && v.w)))), H = Math.max(1, Math.min(most(p.h), p.h + Math.round(num(v && v.h))));
+  const lean = Math.max(-2 * H, Math.min(2 * H, Math.round(num(v && v.lean)))), round = Math.max(0, Math.min(H, Math.round(num(v && v.round))));
+  if (W === p.w && H === p.h && !lean && !round) return null;
+  const pv = pivotOf(p), kx = W / p.w, ky = H / p.h, jx = Math.floor((Math.floor(pv.x) + 0.5) * kx), jy = Math.floor((Math.floor(pv.y) + 0.5) * ky);
+  const by = y => lean * (jy + 0.5 - y) / Math.max(1, H - 1), moved = Array.from({ length: H }, (_, y) => Math.round(by(y + 0.5)) || 0), left = Math.max(0, -Math.min(...moved));
+  const pivot = { x: jx + frac(pv.x) + left, y: jy + frac(pv.y) };
+  return { w: W, h: H, lean, round, kx, ky, moved, left, right: Math.max(0, ...moved), jy, pivot, at: (x, y) => { const Y = pivot.y + (y - pv.y) * ky; return { x: pivot.x + (x - pv.x) * kx + (lean ? by(Y) : 0), y: Y }; } };
+}
+
+/** how far every pixel of a picture is from the outside (1 = on the edge), up to `most`, then most + 1; corners: diagonal steps count */
+function depths(on, w, h, corners, most = 4) {
+  // (with an empty rim around it, so nobody has to ask where the picture ends)
+  const W = w + 2, m = new Uint8Array(W * (h + 2)), d = new Uint8Array(w * h), next = corners ? [-1, 1, -W, W, -W - 1, 1 - W, W - 1, W + 1] : [-1, 1, -W, W];
+  let todo = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on[y * w + x]) { const i = (y + 1) * W + x + 1; m[i] = most + 1; todo.push(i); }
+  for (let k = 1; k <= most && todo.length; k++) {
+    const left = [];
+    for (const i of todo) { let edge = false; for (let n = 0; n < next.length; n++) if (m[i + next[n]] < k) { edge = true; break; } if (edge) m[i] = k; else left.push(i); }
+    todo = left;
+  }
+  for (let y = 0; y < h; y++) d.set(m.subarray((y + 1) * W + 1, (y + 1) * W + 1 + w), y * w);
+  return d;
+}
+
+const edgeCache = new WeakMap();
+/** the outline of a picture: how thick it is (wide), does it fill its corners, the depth of every pixel */
+function edgeOf(rgba, w, h) {
+  let e = edgeCache.get(rgba);
+  if (e && e.w === w && e.h === h) return e;
+  const on = keysCached(rgba, w, h), thin = depths(on, w, h, false), fat = depths(on, w, h, true), lum = k => 0.3 * (k & 255) + 0.59 * ((k >>> 8) & 255) + 0.11 * ((k >>> 16) & 255);
+  // ink: much darker than the middle of the picture
+  const mid = [];
+  for (let i = 0; i < on.length; i++) if (thin[i] > 2) mid.push(lum(on[i]));
+  mid.sort((a, b) => a - b);
+  const dark = mid.length ? 0.62 * mid[mid.length >> 1] : 0, share = pick => { let n = 0, s = 0; for (let i = 0; i < on.length; i++) if (on[i] && pick(i)) { n++; if (lum(on[i]) < dark) s++; } return n ? s / n : 0; };
+  const line = share(i => thin[i] === 1) > 0.6, corners = line && share(i => thin[i] > 1 && fat[i] === 1) > 0.5, d = corners ? fat : thin;
+  let wide = 1;
+  while (line && wide < 3 && share(i => d[i] === wide + 1 && (corners || fat[i] > wide)) > 0.6) wide++;
+  e = { w, h, d, wide, corners };
+  edgeCache.set(rgba, e);
+  return e;
+}
+
+/**
+ * n rows (or columns) → m: which old one every new one is. Spread evenly, but where taking one out or doubling one changes the least
+ * (cost), so small things in the picture stay whole.
+ */
+function rowsFor(n, m, cost) {
+  const times = new Array(n).fill(1), k = Math.abs(n - m);
+  if (m > n) for (let i = 0; i < n; i++) times[i] += Math.floor(k / n);
+  const left = m > n ? k % n : k;
+  for (let j = 0; j < left; j++) {
+    const a = Math.floor(j * n / left), b = Math.floor((j + 1) * n / left), mid = (a + b - 1) / 2;
+    let best = a, bv = Infinity;
+    for (let i = a; i < b; i++) { const v = cost(i, m > n) + 0.02 * Math.abs(i - mid) + (n > 2 && (i === 0 || i === n - 1) ? 1e6 : 0); if (v < bv) { bv = v; best = i; } }
+    times[best] += m > n ? 1 : -1;
+  }
+  return times.flatMap((t, i) => new Array(t).fill(i));
+}
+
+/** a part of several pieces next to each other (two eyes) gets wider by its gaps: the pieces move apart and stay as they are. null = it can't */
+function spread(p, W) {
+  const { w, h } = p, src = keysCached(p.rgba, w, h), free = [], runs = [];
+  for (let x = 0; x < w; x++) { let any = 0; for (let y = 0; y < h && !any; y++) any = src[y * w + x]; if (any) continue; free.push(x); if (x && runs.length && runs.at(-1).at(-1) === x - 1) runs.at(-1).push(x); else runs.push([x]); }
+  if (!free.length || w - W > free.length - runs.length) return null;
+  const times = new Array(w).fill(1), order = runs.flatMap(r => r.slice(1).concat(r[0])), k = Math.abs(W - w);
+  if (W < w) for (let left = k, j = 0; left; j++) { const r = runs[j % runs.length].filter(x => times[x]); if (r.length > 1) { times[r[r.length >> 1]] = 0; left--; } }
+  else for (let j = 0; j < k; j++) times[order[j % order.length]]++;
+  const cols = times.flatMap((t, x) => new Array(t).fill(x)), out = new Uint32Array(W * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) out[y * W + x] = src[y * w + cols[x]];
+  return rgbaOf(out);
+}
+
+const sizeCache = new WeakMap();
+/**
+ * A part in another size: wider / narrower, higher / lower, its top leaning over, its flat base round (it let go of the ground). Clean pixels:
+ * first the new silhouette, then its edge is drawn again as thick as it was, every pixel of it in the colour of the nearest old edge pixel;
+ * inside, whole rows and columns are taken out or doubled. → { rgba, w, h, pivot, at }
+ */
+function sized(p, v) {
+  if (v && v.shut === 2) return { rgba: new Uint8ClampedArray(4), w: 1, h: 1, pivot: { x: 0.5, y: 0.5 }, at: () => ({ x: 0.5, y: 0.5 }) };   // not to be seen
+  if (v && v.shut) { const q = { ...p, ...shut(p) }; return sized(q, { w: v.w }) || { rgba: q.rgba, w: q.w, h: q.h, pivot: pivotOf(q), at: (x, y) => ({ x, y: y - pivotOf(p).y + pivotOf(q).y }) }; }
+  const g = stretched(p, v);
+  if (!g) return null;
+  if (g.w !== p.w) {
+    const key = `gap|${g.w}`;
+    let m = sizeCache.get(p.rgba);
+    if (!m) { m = new Map(); sizeCache.set(p.rgba, m); }
+    if (!m.has(key)) m.set(key, spread(p, g.w));
+    const rgba = m.get(key);
+    if (rgba) { const q = { ...p, rgba, w: g.w, pivot: { x: g.pivot.x - g.left, y: pivotOf(p).y } }, f = sized(q, { ...v, w: 0 }) || { rgba, w: g.w, h: p.h }; return { ...f, pivot: g.pivot, at: g.at }; }
+  }
+  let m = sizeCache.get(p.rgba);
+  if (!m) { m = new Map(); sizeCache.set(p.rgba, m); }
+  const key = `${g.w}|${g.h}|${g.lean}|${g.round}|${g.jy}|${p.w}`, have = m.get(key);
+  if (have) return { ...have, pivot: g.pivot, at: g.at };
+  const { w, h } = p, src = keysCached(p.rgba, w, h), e = edgeOf(p.rgba, w, h), differ = (i, j) => (src[i] !== src[j] ? (!src[i] !== !src[j] ? 2 : 1) : 0);
+  const costRow = (y, more) => { let s = 0; for (let x = 0; x < w; x++) { const i = y * w + x, a = y > 0 ? differ(i, i - w) : 0, b = y < h - 1 ? differ(i, i + w) : 0; s += more ? a + b : a && b ? 3 * Math.max(a, b) : 0.5 * Math.min(1, a + b); } return s; };
+  const costCol = (x, more) => { let s = 0; for (let y = 0; y < h; y++) { const i = y * w + x, a = x > 0 ? differ(i, i - 1) : 0, b = x < w - 1 ? differ(i, i + 1) : 0; s += more ? a + b : a && b ? 3 * Math.max(a, b) : 0.5 * Math.min(1, a + b); } return s; };
+  const rows = rowsFor(h, g.h, costRow), cols = rowsFor(w, g.w, costCol), W = g.w + g.left + g.right, H = g.h, on = new Uint8Array(W * H);
+  const solid = silhouette(p, g, src, rows, cols);
+  if (g.round) roundBase(solid, g);
+  for (let y = 0; y < H; y++) for (let x = 0; x < g.w; x++) if (solid[y * g.w + x]) on[y * W + x + g.left + g.moved[y]] = 1;
+  if (g.lean) evenSides(on, W, H);
+  const d = depths(on, W, H, e.corners, e.wide), out = new Uint32Array(W * H), reach = Math.max(w, h);
+  /** the old pixel nearest to (x, y) that ok() likes; distances as they are in the new picture */
+  const near = (x, y, ok) => {
+    const X = Math.floor(x), Y = Math.floor(y);
+    let best = -1, bv = Infinity;
+    for (let r = 0; r <= reach && (best < 0 || (r - 1) * Math.min(g.kx, g.ky) <= Math.sqrt(bv)); r++) for (let b = Y - r; b <= Y + r; b++) {
+      if (b < 0 || b >= h) continue;
+      for (let a = X - r; a <= X + r; a += b === Y - r || b === Y + r ? 1 : Math.max(1, 2 * r)) {
+        if (a < 0 || a >= w || !ok(b * w + a)) continue;
+        const v = ((a + 0.5 - x) * g.kx) ** 2 + ((b + 0.5 - y) * g.ky) ** 2;
+        if (v < bv - 1e-9) { bv = v; best = b * w + a; }
+      }
+    }
+    return best;
+  };
+  const inside = i => src[i] && e.d[i] > e.wide, some = src.some((k, i) => inside(i));
+  for (let y = 0; y < H; y++) for (let x = 0; x < g.w; x++) {
+    const i = y * W + x + g.left + g.moved[y];
+    if (!on[i]) continue;
+    const fx = (x + 0.5) / g.kx, fy = (y + 0.5) / g.ky, s = rows[y] * w + cols[x];
+    const from = d[i] <= e.wide || !some ? near(fx, fy, j => src[j] && e.d[j] === Math.min(d[i], e.wide)) : inside(s) ? s : near(cols[x] + 0.5, rows[y] + 0.5, inside);
+    out[i] = src[from >= 0 ? from : near(fx, fy, j => src[j])];
+  }
+  const made = { rgba: rgbaOf(out), w: W, h: H, edge: { d, wide: e.wide } };
+  if (m.size > 120) m.delete(m.keys().next().value);
+  m.set(key, made);
+  return { ...made, pivot: g.pivot, at: g.at };
+}
+
+const sumCache = new WeakMap();
+/** for every corner of the 4 × as big silhouette: how many of its pixels lie above and left of it */
+function smoothSum(p, src) {
+  let s = sumCache.get(p.rgba);
+  if (s && s.length === (4 * p.w + 1) * (4 * p.h + 1)) return s;
+  const W = 4 * p.w, H = 4 * p.h, on = scale2x(scale2x(Uint32Array.from(src, k => (k ? 1 : 0)), p.w, p.h), 2 * p.w, 2 * p.h);
+  s = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) for (let x = 0, row = 0; x < W; x++) { row += on[y * W + x]; s[(y + 1) * (W + 1) + x + 1] = s[y * (W + 1) + x + 1] + row; }
+  sumCache.set(p.rgba, s);
+  return s;
+}
+
+/** closed eyes, a closed mouth: every piece of the part is a line as wide as it, in the darkest colour the part has → { rgba, w, h, pivot } */
+const shutCache = new WeakMap();
+function shut(p) {
+  let m = shutCache.get(p.rgba);
+  if (!m) {
+    const { w, h } = p, src = keysCached(p.rgba, w, h), seen = new Uint8Array(w * h), lines = [], lum = k => 0.3 * (k & 255) + 0.59 * ((k >>> 8) & 255) + 0.11 * ((k >>> 16) & 255);
+    let ink = 0;
+    for (const k of src) if (k && (!ink || lum(k) < lum(ink))) ink = k;
+    for (let i = 0; i < src.length; i++) if (src[i] && !seen[i]) {
+      const px = [i], b = { x0: w, x1: 0, y0: h, y1: 0 };
+      seen[i] = 1;
+      for (let n = 0; n < px.length; n++) { const x = px[n] % w, y = (px[n] / w) | 0; b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y); for (let Y = Math.max(0, y - 1); Y <= Math.min(h - 1, y + 1); Y++) for (let X = Math.max(0, x - 1); X <= Math.min(w - 1, x + 1); X++) if (src[Y * w + X] && !seen[Y * w + X]) { seen[Y * w + X] = 1; px.push(Y * w + X); } }
+      lines.push({ ...b, y: (b.y0 + b.y1 + 1) >> 1 });
+    }
+    if (!lines.length) m = { rgba: p.rgba, w, h, up: 0 };
+    else {
+      // (two eyes drawn a pixel higher and lower: one height)
+      const ys = lines.map(l => l.y), top = Math.min(...ys), flat = Math.max(...ys) - top <= 1, H = flat ? 1 : Math.max(...ys) - top + 1, out = new Uint32Array(w * H);
+      for (const l of lines) for (let x = l.x0; x <= l.x1; x++) out[(flat ? 0 : l.y - top) * w + x] = ink;
+      m = { rgba: rgbaOf(out), w, h: H, up: top };
+    }
+    shutCache.set(p.rgba, m);
+  }
+  const pv = pivotOf(p);
+  return { rgba: m.rgba, w: m.w, h: m.h, pivot: { x: pv.x, y: pv.y - m.up } };
+}
+
+/** the new silhouette (g.w × g.h, 1 = there): a few rows or columns more or less are just that; more is drawn again smoothly */
+function silhouette(p, g, src, rows, cols) {
+  const { w } = p, out = new Uint8Array(g.w * g.h);
+  if (Math.abs(g.kx - 1) <= SMOOTH_FROM && Math.abs(g.ky - 1) <= SMOOTH_FROM) {
+    for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) out[y * g.w + x] = src[rows[y] * w + cols[x]] ? 1 : 0;
+    return out;
+  }
+  // the outline four times as big without steps, and of that every new pixel that is at least half inside
+  const s = smoothSum(p, src), W = 4 * w + 1, cut = (n, k, most) => Array.from({ length: n + 1 }, (_, i) => Math.min(most, Math.round(4 * i / k))), xs = cut(g.w, g.kx, 4 * w), ys = cut(g.h, g.ky, 4 * p.h);
+  for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) {
+    const a = xs[x], b = Math.max(a + 1, xs[x + 1]), c = ys[y], d = Math.max(c + 1, ys[y + 1]);
+    if (2 * (s[d * W + b] - s[c * W + b] - s[d * W + a] + s[c * W + a]) >= (b - a) * (d - c)) out[y * g.w + x] = 1;
+  }
+  // (the first and last row and column must not get lost: it would hover over the ground)
+  const line = (n, at, from) => { for (let i = 0; i < n; i++) if (out[at(i)]) return; for (let i = 0; i < n; i++) if (src[from(i)]) out[at(i)] = 1; };
+  line(g.w, x => x, x => cols[x]); line(g.w, x => (g.h - 1) * g.w + x, x => (p.h - 1) * w + cols[x]);
+  line(g.h, y => y * g.w, y => rows[y] * w); line(g.h, y => y * g.w + g.w - 1, y => rows[y] * w + w - 1);
+  return out;
+}
+const SMOOTH_FROM = 0.12;
+
+/** rows pushed sideways leave one or two rows sticking out of a side, or missing in it: away with them */
+function evenSides(on, w, h) {
+  for (const side of [0, 1]) {
+    const at = (y, i) => y * w + (side ? w - 1 - i : i), x = Array.from({ length: h }, (_, y) => { for (let i = 0; i < w; i++) if (on[at(y, i)]) return i; return -1; });
+    for (let y = 1; y < h - 1; y++) for (const n of [1, 2]) {
+      const a = x[y - 1], b = x[y], c = x[y + n];
+      if (y + n >= h || a < 0 || b < 0 || c < 0 || x[y + n - 1] !== b) continue;
+      if (b < a && b < c && b + 1 < w) for (let k = 0; k < n; k++) { if (on[at(y + k, b + 1)]) { on[at(y + k, b)] = 0; x[y + k] = b + 1; } }
+      else if (b > a && b > c) for (let k = 0; k < n; k++) { on[at(y + k, b - 1)] = 1; x[y + k] = b - 1; }
+    }
+  }
+}
+
+/** the last g.round rows get narrower towards the bottom, like the lower half of an egg */
+function roundBase(on, { w, h, round: n }) {
+  const ends = y => { let a = w, e = -1; for (let x = 0; x < w; x++) if (on[y * w + x]) { a = Math.min(a, x); e = x; } return [a, e]; };
+  const [a, e] = ends(Math.max(0, h - 1 - n)), far = Math.min((e - a + 1) * 0.42, 2.4 * n);
+  if (e < a) return;
+  for (let r = 0; r < Math.min(n, h); r++) {
+    const k = (n - r - 0.5) / n, cut = Math.round(far * (1 - Math.sqrt(Math.max(0, 1 - k * k)))), y = h - 1 - r;
+    for (let x = 0; x < w; x++) if (x < a + cut || x > e - cut) on[y * w + x] = 0;
+  }
+}
+
 /**
  * Every drawable part for a pose, snapped to the pixel grid: a part's pivot goes to its parent's *drawn* joint,
  * so joints stay together after rounding. Returns { list (drawing order), map: id → placement, main }.
  */
 function placements(rig, pose = {}) {
   const { order, byId, main } = chain(rig);
-  const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {};
+  const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {}, size = pose && pose.size;
   const map = new Map();
   for (const p of order) {
     const pv = pivotOf(p), sh = shift[p.id] || {};
@@ -422,16 +649,18 @@ function placements(rig, pose = {}) {
     let Wx, Wy;
     if (!par) { const at = rootAt(p); Wx = at.x + num(pose.x) + num(sh.x); Wy = at.y + num(pose.y) + num(sh.y); }
     else {
-      const ppv = pivotOf(byId.get(p.parent)), at = atOf(p);
+      // (a parent in another size takes along what hangs on it)
+      const g = par.form, ppv = g ? g.pivot : pivotOf(byId.get(p.parent)), at = g ? g.at(atOf(p).x, atOf(p).y) : atOf(p);
       const [vx, vy] = turn(at.x + num(sh.x) - ppv.x, at.y + num(sh.y) - ppv.y, par.angle);
       Wx = par.P.x + vx; Wy = par.P.y + vy;
     }
     const fx = frac(pv.x), fy = frac(pv.y);
     const P = { x: roundPx(Wx - fx) + fx, y: roundPx(Wy - fy) + fy };
-    const pic = pose && pose.bend && pose.bend[p.id] ? bent(p, pose.bend[p.id]) : null;
+    const form = size && size[p.id] ? sized(p, size[p.id]) : null;
+    const pic = form || (pose && pose.bend && pose.bend[p.id] ? bent(p, pose.bend[p.id]) : null);
     const spr = pic ? rotateSprite(pic.rgba, pic.w, pic.h, angle, pic.pivot) : (p.id === "held" ? turnThing : rotateSprite)(p.rgba, p.w, p.h, angle, pv);
     const tl = placeSprite(spr, P);
-    map.set(p.id, { part: p, id: p.id, z: zOf(p), angle, P, spr, x: tl.x, y: tl.y });
+    map.set(p.id, { part: p, id: p.id, z: zOf(p), angle, P, spr, x: tl.x, y: tl.y, ...(form ? { form } : {}) });
   }
   const list = [...map.values()].filter(pl => pl.spr.w > 0).map((pl, i) => ({ pl, i }))
     .sort((u, v) => u.pl.z - v.pl.z || u.i - v.i).map(u => u.pl);
@@ -533,8 +762,8 @@ export function handFor(rig, pose = {}, opts = {}) {
 function handOf(rig, pose, map, rest, opts = {}) {
   const g = rig.grip, pl = g && map.get(g.part);
   if (!pl) return null;
-  const pv = pivotOf(pl.part);
-  const [vx, vy] = turn(num(g.x) - pv.x, num(g.y) - pv.y, pl.angle);
+  const pv = pl.form ? pl.form.pivot : pivotOf(pl.part), held = pl.form ? pl.form.at(num(g.x), num(g.y)) : { x: num(g.x), y: num(g.y) };
+  const [vx, vy] = turn(held.x - pv.x, held.y - pv.y, pl.angle);
   const gx = pl.P.x + vx, gy = pl.P.y + vy;
   const wrist = num(pose && pose.rot && pose.rot.weapon);
   let angle = normAngle(clean(wrapDeg(gripRestDir(rig) + pl.angle + wrist)));
@@ -742,10 +971,12 @@ function soleOf(p, angle) {
  * back (+) it rests on the toe, turned forward (−) on the heel, at the place where toe / heel are when it is flat.
  * What thigh and shin are too long or too short for, the thigh is moved at the hip: the belt and the skirt cover it.
  */
-function putFoot(rig, pose, side, { dx = 0, up = 0, shin = 0 } = {}) {
-  const u = `leg_${side}_upper`, l = `leg_${side}_lower`, { byId, has } = chain(rig);
+const putFoot = (rig, pose, side, at) => putLeg(rig, pose, { upper: `leg_${side}_upper`, lower: `leg_${side}_lower` }, at);
+/** … the same for any leg of two parts hanging on `body` */
+function putLeg(rig, pose, { upper: u, lower: l, body: trunk = "torso" }, { dx = 0, up = 0, shin = 0 } = {}) {
+  const { byId, has } = chain(rig);
   if (!has(l)) return pose;
-  const whole = byId.get(l).parent === u && byId.get(u).parent === "torso", up0 = byId.get(u), lo = byId.get(l), rest = placements(rig, {}).map, by = restInfo(rig).by, K0 = rest.get(l).P;
+  const whole = byId.get(l).parent === u && byId.get(u).parent === trunk, up0 = byId.get(u), lo = byId.get(l), rest = placements(rig, {}).map, by = restInfo(rig).by, K0 = rest.get(l).P;
   const flat = soleOf(lo, 0), s = soleOf(lo, shin), low = Math.floor(K0.y) + flat.low;   // low: the row this foot stands on as drawn
   // the knee: where the sole touches the ground (a lifted foot: where the ankle goes)
   let kx = K0.x + Math.round(dx);
@@ -755,7 +986,7 @@ function putFoot(rig, pose, side, { dx = 0, up = 0, shin = 0 } = {}) {
   const ky = K0.y + (by - low > 0.05 * (num(rig.height) || 54) ? by - low : 0) + flat.low - s.low - Math.round(up);
   if (!whole) return putPart(rig, pose, l, { x: kx, y: ky, angle: shin });   // no thigh: the foot is just put there
   // the thigh: from the hip toward the knee
-  const body = placements(rig, pose).map.get("torso"), tpv = pivotOf(byId.get("torso")), at = atOf(up0), lat = atOf(lo), upv = pivotOf(up0);
+  const body = placements(rig, pose).map.get(trunk), tpv = pivotOf(byId.get(trunk)), at = atOf(up0), lat = atOf(lo), upv = pivotOf(up0);
   const [hx, hy] = turn(at.x - tpv.x, at.y - tpv.y, body.angle), bx = lat.x - upv.x, bz = lat.y - upv.y, len = Math.hypot(bx, bz);
   const vx = kx - body.P.x - hx, vy = ky - body.P.y - hy;
   const toward = Math.hypot(vx, vy) > 0.4 * len ? Math.atan2(vy, vx) / DEG : 60;
@@ -1403,3 +1634,9 @@ export function posePlacements(rig, pose = {}) {
 
 /** for rig-old.js only */
 export const templateTools = { chain, pivotOf, boxOf, turn, wrapDeg, num, DEG, sizeOf, weaponInfo, liftDir, holdWeapon, ankleOf };
+
+/**
+ * For the templates of the other kinds of body (shared/bodies/): the parts in order (chain), where a pose draws them (placements), a leg or a
+ * part put on a place in the world (putLeg, putPart), whole pixels for a figure of this size (pxOf), nothing below the ground (notUnder) …
+ */
+export const poseTools = { chain, placements, pivotOf, atOf, boxOf, turn, wrapDeg, num, DEG, pxOf, shifts, putLeg, putPart, offGround, notUnder, soleOf, ankleOf, edgeOf };

@@ -5,12 +5,14 @@
  *                               own: did he paint on it (null = not known: saved before this was written down) } }
  *   PUT  /api/rig/<id>          body { rig: {..., parts: [{..., png?}]}, anims?, weapon? } → saves (a part's PNG is only
  *                               rewritten when `png` is given) → same shape as GET
- *   POST /api/rig/<id>/slice    body { joints?, labels?: [numbers] | base64 } → the rig cut from the standing picture (slice.js;
- *                               what is missing is guessed), no request; anims, weapon kept → { ...GET, report }.
+ *   POST /api/rig/<id>/slice    body { joints?, labels?: [numbers] | base64, body? } → the rig cut from the standing picture
+ *                               (what is missing is guessed), no request; anims, weapon kept → { ...GET, report }.
  *                               Joints and labels are in the standing picture cropped to its content (loadStand).
+ *                               body: the kind of body (shared/bodies.js); not given = the rig's, without a rig the one it looks
+ *                               like. Another kind than before: the old rig → rig.prev.json, anims and weapon start again.
  *   POST /api/rig/<id>/sheet    body { serviceId, model } → ONE real image request (AI parts sheet, parts.js), raw saved
  *                               in data/raw, cut → the current rig (old → rig.prev.json), anims kept → { ...GET, report }
- *   POST /api/rig/<id>/recut    body { raw? } (default: the last sheet) or { png } (data URL: a parts sheet picked from disk,
+ *   POST /api/rig/<id>/recut    (people only, like sheet) body { raw? } (default: the last sheet) or { png } (data URL: a parts sheet picked from disk,
  *                               saved in data/raw) → the same without a request → { ...GET, report, raw }
  *                               sheet and recut: when the parts match the standing picture badly (< MIN_MATCH) the rig
  *                               is NOT replaced → { ok: true, rejected: true, report, raw, ...GET }
@@ -18,11 +20,13 @@
  *                               cells <action>|right and <action>|left (left = mirrored) → { ok, cells, skipped }
  *
  * Files inside the asset folder:
- *   char/rig/rig.json, char/rig/part_<id>.png          the rig (rig.json keeps no pictures, parts point at their file)
+ *   char/rig/rig.json, char/rig/part_<id>.png          the rig (rig.json keeps no pictures, parts point at their file).
+ *                                                      rig.json body: the kind of body, not there = a human
  *   char/rig/labels.png                                which part every pixel of the standing picture belongs to (red
  *                                                      channel, slice.js; rig.json: slice: { joints, labels: this file })
  *   char/rig/rig.prev.json, char/rig/prev/…             the rig before the last sheet / recut, or before it was first cut
- *                                                      from the standing picture (cutting again doesn't overwrite it)
+ *                                                      from the standing picture (cutting again doesn't overwrite it), or
+ *                                                      before it became another kind of body
  *   char/cell_<a>_<d>.png + char/cell_<a>_<d>_back.png / _front.png   baked cells (same size strips, same anchor)
  *
  * Baked cells look exactly like the character page's own cells (strip, frameW / frameH / count, cx / base, hands
@@ -30,6 +34,7 @@
  * of the rig standing (bodyCenterX, the page's rule for its pictures), the same for every frame and every action;
  * base = the rig's feet row (the templates stand every frame on it). A baked cell also keeps its own fps / loop (from the
  * rig's animation): other directions of the same action may have another number of frames.
+ * A kind of body without hands (kind.hands false) has no layers and no hands; its cells say noHands: true.
  *
  * ctx = { store, sendJson, readJsonBody, pngFromDataUrl, ... } (see server.mjs)
  */
@@ -40,7 +45,7 @@ import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { generateImages } from "./ai.mjs";
 import * as R from "../shared/rig.js";
 import * as P from "../shared/parts.js";
-import * as S from "../shared/slice.js";
+import { kindOf, isKind, guessKind } from "../shared/bodies.js";
 import * as C from "../shared/character.js";
 import { defaultGrip, weaponAim, normAngle, mirrorHand } from "../shared/hands.js";
 import { contentBounds, crop } from "../shared/pixelize.js";
@@ -126,7 +131,7 @@ function loadSlice(dir, rig, stand = loadStand(dir)) {
   if (im.w !== stand.w || im.h !== stand.h) return null;
   const labels = new Uint8Array(im.w * im.h);
   for (let i = 0; i < labels.length; i++) labels[i] = im.rgba[i * 4];
-  return { joints: rig.slice.joints, labels: S.cleanLabels(stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null };
+  return { joints: rig.slice.joints, labels: kindOf(rig).cleanLabels(stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null };
 }
 
 // ─── GET shape ─────────────────────────────────────────────────────────────────
@@ -199,7 +204,7 @@ function rigView(ctx, id) {
 
 const point = (v, d) => ({ x: r3(num(v?.x, -4096, 4096, d.x)), y: r3(num(v?.y, -4096, 4096, d.y)) });
 
-/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, weaponBehind */
+/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, size {}, weaponBehind */
 export function cleanPose(p) {
   const o = { x: r3(num(p?.x, -4096, 4096, 0)), y: r3(num(p?.y, -4096, 4096, 0)), rot: {} };
   if (p?.rot && typeof p.rot === "object") {
@@ -218,6 +223,16 @@ export function cleanPose(p) {
       if (x || fold) b[k] = fold || (v.fold !== undefined && x) ? { x, fold } : { x };
     }
     if (Object.keys(b).length) o.bend = b;
+  }
+  // another size: whole pixels wider / higher, the top leaning over, the base round; shut: 1 = eyes or a mouth closed to a line, 2 = not to be seen
+  if (p?.size && typeof p.size === "object") {
+    const s = {};
+    for (const [k, v] of Object.entries(p.size)) if (PART_ID.test(k) && v && typeof v === "object") {
+      const q = { w: Math.round(num(v.w, -MAX_PART, 4 * MAX_PART, 0)), h: Math.round(num(v.h, -MAX_PART, 4 * MAX_PART, 0)), lean: Math.round(num(v.lean, -MAX_PART, MAX_PART, 0)), round: Math.round(num(v.round, 0, MAX_PART, 0)), shut: v.shut ? (v.shut === 2 ? 2 : 1) : 0 };
+      const e = Object.entries(q).filter(([, n]) => n);
+      if (e.length) s[k] = Object.fromEntries(e);
+    }
+    if (Object.keys(s).length) o.size = s;
   }
   if (p?.weaponBehind) o.weaponBehind = true;
   return o;
@@ -249,7 +264,8 @@ const weaponIdOf = v => (typeof v === "string" && ASSET_ID.test(v) ? v : null);
 function saveRigFromBody(ctx, dir, b, old) {
   const src = b.rig && typeof b.rig === "object" ? b.rig : null;
   if (!src && !old) throw fail(400, "还没有骨骼，要带上 rig");
-  const base = src || old;
+  // (its kind only changes by cutting it again)
+  const base = src || old, kind = kindOf(old || src), own = kind.id !== "human";
   if (!Array.isArray(base.parts) || !base.parts.length) throw fail(400, "骨骼里没有部件");
   // pictures first (a bad one stops everything before anything is written)
   const list = [], seen = new Set();
@@ -267,13 +283,13 @@ function saveRigFromBody(ctx, dir, b, old) {
     if (!(w > 0 && h > 0) || w > MAX_PART || h > MAX_PART) throw fail(400, `部件 ${pid} 的图是 ${w}×${h}，最大 ${MAX_PART}×${MAX_PART}`);
     list.push({ p, pid, png, w, h });
   }
-  if (!list.some(({ p }) => !p.parent)) throw fail(400, "没有根部件（躯干不能挂在别的部件上）");
+  if (!list.some(({ p }) => !p.parent)) throw fail(400, `没有根部件（${own ? kind.info.get(kind.root).name : "躯干"}不能挂在别的部件上）`);
   fs.mkdirSync(path.join(dir, "char", "rig"), { recursive: true });
   const parts = list.map(({ p, pid, png, w, h }) => {
     if (png) fs.writeFileSync(path.join(dir, partRel(pid)), png.buf);
     const pivot = point(p.pivot, { x: w / 2, y: h / 2 });
     const parent = typeof p.parent === "string" && PART_ID.test(p.parent) && p.parent !== pid ? p.parent : null;
-    return { id: pid, w, h, pivot, parent, at: point(p.at, parent ? { x: 0, y: 0 } : pivot), z: Number.isFinite(+p.z) ? +p.z : (P.PART_SPEC[pid]?.z ?? 5), file: partRel(pid) };
+    return { id: pid, w, h, pivot, parent, at: point(p.at, parent ? { x: 0, y: 0 } : pivot), z: Number.isFinite(+p.z) ? +p.z : ((own ? kind.info.get(pid) : P.PART_SPEC[pid])?.z ?? 5), file: partRel(pid) };
   });
   const keep = new Set(parts.map(p => `part_${p.id}.png`));
   for (const f of fs.readdirSync(path.join(dir, "char", "rig"))) if (/^part_[a-z0-9_]+\.png$/.test(f) && !keep.has(f)) fs.rmSync(path.join(dir, "char", "rig", f), { force: true });
@@ -282,7 +298,7 @@ function saveRigFromBody(ctx, dir, b, old) {
   const anims = b.anims !== undefined ? cleanAnims(b.anims) : src && src.anims !== undefined ? cleanAnims(src.anims) : old?.anims || {};
   const weapon = b.weapon !== undefined ? weaponIdOf(b.weapon) : src && src.weapon !== undefined ? weaponIdOf(src.weapon) : old?.weapon ?? null;
   const rig = {
-    version: R.RIG_VERSION, view: "right",
+    version: R.RIG_VERSION, view: "right", ...(own ? { body: kind.id } : {}),
     height: Math.round(num(base.height, 0, 4096, 0)), weaponZ: Number.isFinite(+base.weaponZ) ? +base.weaponZ : R.DEFAULT_WEAPON_Z,
     grip, parts, anims, weapon,
     sheet: old?.sheet || null, slice: old?.slice || null,
@@ -318,12 +334,15 @@ function cutSheet(store, dir, rawName) {
   return { res, report };
 }
 
-/** a new rig (pixels in its parts) becomes the current one; the old one → rig.prev.json (+ its pictures in char/rig/prev/), anims and weapon kept */
+/**
+ * A new rig (pixels in its parts) becomes the current one; the old one → rig.prev.json (+ its pictures in char/rig/prev/), anims and weapon kept
+ * (unless it was another kind of body: they are for other parts)
+ */
 function replaceRig(dir, next, old, { sheet = null, slice = null } = {}) {
-  const rdir = path.join(dir, "char", "rig");
+  const rdir = path.join(dir, "char", "rig"), kind = kindOf(next), other = Boolean(old) && kindOf(old) !== kind, sheetWas = other ? lastSheet(dir) : null;
   fs.mkdirSync(rdir, { recursive: true });
   // cutting the standing picture again (he corrects the labels, saves, corrects …) keeps the rig from before the first cut
-  if (old && !(slice && old.slice)) {
+  if (old && (other || !(slice && old.slice))) {
     const pdir = path.join(rdir, "prev");
     fs.rmSync(pdir, { recursive: true, force: true });
     fs.mkdirSync(pdir, { recursive: true });
@@ -333,6 +352,7 @@ function replaceRig(dir, next, old, { sheet = null, slice = null } = {}) {
       return { ...p, file: rel };
     });
     const prev = { ...old, parts };
+    if (sheetWas) prev.sheet = sheetWas;   // (the way back to the AI sheet stays, however often he changes his mind)
     if (old.slice && fs.existsSync(path.join(dir, LABELS_PNG))) {
       fs.copyFileSync(path.join(dir, LABELS_PNG), path.join(pdir, "labels.png"));
       prev.slice = { ...old.slice, labels: "char/rig/prev/labels.png" };
@@ -350,9 +370,9 @@ function replaceRig(dir, next, old, { sheet = null, slice = null } = {}) {
     fs.writeFileSync(path.join(dir, LABELS_PNG), encodePng(slice.w, slice.h, px));
   }
   const rig = {
-    version: R.RIG_VERSION, view: "right", height: next.height, weaponZ: next.weaponZ ?? R.DEFAULT_WEAPON_Z,
+    version: R.RIG_VERSION, view: "right", ...(kind.id === "human" ? {} : { body: kind.id }), height: next.height, weaponZ: next.weaponZ ?? R.DEFAULT_WEAPON_Z,
     grip: next.grip || null, parts,
-    anims: old?.anims || {}, weapon: old?.weapon ?? null,
+    anims: (!other && old?.anims) || {}, weapon: other || !kind.hands ? null : old?.weapon ?? null,
     sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG, v: slice.v, own: slice.own },
     updatedAt: new Date().toISOString()
   };
@@ -375,12 +395,12 @@ function recut(ctx, id, dir, rawName) {
 // ─── standing picture → rig ────────────────────────────────────────────────────
 
 /** joints from the page: known names only, inside (or just around) the picture; null = no such limb; not given = guessed */
-function cleanJoints(src, stand) {
-  const guess = S.guessJoints(stand);
+function cleanJoints(kind, src, stand) {
+  const guess = kind.guessJoints(stand);
   if (src === undefined || src === null) return guess;
   if (typeof src !== "object" || Array.isArray(src)) throw fail(400, "关节点的格式不对");
   const out = {};
-  for (const { id, name } of S.SLICE_JOINTS) {
+  for (const { id, name } of kind.joints) {
     const j = src[id];
     if (j === undefined) { out[id] = guess[id]; continue; }
     if (j === null) { out[id] = null; continue; }
@@ -390,32 +410,45 @@ function cleanJoints(src, stand) {
   return out;
 }
 
-function labelsFrom(src, stand) {
+function labelsFrom(kind, src, stand) {
   if (src === undefined || src === null) return null;
   const n = stand.w * stand.h;
   const a = typeof src === "string" ? new Uint8Array(Buffer.from(src, "base64")) : Array.isArray(src) ? src : null;
   if (!a) throw fail(400, "部件划分的格式不对");
   if (a.length !== n) throw fail(400, `部件划分是 ${a.length} 个像素，站立图是 ${stand.w}×${stand.h} = ${n} 个（站立图换过的话，刷新页面再来）`);
-  for (const v of a) if (!Number.isInteger(v) || v < 0 || v > S.SLICE_PARTS.length) throw fail(400, "部件划分里有不认识的部件编号");
+  for (const v of a) if (!Number.isInteger(v) || v < 0 || v > kind.parts.length) throw fail(400, "部件划分里有不认识的部件编号");
   return a;
 }
 
-function sliceStand(ctx, id, dir, b) {
+/** the kind of body to cut it as: the one asked for, else the rig's, else the one the picture looks like */
+function kindFor(dir, b) {
+  if (b.body !== undefined && b.body !== null) { if (!isKind(b.body)) throw fail(400, `不认识这种体型：${String(b.body).slice(0, 40)}`); return kindOf(b); }
+  const old = readRig(dir), stand = old ? null : loadStand(dir);
+  return kindOf(old || (stand ? { body: guessKind(stand).id } : null));
+}
+
+function sliceStand(ctx, id, dir, b, kind) {
   const stand = loadStand(dir);
   if (!stand) throw fail(400, NO_STAND);
   if (Math.max(stand.w, stand.h) > MAX_PART) throw fail(400, `站立图是 ${stand.w}×${stand.h}，最大 ${MAX_PART}×${MAX_PART}`);
-  const joints = cleanJoints(b.joints, stand), given = labelsFrom(b.labels, stand);
-  const labels = given ? S.cleanLabels(stand, given, joints) : S.guessLabels(stand, joints);
-  const { rig, report } = S.rigFromLabels(stand, labels, joints);
+  const joints = cleanJoints(kind, b.joints, stand), given = labelsFrom(kind, b.labels, stand);
+  const labels = given ? kind.cleanLabels(stand, given, joints) : kind.guessLabels(stand, joints);
+  const { rig, report } = kind.rigFromLabels(stand, labels, joints);
   if (!rig) throw fail(422, report.warnings[0] || "站立图切不开");
-  if (!given && S.cutNote()) report.warnings.unshift(S.cutNote());
+  if (!given && kind.note()) report.warnings.unshift(kind.note());
   // which automatic cut it is, and is there anything of his in it (own: pixels painted, joints moved)? A cut that only comes back
   // as it was keeps what is known about it
-  const old = readRig(dir), had = loadSlice(dir, old, stand), found = S.guessJoints(stand), same = a => a.every((v, i) => v === labels[i]);
-  const at = J => S.SLICE_JOINTS.every(({ id: k }) => (!J?.[k] && !joints[k]) || (J?.[k] && joints[k] && Math.hypot(J[k].x - joints[k].x, J[k].y - joints[k].y) < 0.01));
-  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: S.cutVersion(), own: !at(found) || (Boolean(given) && !same(S.guessLabels(stand, found))) };
+  const old = readRig(dir), had = kindOf(old) === kind ? loadSlice(dir, old, stand) : null, found = kind.guessJoints(stand), same = a => a.every((v, i) => v === labels[i]);
+  const at = J => kind.joints.every(({ id: k }) => (!J?.[k] && !joints[k]) || (J?.[k] && joints[k] && Math.hypot(J[k].x - joints[k].x, J[k].y - joints[k].y) < 0.01));
+  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: kind.cutVersion(), own: !at(found) || (Boolean(given) && !same(kind.guessLabels(stand, found))) };
   replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept } });
   return { ...rigView(ctx, id), report };
+}
+
+/** AI parts sheets are drawn after a person */
+function onlyPeople(dir) {
+  const kind = kindOf(readRig(dir));
+  if (kind.id !== "human") throw fail(400, `现在的体型是「${kind.name}」，AI 部件图只有人能用（要用就先把体型改成「人」，存一下）`);
 }
 
 // ─── bake into the character work ──────────────────────────────────────────────
@@ -443,10 +476,10 @@ function bake(ctx, id, dir, b) {
   const { store } = ctx;
   const rigJson = readRig(dir);
   if (!rigJson) throw fail(400, loadStand(dir) ? "还没有骨骼，先把站立图切成部件" : NO_STAND);
-  const rig = loadRigPictures(dir, rigJson);
+  const rig = loadRigPictures(dir, rigJson), kind = kindOf(rigJson);
   if (!rig.parts.length) throw fail(400, "骨骼的部件图都不见了");
   // the weapon: only for clean angles (snap) and for the templates' shapes (never below the feet line)
-  const wid = b.weapon !== undefined ? weaponIdOf(b.weapon) : rigJson.weapon;
+  const wid = !kind.hands ? null : b.weapon !== undefined ? weaponIdOf(b.weapon) : rigJson.weapon;
   let weapon = null;
   if (wid) {
     const a = store.readAsset(wid);
@@ -470,14 +503,14 @@ function bake(ctx, id, dir, b) {
   const workFile = path.join(dir, "char", "work.json");
   const work = readJson(workFile, {});
   work.cells = work.cells && typeof work.cells === "object" ? work.cells : {};
-  const cells = [], skipped = [], files = [];
+  const cells = [], skipped = [], files = [], gone = [];
   for (const act of [...new Set(actions)]) {
     const an = anims[act], tpl = an?.template || TEMPLATE_OF[act];
     let poses = an?.frames?.length ? an.frames : null;
     let fps = an?.fps, loop = an?.loop;
     if (!poses && tpl && TEMPLATES.has(tpl)) {
       let t;
-      try { t = R.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
+      try { t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
       poses = t.frames; fps ??= t.fps; loop ??= t.loop;
     }
     if (!poses?.length) { skipped.push(act); continue; }
@@ -487,16 +520,17 @@ function bake(ctx, id, dir, b) {
     for (const d of ["right", "left"]) {
       const flip = d === "left" ? C.mirrorFrame : f => f;
       const rel = `char/cell_${act}_${d}.png`, back = `char/cell_${act}_${d}_back.png`, front = `char/cell_${act}_${d}_front.png`;
-      for (const [file, layer] of [[rel, "all"], [back, "back"], [front, "front"]]) {
+      for (const [file, layer] of kind.hands ? [[rel, "all"], [back, "back"], [front, "front"]] : [[rel, "all"]]) {
         const st = C.stripFromFrames(frames.map(f => flip(f[layer])), cv);
         files.push([file, encodePng(st.w, st.h, st.rgba)]);
       }
+      if (!kind.hands) gone.push(back, front);
       work.cells[`${act}|${d}`] = {
         rawFile: null, rows: 1, mirrored: d === "left", warnings: [], status: "done", error: "", prompt: "",
         frameW: cv.w, frameH: cv.h, count: frames.length, cx: cv.cx, base: cv.base,
-        file: rel, mode: "rig", layers: { back, front },
+        file: rel, mode: "rig", ...(kind.hands ? { layers: { back, front } } : { noHands: true }),
         fps: num(fps, 1, 60, 8), loop: loop !== false,
-        ...(hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {})
+        ...(hands && kind.hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {})
       };
       cells.push(`${act}|${d}`);
     }
@@ -505,6 +539,7 @@ function bake(ctx, id, dir, b) {
     // everything worked: only now the files change
     fs.mkdirSync(path.join(dir, "char"), { recursive: true });
     for (const [file, buf] of files) fs.writeFileSync(path.join(dir, file), buf);
+    for (const file of gone) fs.rmSync(path.join(dir, file), { force: true });   // (layers from when it was a person)
     work.updatedAt = new Date().toISOString();
     writeJson(workFile, work);
   }
@@ -522,7 +557,7 @@ export async function handleRigApi(req, res, url, ctx) {
   const asset = store.readAsset(id);
   if (!asset) { sendJson(res, 404, { ok: false, error: "找不到这个素材" }); return true; }
   const dir = store.assetDir(id);
-  if (sub === "slice" || readRig(dir)?.slice) await S.ready();   // (the net is only loaded when there is a cut to make or to show)
+  { const rig = readRig(dir); if (rig?.slice) await kindOf(rig).ready(); }   // (a net is only loaded when there is a cut to make or to show)
 
   if (!sub && method === "GET") { sendJson(res, 200, rigView(ctx, id)); return true; }
 
@@ -534,13 +569,16 @@ export async function handleRigApi(req, res, url, ctx) {
   }
 
   if (sub === "slice" && method === "POST") {
-    sendJson(res, 200, sliceStand(ctx, id, dir, (await readJsonBody(req)) || {}));
+    const b = (await readJsonBody(req)) || {}, kind = kindFor(dir, b);
+    await kind.ready();
+    sendJson(res, 200, sliceStand(ctx, id, dir, b, kind));
     return true;
   }
 
   if (sub === "recut" && method === "POST") {
     const b = (await readJsonBody(req)) || {};
     if (!loadStand(dir)) throw fail(400, NO_STAND);
+    onlyPeople(dir);
     let raw = typeof b.raw === "string" && b.raw ? b.raw : lastSheet(dir)?.raw;
     if (b.png) {
       const png = ctx.pngFromDataUrl(b.png);
@@ -557,6 +595,7 @@ export async function handleRigApi(req, res, url, ctx) {
     const b = (await readJsonBody(req)) || {};
     const stand = loadStand(dir);
     if (!stand) throw fail(400, NO_STAND);
+    onlyPeople(dir);
     const service = store.readServices().find(s => s.id === b.serviceId);
     if (!service) throw fail(400, "先在「设置」里加一个 AI 服务");
     const model = b.model || service.models?.[0];

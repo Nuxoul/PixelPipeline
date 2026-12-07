@@ -9,7 +9,8 @@
 | `tune.mjs` | 训练，纯 Node，没有依赖：从起点接着练，一半真图（每次随机换颜色、比例、大小），一半假人 |
 | `pictures.mjs` | 读真图和标准答案（文件夹里放什么、怎么写，见它开头） |
 | `pack.mjs` | 数字 ↔ `seer-weights.js`（里面写着给哪种体型、哪些部件练的，对不上就不用） |
-| `kinds.mjs` | 每种体型：谁来画假人、真图可以怎么变；部件和关节的表在 `shared/bodies.js`（现在只有「人」，骨骼没写体型就是人） |
+| `kinds.mjs` | 按 `--body` 找到一种体型要的东西：部件、关节、网络来自 `shared/bodies/<id>.js` 的 `net`，其余来自 `kinds/<id>.mjs` |
+| `kinds/<id>.mjs` | 一种体型：谁来画假图、真图可以怎么变、手写答案的字母。现在只有 `human` |
 
 装在工作台里的 `shared/seer-weights.js` 可以是起点那份，也可以是用真图练过的那份；测试两份都要过。
 
@@ -29,6 +30,19 @@ node tune.mjs <文件夹> ..\..\shared\seer-weights.js --steps 200 --workers 2 -
 
 3. 看有没有用，要拿**没练过的**人物打分：`--without 名字` 练一份不看他的，再用那份给他打分（练过的人物分数高不说明问题）。
 4. `node pixel/test/cast.test.mjs`、`slice.test.mjs`、`robe.test.mjs`、`seer.test.mjs`。
+
+## 别的体型（四条腿……）
+
+命令一样，多一个 `--body <id>`，数字写到那种体型自己的文件里；不写就是人，和以前一样。先要有 `shared/bodies/<id>.js`（`net: seerOf(…)`，不用登记）和 `kinds/<id>.mjs`，
+怎么写见 `docs/体型-接口约定.md` 第 7 节。
+
+```
+node tune.mjs - ..\..\shared\bodies\beast-weights.js --body beast --steps 3000 --workers 2 --rate 0.001
+```
+
+- 从哪里开始：`kinds/<id>-base.js`（有的话），没有就从人的起点接着练：认线条、认颜色的那些层都留着，只有最后一层（哪个部件、哪个关节）从零开始。`--from human`、`--from new` 可以自己定。
+- 练好的、只看过假图的那份另存成 `kinds/<id>-base.js`，以后用真图微调就从它开始：`node tune.mjs <文件夹> ..\..\shared\bodies\<id>-weights.js --body <id> --steps 200`。
+- 真图文件夹里放的东西一样；`<名字>.rig.json` 的体型要对得上，`.hair` 只有人有。
 
 ## 让它认得新的样子，从头练
 

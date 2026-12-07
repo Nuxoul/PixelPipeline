@@ -246,6 +246,12 @@ main:has(.rig-editor) {
 .rig-play { width: 70px; flex: none; }
 .rig-inline { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
 .rig-inline input.inp { width: 54px; height: 28px; padding: 2px 6px; }
+/* 体型：上面一条里的下拉框；还没有骨骼时是一排按钮，后面写着程序怎么看 */
+.rig-kind { flex: none; color: var(--muted); }
+.rig-kind select.inp { width: auto; height: 28px; padding: 2px 6px; }
+.rig-kind-pick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.rig-kind-pick .rig-seg button { height: 28px; padding: 0 14px; font-weight: 600; }
+.rig-size .rig-num > span:first-child { width: 42px; }
 .rig-strip-bar .check { white-space: nowrap; }
 .rig-thumbs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 4px; position: relative; }
 .rig-thumb {

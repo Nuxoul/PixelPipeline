@@ -2,32 +2,33 @@
  * What a standing picture shows, seen by a small neural network: for every pixel how likely each part is, and where the joints are,
  * hidden ones too. It is the general evidence of the automatic cut (slice.js), which turns it into whole parts along the outlines.
  *
- *   lookAt(P) → { p: Float32Array(w · h · 13) (part i of pixel q at q · 13 + i), joints: { neck: { x, y, sure }, … } }
+ *   seerOf({ type, parts, joints, file, fit })   the net of one kind of body (shared/bodies/): what it tells apart, and the file with its
+ *                                           numbers, which names the kind and repeats both lists and only fits when they are equal.
+ *                                           fit: "height" = the figure's height fills the 64 pixels (people; what is wider is cut off),
+ *                                           "all" = all of it is seen, standing on the lower edge (anything that may be wider than high)
+ *                                           → { type, parts, joints, layers, placing(P), wake(), awake(), unpack(text), lookAt(P) }
+ *   lookAt(P) → { p: Float32Array(w · h · parts) (part i of pixel q at q · parts + i), joints: { neck: { x, y, sure }, … } }
  *
- * P = what look() of slice.js knows about a picture. The picture is brought to 64 × 64 (any size of figure looks the same), goes
- * through a net with about 280 000 numbers (seer-weights.js) and comes back. The net learned from the made-up people of
+ * The exports without a kind (lookAt, wake, LAYERS, …) are the human one's. P = what look() of cut.js knows about a picture. The picture is
+ * brought to 64 × 64 (any size of figure looks the same), goes through a net with about 280 000 numbers (seer-weights.js) and comes back. The net learned from the made-up people of
  * test/cast-figures.mjs; the one installed may have been trained on with real figures after that (tools/seer/README.md). No dependencies,
  * about 60 ms. wake() loads the numbers, before the first lookAt.
  */
 
-import { BODIES } from "./bodies.js";
-
 export const SIZE = 64, HALF = SIZE / 2, IN = 22;
-const BODY = "human", { parts, joints: SEEN } = BODIES[BODY];
-export const SEER_JOINTS = SEEN, PARTS = parts.length, OUT = PARTS * 4 + SEER_JOINTS.length;
 /** [name, channels in, channels out, kernel]; the order the numbers are stored in */
-export const LAYERS = Object.freeze([["a1", IN, 24, 3], ["a2", 24, 24, 3], ["b1", 24, 40, 3], ["b2", 40, 40, 3], ["c1", 40, 56, 3], ["c2", 56, 56, 3], ["d1", 56, 64, 3], ["d2", 64, 64, 3], ["e1", 120, 56, 3], ["f1", 96, 40, 3], ["g1", 64, 32, 3], ["g2", 32, 32, 3], ["out", 32, OUT, 1]]);
+const layersOf = OUT => Object.freeze([["a1", IN, 24, 3], ["a2", 24, 24, 3], ["b1", 24, 40, 3], ["b2", 40, 40, 3], ["c1", 40, 56, 3], ["c2", 56, 56, 3], ["d1", 56, 64, 3], ["d2", 64, 64, 3], ["e1", 120, 56, 3], ["f1", 96, 40, 3], ["g1", 64, 32, 3], ["g2", 32, 32, 3], ["out", 32, OUT, 1]]);
 
 /** where the 64 × 64 picture lies on the real one: real = (seen + offset) / k */
-export function placing(P) {
-  const k = SIZE / Math.max(P.h, 1);
+export function placing(P, fit = "height") {
+  const k = SIZE / Math.max(P.h, fit === "all" ? P.w : 1, 1);
   let s = 0, c = 0;
   for (let i = 0; i < P.n; i++) if (P.op[i]) { s += i % P.w + 0.5; c++; }
   const W = P.w * k, mid = c ? s / c * k : W / 2;
   // the middle of the figure in the middle, but nothing cut off when it fits
   let x = mid - HALF;
   if (W <= SIZE) x = Math.max(W - SIZE, Math.min(0, x)); else x = Math.max(0, Math.min(W - SIZE, x));
-  return { k, x, y: 0 };
+  return { k, x, y: fit === "all" ? P.h * k - SIZE : 0 };
 }
 /** the picture as the net sees it: 5 bytes a pixel: r, g, b (mean of what is there), how much is there, how much of it is outline */
 export function seen(P, at = placing(P)) {
@@ -57,7 +58,7 @@ export function seen(P, at = placing(P)) {
 // a picture inside it: Float32Array [channel][row + 2][column + 2], a rim of zeros around
 
 /** the stored numbers: base64, for every layer: a scale per output channel (float32), the weights (signed bytes), the biases (float32) */
-export function unpack(text) {
+function unpackWith(LAYERS, text) {
   const bin = typeof atob === "function" ? Uint8Array.from(atob(text), c => c.charCodeAt(0)) : new Uint8Array(Buffer.from(text, "base64")), view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   if (bin.length !== LAYERS.reduce((s, [, a, b, k]) => s + b * (a * k * k + 8), 0)) throw new Error("seer-weights.js: wrong length");
   let at = 0;
@@ -69,15 +70,6 @@ export function unpack(text) {
   }
   return out;
 }
-let net = null;
-/** loads the numbers (once, only when somebody wants a cut); fails when the file is missing or broken */
-export async function wake(file = "./seer-weights.js") {
-  if (net) return;
-  const m = await import(file);
-  if (m.BODY?.type !== BODY || String(m.BODY.parts) !== String(parts) || String(m.BODY.joints) !== String(SEEN)) throw new Error("seer-weights.js: trained for other parts");
-  net = unpack(m.WEIGHTS);
-}
-export const awake = () => Boolean(net);
 
 /** convolution, then small negative values nearly cut off */
 function conv({ a, b, k, w, bias }, x, n, act = true) {
@@ -133,9 +125,8 @@ export function fillIn(pic, { gain = [1, 1, 1], off = 0, gamma = 1, blind = fals
   return x;
 }
 /** → the raw output, [channel][34][34] */
-export function think(pic) {
-  if (!net) throw new Error("seer.js: wake() first");
-  const w = net, x = fillIn(pic);
+function thinkWith(w, pic) {
+  const x = fillIn(pic);
   const a1 = conv(w.a1, x, 32), a2 = plus(a1, conv(w.a2, a1, 32)), b1 = conv(w.b1, pool(a2, 24, 32), 16), b2 = plus(b1, conv(w.b2, b1, 16));
   const c1 = conv(w.c1, pool(b2, 40, 16), 8), c2 = plus(c1, conv(w.c2, c1, 8)), d1 = conv(w.d1, pool(c2, 56, 8), 4), d2 = plus(d1, conv(w.d2, d1, 4));
   const e = conv(w.e1, join(d2, 64, 4, c2, 56), 8), f = conv(w.f1, join(e, 56, 8, b2, 40), 16), g1 = conv(w.g1, join(f, 40, 16, a2, 24), 32), g2 = plus(g1, conv(w.g2, g1, 32));
@@ -144,8 +135,8 @@ export function think(pic) {
 
 // ─── back to the picture ───────────────────────────────────────────────────────
 
-export function lookAt(P) {
-  const at = placing(P), out = think(seen(P, at)), m = HALF + 2, mm = m * m, N = SIZE * SIZE, small = new Float32Array(N * PARTS);
+function lookWith(net, parts, SEER_JOINTS, P, at) {
+  const PARTS = parts.length, out = thinkWith(net, seen(P, at)), m = HALF + 2, mm = m * m, N = SIZE * SIZE, small = new Float32Array(N * PARTS);
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const q = (y & 1) * 2 + (x & 1), d = ((y >> 1) + 1) * m + (x >> 1) + 1, o = (y * SIZE + x) * PARTS;
     let top = -Infinity, s = 0;
@@ -170,3 +161,30 @@ export function lookAt(P) {
   });
   return { p, joints };
 }
+
+// ─── one for every kind of body that has one ───────────────────────────────────
+
+export function seerOf({ type, parts, joints, file, fit = "height" }) {
+  const layers = layersOf(parts.length * 4 + joints.length), unpack = text => unpackWith(layers, text);
+  let net = null;
+  return Object.freeze({
+    type, parts: Object.freeze(parts), joints: Object.freeze(joints), layers, unpack, placing: P => placing(P, fit),
+    /** loads the numbers (once, only when somebody wants a cut); fails when the file is missing or broken */
+    async wake(from = file) {
+      if (net) return;
+      const m = await import(from);
+      if (m.BODY?.type !== type || String(m.BODY.parts) !== String(parts) || String(m.BODY.joints) !== String(joints)) throw new Error("seer-weights.js: trained for other parts");
+      net = unpack(m.WEIGHTS);
+    },
+    awake: () => Boolean(net),
+    lookAt(P) { if (!net) throw new Error("seer.js: wake() first"); return lookWith(net, parts, joints, P, placing(P, fit)); }
+  });
+}
+
+/** the human one. Parts in the order of the labels (slice.js SLICE_PARTS), 1 = the first */
+export const HUMAN = seerOf({
+  type: "human", file: "./seer-weights.js",
+  parts: ["cape", "arm_back_upper", "arm_back_lower", "leg_back_upper", "leg_back_lower", "torso", "leg_front_upper", "leg_front_lower", "head", "arm_front_upper", "arm_front_lower", "skirt", "held"],
+  joints: ["neck", "waist", "shoulder_front", "elbow_front", "hand_front", "shoulder_back", "elbow_back", "hand_back", "hip_front", "knee_front", "hip_back", "knee_back"]
+});
+export const { wake, awake, unpack, lookAt, layers: LAYERS, joints: SEER_JOINTS } = HUMAN, PARTS = HUMAN.parts.length, OUT = PARTS * 4 + SEER_JOINTS.length;

@@ -185,7 +185,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       const rel = `char/cell_${a}_${d}.png`;
       const was = v.mode === "rig" ? old.cells?.[`${a}|${d}`] : null, src = was && savedLayers(dir, was);
       // baked again since the page read it: the files are the new ones, so are the sizes, hands and speed
-      if (src && !v.png && ["frameW", "frameH", "count", "cx", "base"].some(k => v[k] !== was[k])) v = was;
+      if ((src || was?.noHands) && !v.png && (Boolean(v.noHands) !== Boolean(was.noHands) || ["frameW", "frameH", "count", "cx", "base"].some(k => v[k] !== was[k]))) v = was;
       let layers = src && !v.png ? { back: null, front: null } : null;   // no new picture: the layer files stay as they are
       if (v.png) {
         const png = pngFromDataUrl(v.png);
@@ -205,6 +205,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       if (v.mode === "rig") {
         const cell = work.cells[`${a}|${d}`];
         cell.mode = "rig";
+        if (v.noHands) cell.noHands = true;   // (a body without hands: nobody guesses where they are)
         const fps = v.fps ?? was?.fps, loop = v.loop ?? was?.loop;
         if (fps !== undefined) cell.fps = num(fps, 1, 60, 8);
         if (loop !== undefined) cell.loop = Boolean(loop);
@@ -219,7 +220,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
         }
       }
       if (Number.isInteger(v.handsV)) work.cells[`${a}|${d}`].handsV = v.handsV;
-      const hands = has ? workHands(v.hands, Math.round(num(v.count, 0, 256, 0))) : undefined;
+      const hands = has && !work.cells[`${a}|${d}`].noHands ? workHands(v.hands, Math.round(num(v.count, 0, 256, 0))) : undefined;
       if (hands) work.cells[`${a}|${d}`].hands = hands;
       if (has) keepFiles.add(rel);
     }
@@ -248,7 +249,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       if (files.has(file)) { sendJson(res, 400, { ok: false, error: `重复的动画：${act}_${d}` }); return true; }
       files.add(file);
       fs.writeFileSync(path.join(dir, file), png.buf);
-      const hands = animationHands(a.hands, count, frameW, png.h);
+      const hands = work.cells?.[`${act}|${d}`]?.noHands ? null : animationHands(a.hands, count, frameW, png.h);
       const cx = Math.round(num(a.cx, 0, frameW, frameW / 2)), base = Math.round(num(a.base, 0, png.h, png.h - 1));
       // baked from the 2D skeleton: the body in two layers as well, the weapon goes between them
       const src = savedLayers(dir, work.cells?.[`${act}|${d}`]), lay = src && fitLayers(png, { frameW, count, cx, base }, src);
