@@ -512,11 +512,25 @@ function buildPolylineArc(points) {
   return { length: total, at };
 }
 
+// PixelPipeline: which side of a polyline is the convex (outer) side, as a sign on the left normal (-ty, tx).
+// Used to put the texture's bright cutting edge (v = 1) on the outside of the bend, like the crescent slash,
+// no matter which way the stroke was drawn.
+function convexSign(pts) {
+  let turn = 0;
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const ax = pts[i][0] - pts[i - 1][0], ay = pts[i][1] - pts[i - 1][1];
+    const bx = pts[i + 1][0] - pts[i][0], by = pts[i + 1][1] - pts[i][1];
+    turn += Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  }
+  return turn > 0 ? -1 : 1;
+}
+
 function rasterizeFreehandCurve(surf, curve, tex, tl, seed, frame) {
   const rawPts = curve.points;
   if (!rawPts || rawPts.length < 2) return null;
   const pts = rawPts.length >= 3 ? sampleCatmullRom(rawPts, 5) : rawPts;
   const arc = buildPolylineArc(pts);
+  const outer = convexSign(pts);
   const head = clamp(tl.head ?? 1, 0, 1);
   const tail = clamp(tl.tail ?? 0, 0, head);
   if (head - tail < 0.01) return null;
@@ -535,17 +549,25 @@ function rasterizeFreehandCurve(surf, curve, tex, tl, seed, frame) {
 
     for (let j = -wSteps; j <= wSteps; j++) {
       const vNorm = j / Math.max(1, wSteps);
-      const v01 = (vNorm + 1) * 0.5;
       const px = x + nx * halfW * vNorm;
       const py = y + ny * halfW * vNorm;
       let lv = 0;
       if (tex && typeof tex.sample === "function") {
-        const val = tex.sample(k, v01, {
+        // PixelPipeline: textures take ONE context object (same as ribbon.js / the AI texture template).
+        // The old positional call `sample(k, v01, {...})` left s / v undefined, so every freehand stroke came
+        // out as one flat level (crescent_blade -> lv 1, i.e. a dark silhouette; arc_lightning -> nothing).
+        // s = position along the whole stroke like a ribbon; v = 1 on the convex side (cutting edge).
+        const val = tex.sample({
+          s,
+          v: (1 + outer * vNorm) * 0.5,
+          rel: k,
+          cross: halfW * 2,
           life: tl.life ?? 0.5,
-          frame,
+          erode: tl.erode || 0,
+          reveal: tl.reveal ?? 1,
           seed,
+          frame,
           u: k,
-          v: v01,
           dist: Math.abs(vNorm)
         });
         if (val > 0) lv = Math.round(clamp(val * (1 - (tl.erode || 0) * 0.7), 1, 6));
@@ -580,6 +602,7 @@ function rasterizeEllipseRegion(surf, curve, tex, tl, seed, frame) {
   const scale = 0.72 + 0.34 * Math.sin(life * Math.PI * 0.85);
   const pts = sampleEllipsePoints(cx, cy, rx * scale, ry * scale, rot, 56);
   const arc = buildPolylineArc(pts);
+  const outer = convexSign(pts);
   const peakW = clamp((curve.widthPeak ?? 10) * 0.65, 2, 18);
   const samples = Math.max(28, Math.ceil(arc.length * 1.4));
   const erode = tl.erode || 0;
@@ -592,12 +615,25 @@ function rasterizeEllipseRegion(surf, curve, tex, tl, seed, frame) {
     const wSteps = Math.max(1, Math.ceil(halfW * 1.4));
     for (let j = -wSteps; j <= wSteps; j++) {
       const vNorm = j / Math.max(1, wSteps);
-      const v01 = (vNorm + 1) * 0.5;
       const px = x + nx * halfW * vNorm;
       const py = y + ny * halfW * vNorm;
       let lv = 0;
       if (tex && typeof tex.sample === "function") {
-        const val = tex.sample(k, v01, { life, frame, seed, u: k, v: v01, dist: Math.abs(vNorm) });
+        // PixelPipeline: object-form texture call (see rasterizeFreehandCurve). Bright edge on the outside of
+        // the ring; a closed ring has no tail / head, so rel stays at 0.5 (the full middle of a stroke).
+        const val = tex.sample({
+          s: k,
+          v: (1 + outer * vNorm) * 0.5,
+          rel: 0.5,
+          cross: halfW * 2,
+          life,
+          erode,
+          reveal: tl.reveal ?? 1,
+          seed,
+          frame,
+          u: k,
+          dist: Math.abs(vNorm)
+        });
         if (val > 0) lv = Math.round(clamp(val * (1 - erode * 0.65), 1, 6));
       } else {
         const core = 1 - Math.abs(vNorm);

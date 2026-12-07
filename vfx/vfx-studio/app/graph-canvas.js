@@ -303,6 +303,20 @@ export class GraphCanvas {
 
     const incoming = this.store.wires.filter(w => w.to === node.id);
     const hasPort = p => incoming.some(w => w.port === p);
+    // PixelPipeline: what the palette port label says. With no palette wired the engine now falls back to the
+    // element's own colours, then the body's default palette, and only then grey (pipeline.js resolveLayerPalette),
+    // so 「白模」 here only when nothing gives a colour. The toolbar 「白模」 toggle is separate and unchanged.
+    const liveSrc = (port, type) => incoming.some(w => {
+      if (w.port !== port) return false;
+      const src = this.store.nodes.find(n => n.id === w.from);
+      return src && !src.bypass && src.type === type;
+    });
+    const paletteHint = () => {
+      if (hasPort("palette")) return "已着色";
+      if (liveSrc("element", "element")) return "自动（元素色）";
+      if (node.type === "body" && reg.get("body", node.data?.assetId)?.defaultPalette) return "自动（主体色）";
+      return "白模";
+    };
     const acts = this._headerActionsHtml(node);
     const assetId = node.data?.assetId;
 
@@ -420,7 +434,7 @@ export class GraphCanvas {
             <div class="gn-ports-row">
               <div class="port-dot left ${hasPort("palette") ? "wired" : ""}" data-port="palette" data-dir="in" style="color:${PORT_COLORS.palette}"></div>
               <span>色板</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("palette") ? "已着色" : "白模"}</span>
+              <span class="mono-sm" style="color:var(--text-dim)">${paletteHint()}</span>
             </div>
             <div class="gn-ports-row">
               <div class="port-dot diamond left ${hasPort("element") ? "wired" : ""}" data-port="element" data-dir="in" style="color:${PORT_COLORS.element}"></div>
@@ -512,7 +526,7 @@ export class GraphCanvas {
             <div class="gn-ports-row">
               <div class="port-dot left ${hasPort("palette") ? "wired" : ""}" data-port="palette" data-dir="in" style="color:${PORT_COLORS.palette}"></div>
               <span>色板</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("palette") ? "已着色" : "白模"}</span>
+              <span class="mono-sm" style="color:var(--text-dim)">${paletteHint()}</span>
             </div>
             <div class="gn-ports-row">
               <div class="port-dot diamond left ${hasPort("element") ? "wired" : ""}" data-port="element" data-dir="in" style="color:${PORT_COLORS.element}"></div>
@@ -580,7 +594,7 @@ export class GraphCanvas {
             <div class="gn-ports-row">
               <div class="port-dot left ${hasPort("palette") ? "wired" : ""}" data-port="palette" data-dir="in" style="color:${PORT_COLORS.palette}"></div>
               <span>色板</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("palette") ? "已着色" : "白模"}</span>
+              <span class="mono-sm" style="color:var(--text-dim)">${paletteHint()}</span>
             </div>
             <div class="gn-ports-row">
               <div class="port-dot diamond left ${hasPort("element") ? "wired" : ""}" data-port="element" data-dir="in" style="color:${PORT_COLORS.element}"></div>
@@ -672,7 +686,7 @@ export class GraphCanvas {
             <div class="gn-ports-row">
               <div class="port-dot left ${hasPort("palette") ? "wired" : ""}" data-port="palette" data-dir="in" style="color:${PORT_COLORS.palette}"></div>
               <span>色板</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("palette") ? "已着色" : "白模"}</span>
+              <span class="mono-sm" style="color:var(--text-dim)">${paletteHint()}</span>
             </div>
             <div class="gn-ports-row">
               <div class="port-dot diamond left ${hasPort("element") ? "wired" : ""}" data-port="element" data-dir="in" style="color:${PORT_COLORS.element}"></div>
@@ -733,7 +747,7 @@ export class GraphCanvas {
             <div class="gn-ports-row">
               <div class="port-dot left ${hasPort("palette") ? "wired" : ""}" data-port="palette" data-dir="in" style="color:${PORT_COLORS.palette}"></div>
               <span>色板</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("palette") ? "已着色" : "白模"}</span>
+              <span class="mono-sm" style="color:var(--text-dim)">${paletteHint()}</span>
             </div>
             <div class="gn-ports-row">
               <div class="port-dot diamond left ${hasPort("element") ? "wired" : ""}" data-port="element" data-dir="in" style="color:${PORT_COLORS.element}"></div>

@@ -21,6 +21,10 @@ export const BEAM_DEFAULTS = {
   seed: 307
 };
 
+// PixelPipeline: same texture scale as projectile tails (160 px of path = texture s 1), scrolling ~6 px / frame
+const TEX_S_PX = 160;
+const TEX_SCROLL_PX = 6;
+
 export function beamTotalFrames(cfg) {
   return Math.max(4, (cfg.chargeFrames ?? 4) + (cfg.holdFrames ?? 8) + (cfg.fadeFrames ?? 5));
 }
@@ -97,6 +101,8 @@ export function renderBeamFrame(surf, layer, tex, frame) {
   }
 
   const halfW = (maxW * 0.5) * widthFrac;
+  // PixelPipeline: texture dissolve follows the beam's own fade-out
+  const texErode = phase === "fade" ? clamp(1 - widthFrac, 0, 1) : 0;
   const steps = Math.max(20, Math.ceil(len * 1.15));
 
   for (let i = 0; i <= steps; i++) {
@@ -136,12 +142,21 @@ export function renderBeamFrame(surf, layer, tex, frame) {
       }
 
       if (tex && typeof tex.sample === "function" && dist > 0.3) {
-        const ts = tex.sample((u * 2 + frame * 0.15) % 1, (vNorm + 1) * 0.5, {
+        // PixelPipeline: textures take ONE context object ({ s, v, rel, cross, life, erode, reveal, seed },
+        // like ribbon.js). The old positional call `sample(s, v, {...})` left s / v undefined, so a texture
+        // wired to a beam only ever gave one flat level. s is in pixels / TEX_S_PX (no `% 1` wrap seam) and
+        // scrolls from muzzle to target; v is folded like projectile tails (bright edge v = 1 on the spine).
+        const ts = tex.sample({
+          s: (u * len - frame * TEX_SCROLL_PX) / TEX_S_PX,
+          v: 1 - dist,
+          rel: u,
+          cross: localHalfW * 2,
           life: localF / totalF,
-          frame,
+          erode: texErode,
+          reveal: 1,
           seed,
+          frame,
           u,
-          v: (vNorm + 1) * 0.5,
           dist
         });
         if (ts > 0) lv = Math.max(lv, Math.min(5, Math.round(ts)));
