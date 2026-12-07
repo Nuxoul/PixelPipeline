@@ -37,6 +37,12 @@ const PATHS = {
   warn: '<path d="M8 2.2l6 11H2z"/><path d="M8 6.5v3.2"/><circle cx="8" cy="11.4" r=".6" fill="currentColor" stroke="none"/>',
   info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6"/><circle cx="8" cy="5.2" r=".6" fill="currentColor" stroke="none"/>',
   eye: '<path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z"/><circle cx="8" cy="8" r="1.8"/>',
+  bone: '<path d="M5.6 10.4l4.8-4.8"/><path d="M10.4 5.6a1.9 1.9 0 1 1 1.5-2.1 1.9 1.9 0 1 1-1.5 2.1z"/><path d="M5.6 10.4a1.9 1.9 0 1 1-1.5 2.1 1.9 1.9 0 1 1 1.5-2.1z"/>',
+  pause: '<rect x="4" y="3.5" width="2.8" height="9" rx=".8" fill="currentColor" stroke="none"/><rect x="9.2" y="3.5" width="2.8" height="9" rx=".8" fill="currentColor" stroke="none"/>',
+  arrowRight: '<path d="M6 3.5L10.5 8 6 12.5"/>',
+  arrowUp: '<path d="M3.5 10L8 5.5 12.5 10"/>',
+  eyeOff: '<path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z"/><path d="M3 13L13 3"/>',
+  ground: '<path d="M2 12.5h12"/><path d="M8 2.5v7m0 0L5 6.5m3 3l3-3"/>',
   bookmark: '<path d="M4 2.5h8v11l-4-2.8-4 2.8z"/>'
 };
 

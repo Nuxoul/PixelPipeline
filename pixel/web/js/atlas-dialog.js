@@ -80,7 +80,8 @@ export function openAtlasDialog(assets) {
       relDir = r.relDir;
       const s = r.summary;
       result.innerHTML = `<div><b>合批完成</b>：${s.sprites} 张小图${s.animations ? `、${s.animations} 段动画` : ""} → ${s.pages.length} 张大图（${s.pages.map(p => `${p.w}×${p.h}`).join("、")}），占满 ${s.fill}%</div>` +
-        `<div class="muted small">${r.files.length} 个文件 → <code>${esc(r.outDir)}</code></div>`;
+        `<div class="muted small">${r.files.length} 个文件 → <code>${esc(r.outDir)}</code></div>` +
+        (s.warnings || []).map(w => `<div class="small">注意：${esc(w)}</div>`).join("");
       // every page, enlarged by a whole number so the pixels stay sharp
       const pics = r.previews?.length ? r.previews : r.preview ? [r.preview] : [];
       const t = Date.now();

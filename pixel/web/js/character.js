@@ -138,6 +138,10 @@ function migrateActions(list) {
   });
 }
 const key = (actionId, dir) => `${actionId}|${dir}`;
+// baked by the skeleton editor (骨骼, rig.js): its frames, layers and hands are only changed there
+const isRig = c => c?.mode === "rig" && Boolean(c.frames?.length);
+const speedOf = (a, c) => (isRig(c) ? { fps: c.fps || a.fps, loop: c.loop ?? a.loop } : a);
+const openRig = a => navigate(`#/rig/${S.id}${a ? `?act=${encodeURIComponent(a.id)}` : ""}`);
 const dirSet = () => C.DIRECTION_SETS[S.settings.directions] || C.DIRECTION_SETS[4];
 const mirrorSource = d => (S.settings.mirror && C.MIRROR_OF[d] && dirSet().includes(C.MIRROR_OF[d]) ? C.MIRROR_OF[d] : null);
 const genDirs = () => C.directionsToGenerate(dirSet(), S.settings.mirror);
@@ -187,6 +191,8 @@ async function loadState(id) {
   }
   for (const [k, m] of Object.entries(work.cells || {})) {
     s.cells[k] = { ...m, frames: m.url ? await stripToFrames(m.url, m) : [] };
+    // a baked cell: behind the weapon / in front of it
+    if (isRig(s.cells[k]) && m.layerUrls?.back && m.layerUrls?.front) s.cells[k].layerFrames = { back: await stripToFrames(m.layerUrls.back, m), front: await stripToFrames(m.layerUrls.front, m) };
     if (s.cells[k].status === "running") s.cells[k].status = s.cells[k].frames.length ? "done" : "idle";
     if (m.handsV !== HANDS_V) s.cells[k].hands = [];
     // work saved before 挂点 existed (or with old hands): first guesses
@@ -263,8 +269,11 @@ function viewCanvas() {
   return { w: cv.w + padX * 2, h: cv.h + top + bottom, cx: cv.cx + padX, base: cv.base + top };
 }
 
-/** one frame on a preview canvas; with 「显示武器」 the weapon is drawn at the hand (behind or in front of the body) */
-function drawFrame(canvas, frame, hand, cv, scale) {
+/**
+ * one frame on a preview canvas; with 「显示武器」 the weapon is drawn at the hand (behind or in front of the body).
+ * front = the frame's front layer (baked by the skeleton editor): drawn again over the weapon, so the hand holds it
+ */
+function drawFrame(canvas, frame, hand, cv, scale, front = null) {
   const p = C.placeFrame(frame, cv);
   drawScaled(canvas, p.rgba, p.w, p.h, scale, { checker: false });
   canvas.dataset.view = `${cv.cx},${cv.base},${scale}`;   // canvas → frame pixels (used by the hand clicks and the tests)
@@ -277,6 +286,11 @@ function drawFrame(canvas, frame, hand, cv, scale) {
   g.setTransform(m[0] * scale, m[1] * scale, m[2] * scale, m[3] * scale, m[4] * scale, m[5] * scale);
   g.drawImage(W.canvas, 0, 0);
   g.restore();
+  if (front && !hand.behind) {
+    const f = C.placeFrame(front, cv);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(rgbaToCanvas(f.rgba, f.w, f.h), 0, 0, f.w * scale, f.h * scale);
+  }
 }
 
 /** a small cross at canvas pixel (x, y), optionally with a line to `to` */
@@ -387,7 +401,10 @@ async function saveWork() {
     if (v.mode === "steps") Object.assign(meta, { mode: "steps", rawFiles: v.rawFiles });
     if (v.mode === "breathe") meta.mode = "breathe";
     if (v.stepNote) meta.stepNote = v.stepNote;
-    if (v.frames?.length) {
+    if (isRig(v)) {
+      // no picture: the baked strip and its layers stay as they are on disk
+      Object.assign(meta, { mode: "rig", layers: v.layers, fps: v.fps, loop: v.loop, frameW: v.frameW, frameH: v.frameH, count: v.count, cx: v.cx, base: v.base, hands: v.hands, handsV: HANDS_V });
+    } else if (v.frames?.length) {
       const st = C.stripFromFrames(v.frames, cv);
       Object.assign(meta, { png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: v.frames.length, cx: cv.cx, base: cv.base });
       meta.hands = handsOf(v, dirOfKey(k), actionOfKey(k)).map(HD.cleanHand);
@@ -407,7 +424,7 @@ async function saveAnimations() {
     const st = C.stripFromFrames(c.frames, cv);
     animations.push({
       actionId: a.id, actionName: a.name, direction: d, directionName: C.DIRECTIONS[d].name,
-      fps: a.fps, loop: a.loop, png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base,
+      fps: speedOf(a, c).fps, loop: speedOf(a, c).loop, png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base,
       // 不显示武器 (e.g. dying): every frame says so, the game hides the weapon
       hands: handsOf(c, d, a).map(hd => ({ ...HD.handToFrame(hd, cv), ...(weaponShownOn(a) ? {} : { hidden: true }) }))
     });
@@ -617,6 +634,7 @@ function deriveMirrors(actionId) {
     const src = mirrorSource(d);
     if (!src) continue;
     const c = S.cells[key(actionId, src)];
+    if (isRig(c) || isRig(S.cells[key(actionId, d)])) continue;   // both sides are baked
     if (c?.frames?.length) S.cells[key(actionId, d)] = { frames: c.frames.map(C.mirrorFrame), hands: handsOf(c, src, S.actions.find(x => x.id === actionId)).map(HD.mirrorHand), status: "done", mirrored: true, warnings: [], rawFile: c.rawFile, rows: c.rows || 1, ...(c.mode ? { mode: c.mode, rawFiles: c.rawFiles } : {}) };
   }
 }
@@ -624,6 +642,7 @@ function deriveMirrors(actionId) {
 async function generateCell(a, d, { promptOverride } = {}) {
   const src = mirrorSource(d);
   if (src) { await generateCell(a, src, { promptOverride }); return; }
+  if (isRig(S.cells[key(a.id, d)])) return;
   const ref = S.dirs[d]?.frame || (dirSet().length === 1 ? S.concept : null);
   if (!ref) { S.cells[key(a.id, d)] = { ...(S.cells[key(a.id, d)] || {}), status: "error", error: "这个方向还没生成，先点「生成方向」" }; drawAll(); return; }
   const k = key(a.id, d);
@@ -705,9 +724,9 @@ async function generateAll({ redo = false } = {}) {
   const jobs = [];
   for (const a of S.actions) for (const d of genDirs()) {
     const c = S.cells[key(a.id, d)];
-    if (redo || c?.status !== "done") jobs.push([a, d]);
+    if (!isRig(c) && (redo || c?.status !== "done")) jobs.push([a, d]);
   }
-  if (!jobs.length) { toast("动画都生成好了；要重做某一格，点那一格的「重做」"); return; }
+  if (!jobs.length) { toast("动画都有了；要重做某一格，点那一格的「重做」（带「骨骼」标签的去骨骼编辑器里改）"); return; }
   S.busy++;
   S.stop = false;
   const total = jobs.length;
@@ -748,7 +767,7 @@ function progress(t) { if (progressEl) progressEl.textContent = t; }
 function requestCount() {
   const dirsReq = dirSet().length > 1 ? (S.settings.dirMode === "sheet" ? 1 : genDirs().length) : 0;
   const cost = (a, d) => ({ steps: C.stepPoses(d).length, breathe: 0 }[C.actionMake(a)] ?? 1);
-  const cellReq = S.actions.reduce((t, a) => t + genDirs().reduce((u, d) => u + cost(a, d), 0), 0);
+  const cellReq = S.actions.reduce((t, a) => t + genDirs().reduce((u, d) => u + (isRig(S.cells[key(a.id, d)]) ? 0 : cost(a, d)), 0), 0);
   return { dirsReq, cellReq };
 }
 
@@ -796,7 +815,9 @@ async function renderCharacter(el, id) {
       h("div", { class: "char-title-group grow" },
         h("div", { class: "char-title" }, S.asset.name),
         h("div", { class: "muted small mono" }, `定稿 ${S.concept.w}×${S.concept.by + 1} 像素 · ${S.palette.length} 种颜色`)),
-      h("div", { class: "char-head-actions" }, saveBtn, exportBtn)),
+      h("div", { class: "char-head-actions" },
+        h("button", { class: "btn", "data-act": "rig", title: "把人物拆成部件，用关节摆姿势做动画", onclick: () => openRig() }, icon("bone", 14), "骨骼编辑器"),
+        saveBtn, exportBtn)),
     stepperEl));
 
   const hasAnyProgress = dirSet().some(d => S.dirs[d]?.frame) || S.actions.some(a => dirSet().some(d => S.cells[key(a.id, d)]?.frames?.length));
@@ -809,7 +830,7 @@ async function renderCharacter(el, id) {
   el.append(h("div", { class: "card char-bar" },
     h("button", { class: "btn", onclick: generateDirections }, icon("character", 14), "1. 生成方向"),
     h("button", { class: "btn primary", onclick: () => generateAll() }, icon("sparkle", 14), "2. 生成全部动画"),
-    h("button", { class: "btn ghost", onclick: () => { if (confirm("把所有动画都重新生成一遍？会按格子数重新花钱。")) generateAll({ redo: true }); } }, icon("refresh", 14), "全部重做"),
+    h("button", { class: "btn ghost", onclick: () => { if (confirm("把所有动画都重新生成一遍？会按格子数重新花钱。（骨骼做的格子不动）")) generateAll({ redo: true }); } }, icon("refresh", 14), "全部重做"),
     h("button", { class: "btn ghost danger", onclick: stopAll }, icon("stop", 13), "停止"),
     h("span", { class: "char-bar-sep" }),
     countEl,
@@ -1082,7 +1103,7 @@ function actionsCard(openDefault) {
         h("td", {}, h("select", {
           class: "inp", style: { width: "112px" },
           title: "预览和导出时武器怎么画：不显示（比如死亡）、拿着（固定角度）、跟着手臂挥（攻击：武器顺着肩膀到手的方向转）",
-          onchange: e => { a.weapon = e.target.value; for (const d of dirSet()) { const c = S.cells[key(a.id, d)]; if (c?.frames?.length && !c.mirrored) c.hands = guessHands(c.frames, d, a); } deriveMirrors(a.id); drawAll(); scheduleSave(); }
+          onchange: e => { a.weapon = e.target.value; for (const d of dirSet()) { const c = S.cells[key(a.id, d)]; if (c?.frames?.length && !c.mirrored && !isRig(c)) c.hands = guessHands(c.frames, d, a); } deriveMirrors(a.id); drawAll(); scheduleSave(); }
         }, [["hide", "不显示"], ["hold", "拿着"], ["swing", "跟着手臂挥"]].map(([v, t]) => h("option", { value: v, selected: C.actionWeapon(a) === v }, t)))),
         h("td", {}, inp("fps", "number", "62px")),
         h("td", {}, h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } })),
@@ -1199,9 +1220,11 @@ function drawAll() {
     h("div", { class: "char-gh corner" }),
     ...dirs.map(d => h("div", { class: "char-gh" }, C.DIRECTIONS[d].name, mirrorSource(d) ? h("span", { class: "tag" }, "镜像") : null)));
   for (const a of S.actions) {
+    const row = dirs.map(d => S.cells[key(a.id, d)]), made = row.every(isRig) ? row[0] : null;
+    const { fps, loop } = speedOf(a, made);
     gridEl.append(h("div", { class: "char-rh" },
       h("b", {}, a.name),
-      h("div", { class: "muted" }, `${a.frames} 帧 · ${a.fps}/秒 · ${a.loop ? "循环" : "一次"}`)));
+      h("div", { class: "muted" }, `${made ? made.frames.length : a.frames} 帧 · ${fps}/秒 · ${loop ? "循环" : "一次"}`)));
     for (const d of dirs) {
       const k = key(a.id, d);
       const v = S.cells[k] || { status: "idle" };
@@ -1214,9 +1237,9 @@ function drawAll() {
       gridEl.append(tile({
         title: "", badge: v.frames?.length ? `${v.frames.length} 帧` : "",
         canvas: c, status: st, error: v.error, warnings: v.warnings,
-        tags: src ? ["镜像"] : [], canvasHasPicture: Boolean(v.frames?.length),
-        onclick: v.frames?.length ? () => openCell(a, d) : null,
-        buttons: [h("button", {
+        tags: isRig(v) ? ["骨骼"] : src ? ["镜像"] : [], canvasHasPicture: Boolean(v.frames?.length),
+        onclick: v.frames?.length ? () => (isRig(v) ? openRigCell(a, d) : openCell(a, d)) : null,
+        buttons: isRig(v) ? [h("button", { class: "btn xs ghost", title: "这一格是骨骼做的，去骨骼编辑器里改动作", onclick: () => openRig(a) }, "在骨骼编辑器里改")] : [h("button", {
           class: `btn xs ${st === "error" ? "danger" : "ghost"}`,
           disabled: v.status === "running",
           onclick: () => { if (ensurePicked()) generateCell(a, d); }
@@ -1235,11 +1258,12 @@ function startTicker() {
       const n = p.cell.frames.length;
       if (!n) continue;
       let i;
-      if (p.a.loop) i = Math.floor(t * p.a.fps) % n;
-      else { const cycle = n / p.a.fps + 0.8; i = Math.min(n - 1, Math.floor((t % cycle) * p.a.fps)); }
+      const { fps, loop } = speedOf(p.a, p.cell);
+      if (loop) i = Math.floor(t * fps) % n;
+      else { const cycle = n / fps + 0.8; i = Math.min(n - 1, Math.floor((t % cycle) * fps)); }
       if (i === p.last) continue;
       p.last = i;
-      drawFrame(p.canvas, p.cell.frames[i], weaponShownOn(p.a) ? p.cell.hands?.[i] : null, p.cv, p.scale);
+      drawFrame(p.canvas, p.cell.frames[i], weaponShownOn(p.a) ? p.cell.hands?.[i] : null, p.cv, p.scale, p.cell.layerFrames?.front[i]);
     }
     ticker = requestAnimationFrame(step);
   };
@@ -1275,6 +1299,31 @@ async function editDirection(d) {
 }
 
 // ─── one cell: frames ──────────────────────────────────────────────────────────
+
+/** a cell baked by the skeleton editor: look at the frames; changes are made in the editor */
+function openRigCell(a, d) {
+  const cell = S.cells[key(a.id, d)], { fps, loop } = speedOf(a, cell);
+  const m = modal(`${a.name} × ${C.DIRECTIONS[d].name}（骨骼）`, { wide: true });
+  const cv = viewCanvas(), sc = fitScale(cv.w, cv.h, 150, 150);
+  m.body.append(
+    h("div", { class: "stack" },
+      h("div", { class: "callout" }, icon("bone", 14), h("div", {}, "这一格是骨骼编辑器烘出来的，身体、剑、握剑的手是分层的，所以在这里只看不改。要改动作就去骨骼编辑器，改完再烘一次。")),
+      h("div", { class: "row center" }, h("span", { class: "tag" }, `${cell.frames.length} 帧`), h("span", { class: "tag" }, `${fps} 帧/秒`), h("span", { class: "tag" }, loop ? "循环" : "放一次")),
+      h("div", { class: "char-frames" }, cell.frames.map((f, i) => {
+        const c = h("canvas", { class: "px" });
+        drawFrame(c, f, weaponShownOn(a) ? cell.hands[i] : null, cv, sc, cell.layerFrames?.front[i]);
+        return h("div", { class: "char-frame" }, h("div", { class: "muted xs mono" }, `#${i + 1}`), h("div", { class: "char-frame-canvas checker" }, c));
+      }))),
+    h("div", { class: "modal-foot" },
+      h("button", { class: "btn ghost danger", title: "清空以后，这个动作就能用 AI 重新生成", onclick: () => {
+        if (!confirm(`清空「${a.name}」骨骼做的格子（朝右和朝左）？骨骼编辑器里的动作还在，随时能再烘。`)) return;
+        for (const k of [key(a.id, "right"), key(a.id, "left")]) if (isRig(S.cells[k])) delete S.cells[k];
+        m.close(); drawAll(); scheduleSave();
+      } }, "清空这一格"),
+      h("span", { class: "grow" }),
+      h("button", { class: "btn", onclick: () => m.close() }, "关闭"),
+      h("button", { class: "btn primary", onclick: () => openRig(a) }, icon("bone", 14), "在骨骼编辑器里改")));
+}
 
 function openCell(a, d) {
   const k = key(a.id, d);

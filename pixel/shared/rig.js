@@ -753,3 +753,13 @@ export function animationFor(rig, id, opts = {}) {
   const t = ANIMATION_TEMPLATES[id];
   return t ? t(rig, opts) : null;
 }
+
+/**
+ * What renderPose draws, part by part (for the editor: which part is under the mouse, outlines, joint points).
+ * → { list, map }: list in drawing order, map: id → { id, z, angle, P (the joint, world), spr: { rgba, w, h }, x, y
+ * (world pixel of the sprite's top-left) }. Positions are already snapped to the pixel grid.
+ */
+export function posePlacements(rig, pose = {}) {
+  const { list, map } = placements(rig, pose);
+  return { list, map };
+}

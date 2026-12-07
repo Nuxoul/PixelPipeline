@@ -77,6 +77,7 @@ export function openExportDialog(asset) {
       relDir = r.relDir;
       result.innerHTML = `<div><b>已导出</b> ${r.files.length} 个文件 → <code>${esc(r.outDir)}</code></div>` +
         r.summary.targets.map(t => `<div class="muted small">${esc(describe(t))}</div>`).join("") +
+        (r.summary.warnings || []).map(w => `<div class="small">注意：${esc(w)}</div>`).join("") +
         (r.summary.handAnimations ? `<div class="muted small">带了挂点：${r.summary.handAnimations} 段动画每帧都有手的位置，武器另外导出一张图挂上去。</div>` : "") +
         (r.summary.grip ? `<div class="muted small">这是武器：握点 ${esc(r.summary.grip.x)}, ${esc(r.summary.grip.y)}（轴心 / 原点已设在握点上），图上朝向 ${esc(r.summary.aim ?? 0)}°（0 = 朝右，-45 = 朝右上），挂上手时会按手的方向自动转。</div>` : "") +
         `<div class="muted small">每个目标的文件夹里有 README.txt，写了怎么用（挂武器的步骤也在里面）。</div>`;
