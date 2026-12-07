@@ -491,6 +491,15 @@ async function runStep({ prompt, stand }) {
   }
 }
 
+/** one step; drawn wrong (another view / another character) → one more try, the better of the two is kept */
+async function makeStep(d, i, extra, stand) {
+  const prompt = stepPrompt(d, C.stepLegs(d)[i], extra);
+  const r = await runStep({ prompt, stand });
+  if (!r.bad || S?.stop) return r;
+  const again = await runStep({ prompt, stand }).catch(err => { if (/abort/i.test(err.message)) throw err; return null; });
+  return again && again.match < r.match ? again : r;
+}
+
 /** the walk from two step pictures already on disk (「重新整理」: no new requests) */
 async function stepsFromRaws(rawFiles, stand) {
   const o = procOpts(stand.by + 1);
@@ -499,7 +508,7 @@ async function stepsFromRaws(rawFiles, stand) {
     const raw = await loadRgba(`/data/raw/${f}`);
     steps.push(C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors }));
   }
-  return { frames: C.stepCycle(steps[0].frame, steps[1].frame, stand), warnings: [...new Set(steps.flatMap(x => x.warnings))] };
+  return C.stepWalk(steps, stand);
 }
 
 async function generateDirections() {
@@ -600,16 +609,41 @@ async function generateStepsCell(a, d, stand, { note } = {}) {
   S.cells[k] = { ...(S.cells[k] || {}), status: "running", error: "" };
   drawAll();
   try {
-    const steps = await Promise.all(C.stepLegs(d).map(legs => runStep({ prompt: stepPrompt(d, legs, extra), stand })));
-    const frames = C.stepCycle(steps[0].frame, steps[1].frame, stand);
+    const steps = await Promise.all([0, 1].map(i => makeStep(d, i, extra, stand)));
+    const w = C.stepWalk(steps, stand);
     S.cells[k] = {
-      frames, hands: frames.map(f => HD.guessHand(f, d)), mode: "steps",
+      frames: w.frames, hands: w.frames.map(f => HD.guessHand(f, d)), mode: "steps",
       rawFile: steps[0].rawFile, rawFiles: steps.map(x => x.rawFile), rows: 1,
-      status: "done", warnings: [...new Set(steps.flatMap(x => x.warnings))], stepNote: extra, mirrored: false
+      status: "done", warnings: w.warnings, stepNote: extra, mirrored: false
     };
     deriveMirrors(a.id);
   } catch (err) {
     S.cells[k] = { ...(S.cells[k] || {}), status: /abort/i.test(err.message) ? "idle" : "error", error: /abort/i.test(err.message) ? "" : err.message };
+  } finally {
+    drawAll(); scheduleSave();
+  }
+}
+
+// 「重画第一步 / 第二步」: only that step gets a new picture, the other one is kept
+async function redoStep(a, d, i, note) {
+  const src = mirrorSource(d);
+  if (src) { await redoStep(a, src, i, note); return; }
+  const k = key(a.id, d), cell = S.cells[k];
+  const stand = S.dirs[d]?.frame || (dirSet().length === 1 ? S.concept : null);
+  if (!stand) return;
+  if (cell?.mode !== "steps" || !Array.isArray(cell.rawFiles) || cell.rawFiles.length !== 2) { await generateStepsCell(a, d, stand, { note }); return; }
+  const extra = note !== undefined ? String(note).trim() : (cell.stepNote || "");
+  S.cells[k] = { ...cell, status: "running", error: "" };
+  drawAll();
+  try {
+    const r = await makeStep(d, i, extra, stand);
+    const rawFiles = cell.rawFiles.slice();
+    rawFiles[i] = r.rawFile;
+    const w = await stepsFromRaws(rawFiles, stand);
+    S.cells[k] = { ...cell, frames: w.frames, hands: w.frames.map(f => HD.guessHand(f, d)), rawFile: rawFiles[0], rawFiles, status: "done", error: "", warnings: w.warnings, stepNote: extra };
+    deriveMirrors(a.id);
+  } catch (err) {
+    S.cells[k] = { ...cell, status: /abort/i.test(err.message) ? cell.status : "error", error: /abort/i.test(err.message) ? "" : err.message };
   } finally {
     drawAll(); scheduleSave();
   }
@@ -1040,7 +1074,7 @@ function drawAll() {
   updateSummaries();
   updateStepper();
   const { dirsReq, cellReq } = requestCount();
-  if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；「站立 + 两步」的动作每个方向 2 次" : ""}）`;
+  if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；「站立 + 两步」的动作每个方向 2 次，哪步画错了会自动多画 1 次" : ""}）`;
   const cv = viewCanvas();
   const scale = fitScale(cv.w, cv.h, 112, 112);
   previews = [];
@@ -1346,15 +1380,21 @@ function openCell(a, d) {
           } }, icon("crop", 13), "重新切")));
   const promptBox = stepsAction
     ? h("div", { class: "char-cell-box" },
-        h("div", { class: "section-title" }, "这一格的额外要求", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "「站立 + 两步」：AI 只画左右两步，每步一次请求；改完点「按这个重做」才会用")),
+        h("div", { class: "section-title" }, "这一格的额外要求", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "「站立 + 两步」：AI 只画左右两步，每步一次请求；写完点下面的按钮才会用")),
         noteTa,
         h("div", { class: "row center" },
           h("button", { class: "btn sm", onclick: async () => {
             if (!ensurePicked()) return;
             m.close();
             await generateCell(a, d, { promptOverride: noteTa.value });
-          } }, icon("refresh", 13), "按这个重做（2 次请求）"),
-          h("button", { class: "btn sm ghost", onclick: () => { noteTa.value = ""; } }, "清空")))
+          } }, icon("refresh", 13), "两步都重画（2 次请求）"),
+          ...(stepRaws ? C.STEP_NAMES.map((name, i) => h("button", { class: "btn sm", title: `只重画${name}，另一步留着`, onclick: async () => {
+            if (!ensurePicked()) return;
+            m.close();
+            await redoStep(a, d, i, noteTa.value);
+          } }, `重画${name}（1 次）`)) : []),
+          h("button", { class: "btn sm ghost", onclick: () => { noteTa.value = ""; } }, "清空")),
+        h("div", { class: "muted xs" }, "AI 哪一步画错了（转成别的朝向、不像这个人），会自动再画一次；还是不对就先用站立图顶上，格子里会写是哪一步。"))
     : h("div", { class: "char-cell-box" },
         h("div", { class: "section-title" }, "这一格的提示词", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "改完点「按这个重做」才会用")),
         promptTa,

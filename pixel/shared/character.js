@@ -521,23 +521,31 @@ export const STEP_FRAMES = 4;
 export const isStepsAction = a => Boolean(a && (a.steps ?? a.id === "walk"));
 
 const STEP_FACING = { right: "RIGHT", left: "LEFT", down_right: "bottom-right", down_left: "bottom-left", up_right: "top-right", up_left: "top-left" };
-const stepFront = side => `the character's ${side} leg (on the viewer's ${side === "LEFT" ? "RIGHT" : "LEFT"} side of the picture) is stepping forward toward the viewer — ` +
-  "its foot is planted LOWER in the picture with the knee slightly bent; the other leg is behind with its heel lifted, so that foot is drawn HIGHER and partly hidden. " +
-  "The two legs are clearly separate and at clearly different heights. The arms swing slightly, opposite to the legs.";
-const stepBack = side => `walking away from the viewer: the character's ${side} leg (on the viewer's ${side} side of the picture, since we see the back) is stepping forward, away from us — ` +
-  "its foot is drawn HIGHER in the picture and partly hidden; the other leg is behind, closer to us, with its heel lifted and the sole showing, its foot drawn LOWER. " +
-  "The two legs are clearly separate and at clearly different heights. The arms swing slightly, opposite to the legs.";
-const stepSide = (facing, near) => `walking toward the ${facing}, contact pose: the ${near ? "NEAR" : "FAR"} leg (${near ? "closer to the viewer" : "further from the viewer, partly hidden"}) ` +
+// sides of the PICTURE, not the character's own left / right (models mix those up and turn the character around)
+const STEP_CLEAN = " No grid lines between the pixels, no drop shadow under the feet.";
+const stepFront = side => "Keep the FRONT VIEW exactly as in the reference: we see the face and the chest — do NOT turn the character around. " +
+  `The leg on the ${side} side of the picture steps forward toward the viewer: its foot is planted LOWER in the picture, knee slightly bent. ` +
+  `The leg on the ${side === "LEFT" ? "RIGHT" : "LEFT"} side of the picture is behind with its heel lifted, so that foot is drawn HIGHER and partly hidden. ` +
+  "The two legs are clearly separate and at clearly different heights. The arms swing slightly, opposite to the legs." + STEP_CLEAN;
+const stepBack = side => "Keep the BACK VIEW exactly as in the reference: we see the back of the head and the back, the face is NOT visible — do NOT turn the character around. " +
+  `Walking away from the viewer: the leg on the ${side} side of the picture steps forward, away from us: its foot is drawn HIGHER in the picture and partly hidden. ` +
+  `The leg on the ${side === "LEFT" ? "RIGHT" : "LEFT"} side of the picture is behind, closer to us, heel lifted and the sole showing, its foot drawn LOWER. ` +
+  "The two legs are clearly separate and at clearly different heights. The arms swing slightly, opposite to the legs." + STEP_CLEAN;
+const stepSide = (facing, near) => `Keep the view exactly as in the reference, facing ${facing} — do NOT turn the character toward the viewer. ` +
+  `Walking toward the ${facing}, contact pose: the ${near ? "NEAR" : "FAR"} leg (${near ? "closer to the viewer" : "further from the viewer, partly hidden"}) ` +
   `is stretched FORWARD toward the ${facing} with its heel touching the ground, the ${near ? "FAR" : "NEAR"} leg is stretched BACK with only its toes touching the ground — ` +
-  `the legs form a clear upside-down V with a wide gap between the feet. The ${near ? "near" : "far"} arm swings back, the other arm swings forward.`;
+  `the legs form a clear upside-down V with a wide gap between the feet. The ${near ? "near" : "far"} arm swings back, the other arm swings forward.` + STEP_CLEAN;
 
 /** the two steps of a direction: what the legs do (English, for the {legs} slot of the step prompt) */
 export function stepLegs(d) {
-  if (d === "down") return [stepFront("LEFT"), stepFront("RIGHT")];
+  if (d === "down") return [stepFront("RIGHT"), stepFront("LEFT")];
   if (d === "up") return [stepBack("LEFT"), stepBack("RIGHT")];
   const f = STEP_FACING[d] || "RIGHT";
   return [stepSide(f, true), stepSide(f, false)];
 }
+
+/** above this a step is drawn wrong (another view, another character): its upper body doesn't match at all */
+export const STEP_BAD = 0.45;
 
 const opaqueAt = (f, x, y) => x >= 0 && y >= 0 && x < f.w && y < f.h && f.rgba[(y * f.w + x) * 4 + 3] >= 128;
 /** share of differing pixels between rows y0..y1 of A and B placed so that A (x, y) ↔ B (x − ox, y − oy) */
@@ -590,11 +598,13 @@ export function stepFrame(raw, W, H, stand, opts = {}) {
   }
   const o = upperOffset(stand, B, rows, 4);
   const warnings = [...r.warnings];
-  if (o.e > 0.35) warnings.push("这一步和方向图差得比较多（头或身体不太像），可以重做这一格");
+  // drawn wrong: the upper body doesn't match, or the size search ran into its ends
+  const bad = o.e > STEP_BAD || best.s < 0.81 || best.s > 1.25;
+  if (!bad && o.e > 0.3) warnings.push("这一步的头和身体跟方向图有点不一样，看一下");
   const pad = 16, CW = B.w + pad * 2, CH = B.h + pad * 2, out = new Uint8ClampedArray(CW * CH * 4);
   for (let y = 0; y < B.h; y++) out.set(B.rgba.subarray(y * B.w * 4, (y + 1) * B.w * 4), ((y + pad) * CW + pad) * 4);
   let seam = 0;
-  if (lock) {
+  if (lock && !bad) {
     // cut where the two pictures agree most, between 30 % and 50 % of the height (around the neck / shoulders)
     let be = 2;
     for (let c = Math.round((stand.by + 1) * 0.3); c <= Math.round((stand.by + 1) * 0.5); c++) {
@@ -612,12 +622,26 @@ export function stepFrame(raw, W, H, stand, opts = {}) {
   if (!b) throw new Error("图里没找到人物");
   const c = crop(out, CW, CH, b);
   const frame = { rgba: c.rgba, w: c.w, h: c.h, ax: stand.ax - o.ox + pad - b.x, by: stand.by - o.oy + pad - bob - b.y };
-  return { frame, warnings, scale: best.s, seam, match: o.e };
+  return { frame, warnings, scale: best.s, seam, match: o.e, bad };
 }
 
 /** the walk: step A, stand, step B, stand */
 export function stepCycle(a, b, stand) {
   return [a, cloneFrame(stand), b, cloneFrame(stand)];
+}
+
+export const STEP_NAMES = ["第一步", "第二步"];
+/** the walk from two stepFrame results: a step drawn wrong is replaced by the standing picture (and said so) */
+export function stepWalk(steps, stand) {
+  const warnings = [], badNames = [];
+  const fr = steps.map((st, i) => {
+    if (!st.bad) { warnings.push(...st.warnings); return st.frame; }
+    badNames.push(STEP_NAMES[i]);
+    return cloneFrame(stand);
+  });
+  // first, so the grid (which shows one line) says it
+  if (badNames.length) warnings.unshift(`${badNames.join("和")}AI ${badNames.length > 1 ? "都" : ""}画错了（不像方向图，可能转成了别的朝向），先用站立图顶上；点开格子${badNames.map(n => `「重画${n}」`).join("")}`);
+  return { frames: stepCycle(fr[0], fr[1], stand), warnings: [...new Set(warnings)], bad: steps.map(st => Boolean(st.bad)) };
 }
 
 /** Colours used by a picture (hex list) — the character's palette. */

@@ -50,15 +50,17 @@ function fakePicture(prompt, seed, { transparent = false } = {}) {
   const cellW = Math.round(n * pitch + 24), cellH = Math.round(n * pitch + 40);
   const W = cellW * gcols, H = cellH * grows;
   const bg = /magenta|#ff00ff/i.test(prompt) ? [255, 0, 255] : [214, 220, 226];
+  const bad = /MOCKBAD/.test(prompt);
   const out = new Uint8ClampedArray(W * H * 4);
   const sprites = Array.from({ length: count }, (_, i) => sprite(n, frames ? i * (6.283 / count) : 0, dirs && !frames ? i : 0));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const col = Math.floor(x / cellW), row = Math.floor(y / cellH), k = row * gcols + col, lx = x - col * cellW - 12, ly = y - row * cellH - 20;
-    const sx = Math.floor(lx / pitch), sy = Math.floor(ly / pitch);
+    const sx = Math.floor(lx / pitch), sy0 = Math.floor(ly / pitch), sy = bad ? n - 1 - sy0 : sy0;   // MOCKBAD: upside down too
     let c = bg, solid = false;
-    if (k < count && sx >= 0 && sy >= 0 && sx < n && sy < n) {
+    if (k < count && sx >= 0 && sy0 >= 0 && sx < n && sy0 < n) {
       const i = (sy * n + sx) * 4;
       if (sprites[k][i + 3]) { c = [sprites[k][i], sprites[k][i + 1], sprites[k][i + 2]]; solid = true; }
+      if (solid && bad) c = [c[2], c[0], c[1]];   // "MOCKBAD" in the prompt: a picture that is clearly wrong (tests)
     }
     const o = (y * W + x) * 4;
     for (let q = 0; q < 3; q++) out[o + q] = c[q] + (r() - 0.5) * 12;

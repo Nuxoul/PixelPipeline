@@ -2,7 +2,7 @@
 import { gridFor, sizeForGrid, evenHeights, frameFromRegion,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
   directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX,
-  stepFrame, stepCycle, stepLegs, isStepsAction, resizeNearest, DIRECTIONS
+  stepFrame, stepCycle, stepLegs, isStepsAction, resizeNearest, DIRECTIONS, stepWalk
 } from "../shared/character.js";
 
 let fails = 0;
@@ -225,10 +225,23 @@ check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 f
   check(Math.abs((r.frame.by + 1) - (stand.by + 1)) <= 3 && r.frame.w <= stand.w + 3, `迈步：大小和方向图一样（${r.frame.w}×${r.frame.h}，方向图 ${stand.w}×${stand.h}）`);
   const cyc = stepCycle(r.frame, r.frame, stand);
   check(cyc.length === 4 && cyc[1].rgba.join() === stand.rgba.join() && cyc[1] !== stand, "走路 = 迈步、站立、迈步、站立（站立是方向图的一份拷贝）");
+  check(!r.bad && r.match < 0.3, `迈步：画对的一步不算画错（差别 ${r.match.toFixed(2)}）`);
+  // drawn wrong: another character (other colours, turned upside down) → bad, no head pasted, stand-in in the walk
+  const wrong = new Uint8ClampedArray(raw.length);
+  for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) {
+    const s2 = ((RH - 1 - y) * RW + x) * 4, d = (y * RW + x) * 4;
+    wrong[d] = raw[s2 + 2]; wrong[d + 1] = raw[s2]; wrong[d + 2] = raw[s2 + 1]; wrong[d + 3] = raw[s2 + 3];
+  }
+  const rb = stepFrame(wrong, RW, RH, stand, { colors: 8 });
+  check(rb.bad && rb.seam === 0, `迈步：画错的一步认得出来（差别 ${rb.match.toFixed(2)}），不往上贴头`);
+  const w = stepWalk([r, rb], stand);
+  check(w.frames[2].rgba.join() === stand.rgba.join() && w.frames[0] === r.frame && /^第二步AI 画错了/.test(w.warnings[0]) && w.bad.join() === "false,true", "画错的那一步先用站立图顶上，并说是第二步");
 }
 {
   const [a, b] = stepLegs("down"), [c, d2] = stepLegs("right"), [e] = stepLegs("up_left");
-  check(/LEFT leg/.test(a) && /RIGHT leg/.test(b) && /NEAR leg/.test(c) && /FAR leg/.test(d2) && /top-left/.test(e), "两步的腿怎么动：正面左右脚、侧面近远腿、斜方向写对了朝向");
+  check(/leg on the RIGHT side of the picture steps forward/.test(a) && /leg on the LEFT side of the picture steps forward/.test(b) && /do NOT turn the character around/.test(a)
+    && /NEAR leg/.test(c) && /FAR leg/.test(d2) && /top-left/.test(e) && /face is NOT visible/.test(stepLegs("up")[0]) && !/character's (LEFT|RIGHT)/.test(a + b),
+    "两步的腿怎么动：正面背面按画面左右说、不许转身，侧面近远腿，斜方向写对了朝向");
   const sp = buildPrompt(DEFAULT_PROMPTS.step, { view: DIRECTIONS.right.prompt, legs: c, height: 54, bg: "transparent background", note: "" });
   check(!/\{/.test(sp) && !/\d+\s*frames/i.test(sp) && /54 art pixels/.test(sp), "迈步提示词能填好（不提帧数，只要一个人）");
   check(isStepsAction({ id: "walk" }) && !isStepsAction({ id: "walk", steps: false }) && !isStepsAction({ id: "attack" }) && isStepsAction({ id: "run", steps: true }), "哪些动作按「站立 + 两步」做：移动默认是，可以关，别的动作可以开");
