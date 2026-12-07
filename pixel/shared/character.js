@@ -430,7 +430,7 @@ export function processStrip(raw, W, H, opts = {}) {
     const stand = Math.max(poseHeights[0] || 0, poseHeights[1] || 0);   // first poses stand upright in every default action
     if (stand > 0) {
       const scale = opts.refHeight / (stand / p);
-      if (Math.abs(scale - 1) > 0.12) {
+      if (Math.abs(scale - 1) > 0.05) {   // a character that changes size when it turns looks wrong in game
         warnings.push(`AI 画的像素比定稿${scale > 1 ? "粗" : "细"}，已缩放到定稿的大小`);
         for (const c of cells) Object.assign(c, resizeNearest(c.rgba, c.w, c.h, scale));
       }
