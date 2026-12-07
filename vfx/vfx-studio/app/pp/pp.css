@@ -49,3 +49,26 @@
   background: #26292f; color: #eee; border: 1px solid #3a3d44; border-radius: 8px;
   padding: 8px 14px; font-size: 13px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
+
+/* 获取模型列表（AI 通道配置） */
+.pp-model-row { display: flex; gap: 6px; align-items: stretch; }
+.pp-model-row > input { flex: 1; min-width: 0; }
+.pp-model-btn { flex: none; white-space: nowrap; }
+.pp-model-panel { margin-top: 6px; border: 1px solid var(--border, #33363d); border-radius: 8px; overflow: hidden; }
+.pp-model-panel.hidden, .pp-model-warn.hidden { display: none; }
+.pp-model-top { display: flex; gap: 8px; align-items: center; padding: 6px; border-bottom: 1px solid var(--border, #33363d); }
+.pp-model-top input { flex: 1; min-width: 0; }
+.pp-model-count { color: var(--muted, #9a9ca3); font-size: 12px; white-space: nowrap; }
+.pp-model-list { max-height: 220px; overflow: auto; display: flex; flex-direction: column; }
+.pp-model-item {
+  display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 10px;
+  background: none; border: none; border-bottom: 1px solid rgba(255, 255, 255, 0.04); color: inherit; cursor: pointer; font-size: 12.5px;
+}
+.pp-model-item:hover { background: rgba(255, 255, 255, 0.06); }
+.pp-model-item.on { background: rgba(90, 140, 255, 0.16); }
+.pp-model-id { flex: 1; word-break: break-all; font-family: ui-monospace, Consolas, monospace; }
+.pp-model-tag { flex: none; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(224, 180, 83, 0.18); color: #e0b453; }
+.pp-model-owner { flex: none; font-size: 11px; color: var(--muted, #9a9ca3); }
+.pp-model-empty { padding: 10px; color: var(--muted, #9a9ca3); font-size: 12px; }
+.pp-model-err { color: #f08a8a; }
+.pp-model-warn { margin-top: 6px; font-size: 12px; line-height: 1.5; color: #e0b453; }
