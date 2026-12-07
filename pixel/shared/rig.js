@@ -832,6 +832,61 @@ function tuckCape(rig, build) {
   }
 }
 
+/**
+ * A lying figure rests on the ground with its whole length, not on whatever hangs lowest (the near arm or the cape would
+ * hold it up and it floats): the body goes down to the line first, then the head, the near arm, the cape and (legs) the
+ * legs are each moved onto it, up or down, a few pixels at their joint. The far leg lies behind the near one, a bit higher.
+ */
+function lieDown(rig, pose, legs) {
+  const by = restInfo(rig).by, px = pxOf(rig), has = chain(rig);
+  /** how far the lowest pixel of these parts is above the line */
+  const gap = (p, ids) => { const m = placements(rig, p).map, l = ids.map(id => m.get(id)).filter(v => v && v.spr.w).map(v => by - (v.y + v.spr.h - 1)); return l.length ? Math.min(...l) : null; };
+  /** a joint moved down (+) / up (-) on the screen: shift is in the parent's own directions */
+  const move = (p, id, parent, down) => {
+    const m = placements(rig, p).map.get(parent);
+    if (!down || !m || !has.has(id)) return p;
+    const [x, y] = turn(0, down, -m.angle), sh = (p.shift && p.shift[id]) || {};
+    return { ...p, shift: { ...p.shift, [id]: { x: num(sh.x) + Math.round(x), y: num(sh.y) + Math.round(y) } } };
+  };
+  const clamp = (v, up, down) => Math.max(-px(up), Math.min(px(down), v));
+  const g = gap(pose, ["torso"]);
+  if (g === null) return groundPose(rig, pose);
+  pose = { ...pose, y: num(pose.y) + g - px(1) };
+  for (const [id, ids, up, down] of [["head", ["head"], 7, 4], ["arm_front_upper", ["arm_front_upper", "arm_front_lower"], 8, 2]]) {
+    const v = gap(pose, ids);
+    if (v !== null) pose = move(pose, id, "torso", clamp(v, up, down));
+  }
+  for (const [side, above] of legs ? [["front", 0], ["back", 2]] : [["front", 0]]) {
+    const hip = `leg_${side}_upper`, knee = `leg_${side}_lower`;
+    let v = gap(pose, [hip, knee]);
+    if (v !== null) pose = move(pose, hip, "torso", clamp(v - px(above), 5, 5));
+    v = gap(pose, [knee]);
+    if (v !== null) pose = move(pose, knee, hip, clamp(v - px(above), 2, 2));
+  }
+  // the cape lies flat under the body: the turn (and slide towards the head, where the shoulders hide its edge) that leaves
+  // the least of it standing up over the body, its edge on the line
+  if (gap(pose, ["cape"]) !== null) {
+    const flat = [];
+    const at = (pose.shift && pose.shift.cape) || {};
+    for (let t = -60; t <= 60; t += 5) for (let up = 0; up <= 16; up += 4) {
+      let q = { ...pose, rot: { ...pose.rot, cape: normAngle(num(pose.rot && pose.rot.cape) + t) }, shift: { ...pose.shift, cape: { x: num(at.x), y: num(at.y) - px(up) } } };
+      q = move(q, "cape", "torso", clamp(Math.min(0, gap(q, ["cape"])), 12, 0));
+      if (gap(q, ["cape"]) >= 0) flat.push({ q, out: capeOver(rig, q) + Math.abs(t) / 20 + up / 8 });
+    }
+    if (flat.length) pose = flat.reduce((a, b) => (b.out < a.out ? b : a)).q;
+  }
+  return groundPose(rig, pose);
+}
+
+/** how many cape pixels stick out over the top of the body (or beside it, where there is no body at all) */
+function capeOver(rig, pose) {
+  const top = new Map(), { list } = placements(rig, pose), solid = (v, x, y) => v.spr.rgba[(y * v.spr.w + x) * 4 + 3] >= 128;
+  for (const v of list) if (v.id !== "cape") for (let x = 0; x < v.spr.w; x++) for (let y = 0; y < v.spr.h; y++) if (solid(v, x, y)) { top.set(v.x + x, Math.min(top.get(v.x + x) ?? Infinity, v.y + y)); break; }
+  let n = 0;
+  for (const v of list) if (v.id === "cape") for (let x = 0; x < v.spr.w; x++) for (let y = 0; y < v.spr.h; y++) if (solid(v, x, y) && v.y + y < (top.get(v.x + x) ?? Infinity)) n++;
+  return n;
+}
+
 function deathCut(rig) {
   // knocked back, one foot steps back to catch the weight, the balance is gone, over backwards, down, the legs follow, still
   const px = pxOf(rig), rest = placements(rig, {}).map;
@@ -843,9 +898,9 @@ function deathCut(rig) {
     { x: -10, y: 5, torso: -30, head: -24, fu: -60, fl: -95, bu: -55, bl: -85, cape: -20, near: { dx: -7, shin: 10 }, far: { dx: 2, up: 5, shin: -30 } },
     { x: -12, y: 12, torso: -52, head: -46, fu: -90, fl: -115, bu: -80, bl: -105, cape: -40, near: { dx: 4, shin: -14 }, far: { dx: 7, up: 10, shin: -48 } },
     { x: -12, torso: -76, head: -70, fu: -110, fl: -130, bu: -100, bl: -125, f: [-95, -50], b: [-100, -62], cape: -70 },
-    { x: -12, torso: -90, head: -90, fu: -120, fl: -135, bu: -110, bl: -130, f: [-104, -70], b: [-115, -82], cape: -90 },
-    { x: -12, torso: -90, head: -84, fu: -90, fl: -90, bu: -94, bl: -98, f: [-90 - lf, -93], b: [-94 - lb, -96], cape: -90 },
-    { x: -12, torso: -90, head: -90, fu: -90, fl: -90, bu: -90, bl: -90, f: [-90 - lf, -90], b: [-90 - lb, -90], cape: -90 }
+    { x: -12, torso: -90, head: -90, fu: -120, fl: -135, bu: -110, bl: -130, f: [-104, -70], b: [-115, -82], cape: -90, lie: 1 },
+    { x: -12, torso: -90, head: -84, fu: -90, fl: -90, bu: -94, bl: -98, f: [-90 - lf, -93], b: [-94 - lb, -96], cape: -90, lie: 2 },
+    { x: -12, torso: -90, head: -90, fu: -90, fl: -90, bu: -90, bl: -90, f: [-90 - lf, -90], b: [-90 - lb, -90], cape: -90, lie: 2 }
   ];
   const foot = f => ({ dx: px(f.dx || 0), up: px(f.up || 0), shin: f.shin || 0 });
   const frames = K.map(f => {
@@ -857,7 +912,7 @@ function deathCut(rig) {
         arm_front_upper: f.fu, arm_front_lower: f.fl, arm_back_upper: f.bu, arm_back_lower: f.bl
       }
     });
-    if (f.f || !rest.has("leg_front_lower")) return tuckCape(rig, build);
+    if (f.f || !rest.has("leg_front_lower")) return f.lie ? lieDown(rig, tuckCape(rig, build), f.lie > 1) : tuckCape(rig, build);
     return offGround(rig, putFoot(rig, putFoot(rig, build(0), "back", foot(f.far)), "front", foot(f.near)));
   });
   return { id: "death", fps: 10, loop: false, frames };

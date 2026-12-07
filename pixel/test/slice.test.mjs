@@ -152,6 +152,11 @@ function motion(name, rig, H) {
   const lie = de.frames.map(p => Math.round(posePlacements(rig, p).map.get("torso").angle));
   check(low.every(v => v === 0) && lie.every((a, i) => !i || a <= lie[i - 1]) && lie.at(-1) === -90, `${name}：倒下去一路往后倒，不陷进地里也不浮着（${lie.join(" ")}）`);
 
+  // lying: the whole length rests on the ground, not one arm or the cape that holds the rest up
+  const rests = bakeAnimation(rig, de).frames.slice(-2).map(({ all: q }) => { let n = 0, on = 0; for (let x = 0; x < q.w; x++) for (let y = q.h - 1; y >= 0; y--) if (q.rgba[(y * q.w + x) * 4 + 3] >= 128) { n++; if (q.by - y <= 3) on++; break; } return on / n; });
+  const high = de.frames.slice(-2).map(p => { const m = posePlacements(rig, p).map, by = restInfo(rig).by; return Math.max(...["torso", "head", "leg_front_lower"].map(k => m.get(k)).filter(v => v && v.spr.w).map(v => by - (v.y + v.spr.h - 1))); });
+  check(rests.every(v => v >= 0.7) && high.every(v => v <= 2), `${name}：躺下以后整个人贴着地（${rests.map(v => Math.round(v * 100) + "%").join(" ")}，头 / 身体 / 近侧腿最多离地 ${Math.max(...high)} 像素）`);
+
   // the legs are never pulled out of the hips
   const pull = Math.max(...[...w, ...sw, ...de.frames].flatMap(p => Object.entries(p.shift || {}).filter(([k]) => /^leg_/.test(k)).map(([, s]) => Math.hypot(s.x, s.y))));
   check(pull <= 0.16 * H, `${name}：腿在胯那里最多挪 ${n(0, pull)} 像素（身高 ${H}）`);
