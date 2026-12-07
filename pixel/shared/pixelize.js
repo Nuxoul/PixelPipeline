@@ -202,7 +202,7 @@ export function estimatePitchByRuns(rgba, W, H) {
  * strongest colour edge near where it is expected. Handles AI pictures whose pixels are not all the same size.
  * Returns the sorted boundary positions, first 0 and last n.
  */
-export function gridLines(prof, pitch, offset, n) {
+export function gridLines(prof, pitch, offset, n, { strength = 0.3, window = 0.35 } = {}) {
   const sorted = Array.from(prof.subarray(1)).sort((a, b) => a - b);
   const floor = sorted[Math.floor(sorted.length * 0.4)] || 0;
   const e = new Float64Array(n + 1);
@@ -215,8 +215,8 @@ export function gridLines(prof, pitch, offset, n) {
     if (b > 0) peaks.push(b);
   }
   peaks.sort((a, b) => a - b);
-  const thr = peaks.length ? peaks[peaks.length >> 1] * 0.3 : Infinity;
-  const win = pitch * 0.35;
+  const thr = peaks.length ? peaks[peaks.length >> 1] * strength : Infinity;
+  const win = pitch * window;
   const snap = exp => {
     let best = 0, bi = exp;
     for (let k = Math.max(1, Math.ceil(exp - win)); k <= Math.min(n - 1, Math.floor(exp + win)); k++) {
@@ -250,7 +250,7 @@ export function gridLines(prof, pitch, offset, n) {
  * adapt: AI pixels are often a bit off the grid; also try the window moved by a quarter cell each way and
  * keep the one that is most one colour, so a cell lands on the AI pixel it mostly covers.
  */
-export function sampleCellsAt(rgba, W, H, xs, ys, { inset = 0.25, adapt = true } = {}) {
+export function sampleCellsAt(rgba, W, H, xs, ys, { inset = 0.25, adapt = true, reach = 0.25 } = {}) {
   const cw = xs.length - 1, ch = ys.length - 1;
   const out = new Uint8ClampedArray(cw * ch * 4);
   const counts = new Map();
@@ -270,7 +270,12 @@ export function sampleCellsAt(rgba, W, H, xs, ys, { inset = 0.25, adapt = true }
     const c = counts.get(bestKey);
     return n ? { key: bestKey, share: bestN / n, r: c.r / c.n, g: c.g / c.n, b: c.b / c.n } : null;
   };
-  const shifts = adapt ? [[0, 0], [-0.25, 0], [0.25, 0], [0, -0.25], [0, 0.25], [-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]] : [[0, 0]];
+  const shifts = [[0, 0]];
+  if (adapt) {
+    const steps = reach > 0.3 ? [-reach, -reach / 2, 0, reach / 2, reach] : [-reach, 0, reach];
+    for (const sy of steps) for (const sx of steps) if (sx || sy) shifts.push([sx, sy]);
+    shifts.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));   // nearest windows first: they win ties
+  }
   for (let cy = 0; cy < ch; cy++) {
     const ph = ys[cy + 1] - ys[cy];
     for (let cx = 0; cx < cw; cx++) {
@@ -283,7 +288,7 @@ export function sampleCellsAt(rgba, W, H, xs, ys, { inset = 0.25, adapt = true }
         if (xi1 <= xi0 || yi1 <= yi0) continue;
         const r = win(xi0, xi1, yi0, yi1);
         // the centre window wins ties; a moved one must be clearly more one colour
-        if (r && (!best || r.share > best.share + (best.centre ? 0.15 : 0))) best = { ...r, centre: sx === 0 && sy === 0 };
+        if (r && (!best || r.share > best.share + (best.centre ? 0.15 : 0.02))) best = { ...r, centre: sx === 0 && sy === 0 };
         if (best?.centre && best.share >= 0.9) break;
       }
       if (!best || best.key === -2) continue;
@@ -298,7 +303,7 @@ export function sampleCellsAt(rgba, W, H, xs, ys, { inset = 0.25, adapt = true }
  * Find the grid (regular comb first, then the run-length estimate) and sample it with boundaries snapped
  * to the real colour edges. opts.pixelSize: a number to force the pixel size. Returns { rgba, w, h, grid }.
  */
-export function sampleGrid(rgba, W, H, { pixelSize = 0, snap = true } = {}) {
+export function sampleGrid(rgba, W, H, { pixelSize = 0, snap = true, lines = {}, sample = {} } = {}) {
   let grid;
   const p0 = Number(pixelSize) > 0 ? Number(pixelSize) : 0;
   if (p0) {
@@ -318,9 +323,9 @@ export function sampleGrid(rgba, W, H, { pixelSize = 0, snap = true } = {}) {
   if (!grid.found) return { ...sampleCells(rgba, W, H, grid), grid };
   if (!snap) return { ...sampleCells(rgba, W, H, grid), grid };
   const { col, row } = profiles(rgba, W, H);
-  const xs = gridLines(col, grid.pitchX, grid.offsetX, W);
-  const ys = gridLines(row, grid.pitchY, grid.offsetY, H);
-  return { ...sampleCellsAt(rgba, W, H, xs, ys), grid: { ...grid, snapped: true } };
+  const xs = gridLines(col, grid.pitchX, grid.offsetX, W, lines);
+  const ys = gridLines(row, grid.pitchY, grid.offsetY, H, lines);
+  return { ...sampleCellsAt(rgba, W, H, xs, ys, sample), grid: { ...grid, snapped: true } };
 }
 
 // ─── sampling ──────────────────────────────────────────────────────────────────
@@ -588,8 +593,12 @@ export function mergeSimilarColors(img, tolerance = 24) {
 
 // ─── cleanup ───────────────────────────────────────────────────────────────────
 
-/** Remove isolated pixels: an opaque pixel with no same-coloured neighbour takes its neighbours' majority. */
-export function cleanOrphans(img, w, h) {
+/**
+ * Remove isolated pixels: an opaque pixel with no same-coloured neighbour takes its neighbours' majority —
+ * only when its colour is close to that majority (ΔE ≤ keepDetails; 0 = always). Lone pixels of a clearly
+ * different colour are kept: in pixel art those are eyes, highlights and gems.
+ */
+export function cleanOrphans(img, w, h, { keepDetails = 18 } = {}) {
   const src = img.slice();
   let changed = 0;
   const key = i => (src[i + 3] < 128 ? -1 : (src[i] << 16) | (src[i + 1] << 8) | src[i + 2]);
@@ -618,7 +627,8 @@ export function cleanOrphans(img, w, h) {
         if (opaque <= 1) { img[i + 3] = 0; img[i] = img[i + 1] = img[i + 2] = 0; changed++; }
         continue;
       }
-      if (bn >= 4) {
+      // a lone pixel of a clearly different colour is a detail (an eye, a highlight, a gem), not noise
+      if (bn >= 4 && (keepDetails <= 0 || deltaE2(src[i], src[i + 1], src[i + 2], (bk >> 16) & 255, (bk >> 8) & 255, bk & 255) <= keepDetails * keepDetails)) {
         img[i] = (bk >> 16) & 255; img[i + 1] = (bk >> 8) & 255; img[i + 2] = bk & 255; img[i + 3] = 255;
         changed++;
       }
@@ -718,7 +728,7 @@ export const DEFAULT_PIXELIZE = Object.freeze({
  */
 export function pixelize(src, W, H, options = {}) {
   const o = { ...DEFAULT_PIXELIZE, ...options };
-  let { rgba, w, h, grid } = sampleGrid(src, W, H, { pixelSize: o.pixelSize !== "auto" ? o.pixelSize : 0, snap: o.snap !== false });
+  let { rgba, w, h, grid } = sampleGrid(src, W, H, { pixelSize: o.pixelSize !== "auto" ? o.pixelSize : 0, snap: o.snap !== false, lines: o.lines || {}, sample: o.sample || {} });
   if (!grid.found) {
     grid = gridFromTarget(W, H, o.fallbackWidth);
     ({ rgba, w, h } = sampleCells(src, W, H, grid));
