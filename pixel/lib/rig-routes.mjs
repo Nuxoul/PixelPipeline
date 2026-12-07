@@ -1,0 +1,481 @@
+/**
+ * 2D skeleton (rig) API (/api/rig/...). Format: shared/rig-spec.md; contract: docs/骨骼编辑器-接口约定.md.
+ *   GET  /api/rig/<id>          { ok, rig: null | {...rig.json, parts: [{..., url}]}, stand, actions, weapons }
+ *   PUT  /api/rig/<id>          body { rig: {..., parts: [{..., png?}]}, anims?, weapon? } → saves (a part's PNG is only
+ *                               rewritten when `png` is given) → same shape as GET
+ *   POST /api/rig/<id>/sheet    body { serviceId, model } → ONE real image request (AI parts sheet, parts.js), raw saved
+ *                               in data/raw, cut → the current rig (old → rig.prev.json), anims kept → { ...GET, report }
+ *   POST /api/rig/<id>/recut    body { raw? } (default rig.sheet.raw) or { png } (data URL: a parts sheet picked from disk,
+ *                               saved in data/raw) → the same without a request → { ...GET, report, raw }
+ *   POST /api/rig/<id>/bake     body { actions?, weapon? } → anims baked into the character work (char/work.json) as
+ *                               cells <action>|right and <action>|left (left = mirrored) → { ok, cells, skipped }
+ *
+ * Files inside the asset folder:
+ *   char/rig/rig.json, char/rig/part_<id>.png          the rig (rig.json keeps no pictures, parts point at their file)
+ *   char/rig/rig.prev.json, char/rig/prev/part_<id>.png the rig before the last sheet / recut
+ *   char/cell_<a>_<d>.png + char/cell_<a>_<d>_back.png / _front.png   baked cells (same size strips, same anchor)
+ *
+ * Baked cells look exactly like the character page's own cells (strip, frameW / frameH / count, cx / base, hands
+ * relative to the anchor, handsV) plus mode: "rig" and layers: { back, front }. The anchor column is the body centre
+ * of the rig standing (bodyCenterX, the page's rule for its pictures), the same for every frame and every action;
+ * base = the rig's feet row (the templates stand every frame on it). A baked cell also keeps its own fps / loop (from the
+ * rig's animation): other directions of the same action may have another number of frames.
+ *
+ * ctx = { store, sendJson, readJsonBody, pngFromDataUrl, ... } (see server.mjs)
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { decodePng, encodePng, sniffImage } from "./png.mjs";
+import { generateImages } from "./ai.mjs";
+import * as R from "../shared/rig.js";
+import * as P from "../shared/parts.js";
+import * as C from "../shared/character.js";
+import { defaultGrip, weaponAim, normAngle, mirrorHand } from "../shared/hands.js";
+import { contentBounds, crop } from "../shared/pixelize.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TEAM_PRESETS = path.join(HERE, "..", "presets", "presets.json");
+/** = HANDS_V in web/js/character.js: the page throws away (and guesses again) hands saved with another version */
+export const HANDS_V = 3;
+/** the character page's action id → animation template (rig.js); other actions start from the rest pose */
+export const TEMPLATE_OF = Object.freeze({ walk: "walk", idle: "idle", attack: "swing", death: "death" });
+const TEMPLATES = new Set(Object.keys(R.ANIMATION_TEMPLATES));
+const WEAPON_KIND = /weapon|handheld/i;
+const PART_ID = /^[a-z0-9_]{1,40}$/;
+const ASSET_ID = /^[a-z0-9_-]{4,64}$/i;
+
+const cleanId = s => String(s || "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 40);
+const num = (v, lo, hi, d) => { const n = v === null || v === "" ? NaN : Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+const r3 = v => Math.round(v * 1000) / 1000;
+const round2 = v => Math.round(v * 100) / 100;
+/** biggest part picture (art pixels), parts sheet and biggest baked strip / frame (pixels, browsers can't draw wider canvases) */
+const MAX_PART = 512, MAX_SHEET = 4096, MAX_STRIP = 32000, MAX_FRAME_H = 2048;
+const NO_STAND = "这个角色还没有朝右的站立图，先在人物动画页生成方向";
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
+}
+function writeJson(file, obj) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), "utf8");
+  try { fs.renameSync(tmp, file); } catch { fs.copyFileSync(tmp, file); fs.rmSync(tmp, { force: true }); }
+}
+const fileUrl = (id, rel, dir) => {
+  let v = 0;
+  try { v = Math.round(fs.statSync(path.join(dir, rel)).mtimeMs); } catch { return null; }
+  return `/data/library/${id}/${rel}?v=${v}`;
+};
+/** width / height from a PNG header (no decoding); null when it isn't a PNG */
+const pngSize = buf => (buf.length > 24 && sniffImage(buf)?.ext === "png" ? { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) } : null);
+const dataUrl = (rgba, w, h) => "data:image/png;base64," + encodePng(w, h, rgba).toString("base64");
+
+// ─── files ─────────────────────────────────────────────────────────────────────
+
+const RIG_JSON = "char/rig/rig.json";
+const PREV_JSON = "char/rig/rig.prev.json";
+const partRel = pid => `char/rig/part_${pid}.png`;
+const readRig = dir => readJson(path.join(dir, RIG_JSON), null);
+
+/** rig.json → parts with their pixels (rig.js / parts.js form); parts whose file is missing are left out */
+export function loadRigPictures(dir, rig) {
+  const parts = [];
+  for (const p of rig?.parts || []) {
+    const f = path.join(dir, partRel(p.id));
+    if (!PART_ID.test(p.id || "") || !fs.existsSync(f)) continue;
+    const im = decodePng(fs.readFileSync(f));
+    // see-through pixels would mix differently once the body is split in two layers: a pixel is there or it isn't
+    for (let i = 3; i < im.rgba.length; i += 4) im.rgba[i] = im.rgba[i] >= 128 ? 255 : 0;
+    parts.push({ ...p, rgba: im.rgba, w: im.w, h: im.h });
+  }
+  return { ...rig, parts };
+}
+
+/** the standing picture facing right, cropped and anchored like the page's frames; null when there is none */
+function loadStand(dir) {
+  const f = path.join(dir, "char", "dir_right.png");
+  if (!fs.existsSync(f)) return null;
+  const im = decodePng(fs.readFileSync(f));
+  return C.frameFromRegion(im.rgba, im.w, im.h);
+}
+
+// ─── GET shape ─────────────────────────────────────────────────────────────────
+
+function actionsOf(store, asset, work) {
+  let list = Array.isArray(work.actions) && work.actions.length ? work.actions : null;
+  if (!list) {
+    // like the page: the asset's kind may bring its own actions (presets.json, then my presets)
+    const team = readJson(TEAM_PRESETS, {}).kinds || [], mine = store.readLocalPresets().kinds || [];
+    const kind = [...team, ...mine].find(k => k && k.id === asset.kind);
+    if (Array.isArray(kind?.actions) && kind.actions.length) list = kind.actions;
+  }
+  if (!list) list = C.DEFAULT_ACTIONS;
+  const out = [], seen = new Set();
+  for (const a of list) {
+    const id = cleanId(a?.id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: String(a.name || id).slice(0, 40), template: TEMPLATE_OF[id] || null });
+  }
+  return out;
+}
+
+/** a weapon asset: picture + grip + aim (the ones set on the character page, else the defaults) */
+function weaponOf(store, a, withPixels = false) {
+  const v = (a.versions || []).find(x => x.v === a.current) || (a.versions || []).at(-1);
+  if (!v) return null;
+  const file = path.join(store.assetDir(a.id), v.file);
+  if (!fs.existsSync(file)) return null;
+  const im = decodePng(fs.readFileSync(file));
+  const g = a.grip;
+  const grip = g && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { x: +g.x, y: +g.y } : defaultGrip(im.w, im.h);
+  const aim = a.aim !== undefined && a.aim !== null && a.aim !== "" && Number.isFinite(+a.aim) ? normAngle(+a.aim) : weaponAim(im.rgba, im.w, im.h, grip);
+  const out = { id: a.id, name: a.name, url: `/data/library/${a.id}/${v.file}?v=${encodeURIComponent(a.updatedAt || "")}`, w: im.w, h: im.h, grip, aim };
+  return withPixels ? { ...out, rgba: im.rgba } : out;
+}
+
+function weaponsList(store) {
+  const out = [];
+  for (const a of store.listAssets("")) {
+    if (!WEAPON_KIND.test(String(a.kind || "")) && !a.grip) continue;
+    try { const w = weaponOf(store, a); if (w) out.push(w); } catch { /* broken picture: not offered */ }
+  }
+  return out;
+}
+
+function rigView(ctx, id) {
+  const { store } = ctx;
+  const asset = store.readAsset(id), dir = store.assetDir(id);
+  const work = readJson(path.join(dir, "char", "work.json"), {});
+  const rig = readRig(dir);
+  let stand = null;
+  const sf = path.join(dir, "char", "dir_right.png");
+  const size = fs.existsSync(sf) ? pngSize(fs.readFileSync(sf)) : null;
+  if (size) {
+    const m = work.directions?.right || {};
+    stand = { url: fileUrl(id, "char/dir_right.png", dir), ...size, ...(Number.isFinite(m.cx) ? { cx: m.cx, base: m.base } : {}) };
+  }
+  return {
+    ok: true,
+    rig: rig && { ...rig, parts: (rig.parts || []).map(p => ({ ...p, url: fileUrl(id, partRel(p.id), dir) })) },
+    stand,
+    actions: actionsOf(store, asset, work),
+    weapons: weaponsList(store)
+  };
+}
+
+// ─── cleaning what the page sends ──────────────────────────────────────────────
+
+const point = (v, d) => ({ x: r3(num(v?.x, -4096, 4096, d.x)), y: r3(num(v?.y, -4096, 4096, d.y)) });
+
+/** one pose (rig-spec.md): x, y, rot {}, shift {}, weaponBehind */
+export function cleanPose(p) {
+  const o = { x: r3(num(p?.x, -4096, 4096, 0)), y: r3(num(p?.y, -4096, 4096, 0)), rot: {} };
+  if (p?.rot && typeof p.rot === "object") {
+    for (const [k, v] of Object.entries(p.rot)) if (PART_ID.test(k) && v !== null && v !== "" && Number.isFinite(+v)) o.rot[k] = r3(num(v, -3600, 3600, 0));
+  }
+  if (p?.shift && typeof p.shift === "object") {
+    const s = {};
+    for (const [k, v] of Object.entries(p.shift)) if (PART_ID.test(k) && v && typeof v === "object") s[k] = point(v, { x: 0, y: 0 });
+    if (Object.keys(s).length) o.shift = s;
+  }
+  if (p?.weaponBehind) o.weaponBehind = true;
+  return o;
+}
+
+export function cleanAnims(src) {
+  const out = {};
+  if (!src || typeof src !== "object" || Array.isArray(src)) return out;
+  for (const [k, a] of Object.entries(src).slice(0, 40)) {
+    const id = cleanId(k);
+    if (!id || !a || typeof a !== "object") continue;
+    const template = TEMPLATES.has(a.template) ? a.template : null;
+    out[id] = {
+      template,
+      fps: num(a.fps, 1, 60, 8),
+      loop: a.loop === undefined || a.loop === null ? template === "walk" || template === "idle" : Boolean(a.loop),
+      frames: Array.isArray(a.frames) ? a.frames.slice(0, 120).map(cleanPose) : []
+    };
+  }
+  return out;
+}
+
+const weaponIdOf = v => (typeof v === "string" && ASSET_ID.test(v) ? v : null);
+
+/** PUT body → rig.json (writes the part pictures that came with it, removes the ones of parts that are gone) */
+function saveRigFromBody(ctx, dir, b, old) {
+  const src = b.rig && typeof b.rig === "object" ? b.rig : null;
+  if (!src && !old) throw fail(400, "还没有骨骼，要带上 rig");
+  const base = src || old;
+  if (!Array.isArray(base.parts) || !base.parts.length) throw fail(400, "骨骼里没有部件");
+  // pictures first (a bad one stops everything before anything is written)
+  const list = [], seen = new Set();
+  for (const p of base.parts.slice(0, 40)) {
+    const pid = String(p?.id || "");
+    if (!PART_ID.test(pid)) throw fail(400, `部件的名字不对：${pid.slice(0, 40) || "（空）"}（只能用小写字母、数字、下划线）`);
+    if (seen.has(pid)) throw fail(400, `部件 ${pid} 重复了`);
+    seen.add(pid);
+    const full = path.join(dir, partRel(pid));
+    let png = null, size = null;
+    if (src && p.png) { try { png = size = ctx.pngFromDataUrl(p.png); } catch { throw fail(400, `部件 ${pid} 的图读不出来（要是 PNG）`); } }
+    else if (fs.existsSync(full)) size = pngSize(fs.readFileSync(full));
+    if (!size) throw fail(400, `部件 ${pid} 没有图（新部件要带 png）`);
+    const { w, h } = size;
+    if (!(w > 0 && h > 0) || w > MAX_PART || h > MAX_PART) throw fail(400, `部件 ${pid} 的图是 ${w}×${h}，最大 ${MAX_PART}×${MAX_PART}`);
+    list.push({ p, pid, png, w, h });
+  }
+  if (!list.some(({ p }) => !p.parent)) throw fail(400, "没有根部件（躯干不能挂在别的部件上）");
+  fs.mkdirSync(path.join(dir, "char", "rig"), { recursive: true });
+  const parts = list.map(({ p, pid, png, w, h }) => {
+    if (png) fs.writeFileSync(path.join(dir, partRel(pid)), png.buf);
+    const pivot = point(p.pivot, { x: w / 2, y: h / 2 });
+    const parent = typeof p.parent === "string" && PART_ID.test(p.parent) && p.parent !== pid ? p.parent : null;
+    return { id: pid, w, h, pivot, parent, at: point(p.at, parent ? { x: 0, y: 0 } : pivot), z: Number.isFinite(+p.z) ? +p.z : (P.PART_SPEC[pid]?.z ?? 5), file: partRel(pid) };
+  });
+  const keep = new Set(parts.map(p => `part_${p.id}.png`));
+  for (const f of fs.readdirSync(path.join(dir, "char", "rig"))) if (/^part_[a-z0-9_]+\.png$/.test(f) && !keep.has(f)) fs.rmSync(path.join(dir, "char", "rig", f), { force: true });
+  const g = base.grip;
+  const grip = g && typeof g === "object" && PART_ID.test(g.part || "") && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { part: g.part, x: r3(+g.x), y: r3(+g.y) } : null;
+  const anims = b.anims !== undefined ? cleanAnims(b.anims) : src && src.anims !== undefined ? cleanAnims(src.anims) : old?.anims || {};
+  const weapon = b.weapon !== undefined ? weaponIdOf(b.weapon) : src && src.weapon !== undefined ? weaponIdOf(src.weapon) : old?.weapon ?? null;
+  const rig = {
+    version: R.RIG_VERSION, view: "right",
+    height: Math.round(num(base.height, 0, 4096, 0)), weaponZ: Number.isFinite(+base.weaponZ) ? +base.weaponZ : R.DEFAULT_WEAPON_Z,
+    grip, parts, anims, weapon,
+    sheet: old?.sheet || null,
+    updatedAt: new Date().toISOString()
+  };
+  if (!(rig.height > 0)) rig.height = R.restInfo(loadRigPictures(dir, rig)).height;
+  writeJson(path.join(dir, RIG_JSON), rig);
+  return rig;
+}
+
+// ─── AI parts sheet → rig ──────────────────────────────────────────────────────
+
+/** cut a saved AI parts sheet (file in data/raw) → { res (parts.js rigFromSheet), report } */
+function cutSheet(store, dir, rawName) {
+  const rp = store.rawPath(rawName);
+  if (!rp || !fs.existsSync(rp)) throw fail(400, `找不到 AI 原图 ${rawName}`);
+  const buf = fs.readFileSync(rp);
+  if (sniffImage(buf)?.ext !== "png") throw fail(400, "AI 原图不是 PNG，切不了");
+  const stand = loadStand(dir);
+  if (!stand) throw fail(400, NO_STAND);
+  let raw;
+  try { raw = decodePng(buf); } catch { throw fail(400, "AI 原图坏了，读不出来"); }
+  const res = P.rigFromSheet(raw.rgba, raw.w, raw.h, { refFrame: stand, palette: C.paletteOf(stand.rgba) });
+  const cut = res.cut || {};
+  const pct = v => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
+  const report = {
+    match: pct(res.match), same: pct(res.same), pass: res.pass || 1,
+    parts: Object.keys(cut.parts || {}).length, missing: cut.missing || [],
+    pixelSize: pct(cut.pixelSize), joints: res.joints || null,
+    warnings: [...new Set([...(cut.warnings || []), ...(res.warnings || [])])]
+  };
+  if (!res.rig) report.warnings.unshift("AI 图里没认出能拼成骨骼的部件");
+  return { res, report };
+}
+
+/** a cut sheet becomes the current rig: the old one → rig.prev.json (+ its pictures in char/rig/prev/), anims kept */
+function saveCutRig(dir, res, rawName, report, old) {
+  const rdir = path.join(dir, "char", "rig");
+  fs.mkdirSync(rdir, { recursive: true });
+  if (old) {
+    const pdir = path.join(rdir, "prev");
+    fs.rmSync(pdir, { recursive: true, force: true });
+    fs.mkdirSync(pdir, { recursive: true });
+    const parts = (old.parts || []).map(p => {
+      const from = path.join(dir, partRel(p.id)), rel = `char/rig/prev/part_${p.id}.png`;
+      if (fs.existsSync(from)) fs.copyFileSync(from, path.join(dir, rel));
+      return { ...p, file: rel };
+    });
+    writeJson(path.join(dir, PREV_JSON), { ...old, parts });
+  }
+  for (const f of fs.readdirSync(rdir)) if (/^part_[a-z0-9_]+\.png$/.test(f)) fs.rmSync(path.join(rdir, f), { force: true });
+  const parts = res.rig.parts.map(({ rgba, ...p }) => {
+    fs.writeFileSync(path.join(dir, partRel(p.id)), encodePng(p.w, p.h, rgba));
+    return { ...p, file: partRel(p.id) };
+  });
+  const rig = {
+    version: R.RIG_VERSION, view: "right", height: res.rig.height, weaponZ: res.rig.weaponZ ?? R.DEFAULT_WEAPON_Z,
+    grip: res.rig.grip || null, parts,
+    anims: old?.anims || {}, weapon: old?.weapon ?? null,
+    sheet: { raw: rawName, report },
+    updatedAt: new Date().toISOString()
+  };
+  writeJson(path.join(dir, RIG_JSON), rig);
+  return rig;
+}
+
+function recut(ctx, id, dir, rawName) {
+  const old = readRig(dir);
+  const { res, report } = cutSheet(ctx.store, dir, rawName);
+  if (!res.rig) return { status: 422, body: { ok: false, error: report.warnings[0], raw: rawName, report } };
+  saveCutRig(dir, res, rawName, report, old);
+  return { status: 200, body: { ...rigView(ctx, id), report, raw: rawName } };
+}
+
+// ─── bake into the character work ──────────────────────────────────────────────
+
+/**
+ * Bake one animation: frames cropped to the body, anchored on the rig's body-centre column (shift = that column −
+ * the rig's own anchor column, world pixels) and the feet row; one symmetric canvas (like the page's canvasFor) so
+ * the mirrored left side fits the same strip size.
+ */
+function bakeOne(rig, poses, { aim, shift }) {
+  const canvas = R.canvasForAnimation(rig, poses);
+  if ((canvas.w + Math.abs(shift)) * 2 * poses.length > MAX_STRIP || canvas.h > MAX_FRAME_H) return null;
+  const b = R.bakeAnimation(rig, { frames: poses }, { canvas, snap: true, aim });
+  const frames = b.frames.map(f => {
+    const box = contentBounds(f.all.rgba, f.all.w, f.all.h) || { x: f.all.ax + shift, y: f.all.by, w: 1, h: 1 };
+    const cut = fr => ({ ...crop(fr.rgba, fr.w, fr.h, box), ax: fr.ax + shift - box.x, by: fr.by - box.y });
+    return { all: cut(f.all), back: cut(f.back), front: cut(f.front) };
+  });
+  const hands = b.hands.every(Boolean) ? b.hands.map(h => ({ ...h, dx: round2(h.dx - shift) })) : null;
+  const cv = C.canvasFor(frames.map(f => f.all), 1);
+  return { frames, hands, cv };
+}
+
+function bake(ctx, id, dir, b) {
+  const { store } = ctx;
+  const rigJson = readRig(dir);
+  if (!rigJson) throw fail(400, loadStand(dir) ? "还没有骨骼，先让 AI 画部件图（或者重新切已有的）" : NO_STAND);
+  const rig = loadRigPictures(dir, rigJson);
+  if (!rig.parts.length) throw fail(400, "骨骼的部件图都不见了");
+  // the weapon: only for clean angles (snap) and for the templates' shapes (never below the feet line)
+  const wid = b.weapon !== undefined ? weaponIdOf(b.weapon) : rigJson.weapon;
+  let weapon = null;
+  if (wid) {
+    const a = store.readAsset(wid);
+    if (a) weapon = weaponOf(store, a, true);
+    // the one saved in the rig may have been deleted from the library since: bake as without a weapon
+    else if (b.weapon !== undefined) throw fail(400, "找不到这把武器");
+  }
+  const aim = weapon ? weapon.aim : -45;
+  // anchor column: the body centre of the rig standing (the page's rule), the same for every action
+  // (still.ax = the rig's anchor column in that picture, so the shift in world pixels is the difference)
+  const still = R.renderPose(rig, {}, { margin: 0 }).all;
+  const shift = C.bodyCenterX(still.rgba, still.w, still.h) - still.ax;
+
+  const anims = rigJson.anims || {};
+  let actions = Array.isArray(b.actions) && b.actions.length ? b.actions.map(cleanId).filter(Boolean) : Object.keys(anims);
+  if (!actions.length) {
+    // nothing animated yet: the character's actions that have a template
+    const work = readJson(path.join(dir, "char", "work.json"), {});
+    actions = actionsOf(store, store.readAsset(id), work).map(a => a.id).filter(a => TEMPLATE_OF[a]);
+  }
+  const workFile = path.join(dir, "char", "work.json");
+  const work = readJson(workFile, {});
+  work.cells = work.cells && typeof work.cells === "object" ? work.cells : {};
+  const cells = [], skipped = [], files = [];
+  for (const act of [...new Set(actions)]) {
+    const an = anims[act], tpl = an?.template || TEMPLATE_OF[act];
+    let poses = an?.frames?.length ? an.frames : null;
+    let fps = an?.fps, loop = an?.loop;
+    if (!poses && tpl && TEMPLATES.has(tpl)) {
+      const t = R.animationFor(rig, tpl, { weapon: weapon || undefined });
+      poses = t.frames; fps ??= t.fps; loop ??= t.loop;
+    }
+    if (!poses?.length) { skipped.push(act); continue; }
+    const baked = bakeOne(rig, poses, { aim, shift });
+    if (!baked) throw fail(400, `「${act}」的画面太大了：有的帧把人物挪得太远，或者帧太多`);
+    const { frames, hands, cv } = baked;
+    for (const d of ["right", "left"]) {
+      const flip = d === "left" ? C.mirrorFrame : f => f;
+      const rel = `char/cell_${act}_${d}.png`, back = `char/cell_${act}_${d}_back.png`, front = `char/cell_${act}_${d}_front.png`;
+      for (const [file, layer] of [[rel, "all"], [back, "back"], [front, "front"]]) {
+        const st = C.stripFromFrames(frames.map(f => flip(f[layer])), cv);
+        files.push([file, encodePng(st.w, st.h, st.rgba)]);
+      }
+      work.cells[`${act}|${d}`] = {
+        rawFile: null, rows: 1, mirrored: d === "left", warnings: [], status: "done", error: "", prompt: "",
+        frameW: cv.w, frameH: cv.h, count: frames.length, cx: cv.cx, base: cv.base,
+        file: rel, mode: "rig", layers: { back, front },
+        fps: num(fps, 1, 60, 8), loop: loop !== false,
+        ...(hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {})
+      };
+      cells.push(`${act}|${d}`);
+    }
+  }
+  if (cells.length) {
+    // everything worked: only now the files change
+    fs.mkdirSync(path.join(dir, "char"), { recursive: true });
+    for (const [file, buf] of files) fs.writeFileSync(path.join(dir, file), buf);
+    work.updatedAt = new Date().toISOString();
+    writeJson(workFile, work);
+  }
+  return { ok: true, cells, skipped };
+}
+
+// ─── routes ────────────────────────────────────────────────────────────────────
+
+export async function handleRigApi(req, res, url, ctx) {
+  const { store, sendJson, readJsonBody } = ctx;
+  const m = /^\/api\/rig\/([a-z0-9_-]+)(?:\/(sheet|recut|bake))?$/i.exec(url.pathname);
+  if (!m) return false;
+  const [, id, sub] = m;
+  const method = req.method || "GET";
+  const asset = store.readAsset(id);
+  if (!asset) { sendJson(res, 404, { ok: false, error: "找不到这个素材" }); return true; }
+  const dir = store.assetDir(id);
+
+  if (!sub && method === "GET") { sendJson(res, 200, rigView(ctx, id)); return true; }
+
+  if (!sub && method === "PUT") {
+    const b = (await readJsonBody(req)) || {};
+    saveRigFromBody(ctx, dir, b, readRig(dir));
+    sendJson(res, 200, rigView(ctx, id));
+    return true;
+  }
+
+  if (sub === "recut" && method === "POST") {
+    const b = (await readJsonBody(req)) || {};
+    if (!loadStand(dir)) throw fail(400, NO_STAND);
+    let raw = typeof b.raw === "string" && b.raw ? b.raw : readRig(dir)?.sheet?.raw;
+    if (b.png) {
+      const png = ctx.pngFromDataUrl(b.png);
+      if (Math.min(png.w, png.h) < 64 || Math.max(png.w, png.h) > MAX_SHEET) throw fail(400, `部件图是 ${png.w}×${png.h}，要在 64 到 ${MAX_SHEET} 像素之间`);
+      raw = store.saveRaw(png.buf, "png");
+    }
+    if (!raw) throw fail(400, "没有 AI 部件图可切（先生成一张）");
+    const r = recut(ctx, id, dir, raw);
+    sendJson(res, r.status, r.body);
+    return true;
+  }
+
+  if (sub === "sheet" && method === "POST") {
+    const b = (await readJsonBody(req)) || {};
+    const stand = loadStand(dir);
+    if (!stand) throw fail(400, NO_STAND);
+    const service = store.readServices().find(s => s.id === b.serviceId);
+    if (!service) throw fail(400, "先在「设置」里加一个 AI 服务");
+    const model = b.model || service.models?.[0];
+    const old = readRig(dir);
+    const prompt = P.partsPrompt({ view: C.DIRECTIONS.right.prompt, height: stand.by + 1, bg: C.BACKGROUNDS.transparent, joints: old?.sheet?.report?.joints || null });
+    const ref = P.refPicture(stand);
+    const ac = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+    const t0 = Date.now();
+    const r = await generateImages({
+      service, model, prompt, n: 1, size: P.PARTS_SIZE,
+      refImages: [dataUrl(ref.rgba, ref.w, ref.h)],
+      extra: { background: "transparent", output_format: "png" }, signal: ac.signal
+    });
+    const img = r.images?.[0];
+    if (!img) throw fail(502, `AI 没给图${r.errors?.length ? "：" + r.errors.join("；") : ""}`);
+    const raw = store.saveRaw(img.buf, img.ext);
+    const out = recut(ctx, id, dir, raw);
+    sendJson(res, out.status, { ...out.body, ms: Date.now() - t0, ...(r.note ? { note: r.note } : {}) });
+    return true;
+  }
+
+  if (sub === "bake" && method === "POST") {
+    const b = (await readJsonBody(req)) || {};
+    sendJson(res, 200, bake(ctx, id, dir, b));
+    return true;
+  }
+
+  sendJson(res, 405, { ok: false, error: `不支持 ${method}` });
+  return true;
+}

@@ -7,15 +7,23 @@
  * Hand anchor points (挂点): work cells keep `hands` (one per frame, { dx, dy, angle, flip, behind } from the frame
  * anchor); saved animations keep `hands` (one per frame, { x, y, angle, flip, behind } in frame pixels).
  *
+ * Cells baked from the 2D skeleton (mode: "rig", see lib/rig-routes.mjs) also have the body in two layers, strips of the
+ * same size and anchor as the cell's: back, then the weapon, then front. They also keep their own fps / loop, set in the
+ * skeleton editor. The page sends such a cell back without a picture, its files stay as they are. A saved animation is
+ * on the page's shared canvas (one for all cells), so there the layers are moved onto that canvas too (fitLayers).
+ *
  * Files inside the asset folder:
  *   char/work.json, char/dir_<dir>.png, char/cell_<action>_<dir>.png   working state
+ *   char/cell_<action>_<dir>_back.png / _front.png                       its layers (mode: "rig" only)
  *   anim_<action>_<dir>.png                                              saved animations (read by the exporter)
+ *   anim_<action>_<dir>_back.png / _front.png                            their layers (animation.layers = { back, front })
  *
  * ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, DATA_DIR }
  */
 import fs from "node:fs";
 import path from "node:path";
 import { cleanHand, normAngle } from "../shared/hands.js";
+import { encodePng, decodePng } from "./png.mjs";
 
 const DIRS = new Set(["down", "up", "left", "right", "down_right", "down_left", "up_right", "up_left"]);
 const cleanId = s => String(s || "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 40);
@@ -42,6 +50,63 @@ function animationHands(list, count, fw, fh) {
   return out;
 }
 
+// ─── layers of rig cells ───
+
+/** the saved layers of a rig cell: { back, front, w, h (strip), frameW, count, cx, base }; null when there are none */
+function savedLayers(dir, cell) {
+  if (cell?.mode !== "rig" || !cell.layers || !(cell.frameW > 0) || !(cell.count > 0)) return null;
+  try {
+    const [back, front] = ["back", "front"].map(k => decodePng(fs.readFileSync(path.join(dir, cell.file.replace(/\.png$/, `_${k}.png`)))));
+    if (back.w !== cell.frameW * cell.count || front.w !== back.w || front.h !== back.h) return null;
+    return { back: back.rgba, front: front.rgba, w: back.w, h: back.h, frameW: cell.frameW, count: cell.count, cx: cell.cx, base: cell.base };
+  } catch { return null; }
+}
+
+/**
+ * Layers for a strip of the whole body sent by the page (png { rgba, w, h }, at { frameW, count, cx, base }), from the
+ * saved ones: moved onto the page's canvas, frames found again when they were reordered, copied or deleted. Pixels
+ * changed by hand go to the layer that shows there, so back + front is always exactly the strip.
+ * null when the strip is another picture altogether (e.g. made again by AI).
+ */
+function fitLayers(png, at, src) {
+  const { w: W, h: H } = png, fw = at.frameW, sx0 = src.cx - at.cx, sy0 = src.base - at.base;
+  const whole = new Uint32Array(png.rgba.buffer, png.rgba.byteOffset, W * H);
+  const back = new Uint32Array(src.back.buffer, src.back.byteOffset, src.w * src.h), front = new Uint32Array(src.front.buffer, src.front.byteOffset, src.w * src.h);
+  const alpha = new Uint8Array(png.rgba.buffer, png.rgba.byteOffset, W * H * 4);
+  const out = { back: new Uint32Array(W * H), front: new Uint32Array(W * H) };
+  // pixel of source frame j under pixel (x, y) of a frame on the new canvas (−1 = outside)
+  const under = (j, x, y) => { const sx = x + sx0, sy = y + sy0; return sx >= 0 && sy >= 0 && sx < src.frameW && sy < src.h ? sy * src.w + j * src.frameW + sx : -1; };
+  const drawn = new Uint32Array(src.w * src.h);
+  for (let i = 0; i < drawn.length; i++) drawn[i] = front[i] || back[i];
+  const pixel = (i, x, y) => { const p = y * W + i * fw + x; return alpha[p * 4 + 3] ? whole[p] : 0; };
+  const same = (i, j) => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < fw; x++) { const s = under(j, x, y); if (pixel(i, x, y) !== (s < 0 ? 0 : drawn[s])) return false; }
+    return true;
+  };
+  let solid = 0, changed = 0;
+  for (let i = 0; i < at.count; i++) {
+    let j = i < src.count && same(i, i) ? i : -1;
+    for (let k = 0; j < 0 && k < src.count; k++) if (k !== i && same(i, k)) j = k;
+    if (j < 0) j = Math.min(i, src.count - 1);
+    let backUsed = false;
+    for (let y = 0; y < src.h && !backUsed; y++) for (let x = 0; x < src.frameW; x++) if (back[y * src.w + j * src.frameW + x]) { backUsed = true; break; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < fw; x++) {
+      const v = pixel(i, x, y), s = under(j, x, y), p = y * W + i * fw + x;
+      let b = s < 0 ? 0 : back[s], f = s < 0 ? 0 : front[s];
+      if (v) solid++;
+      if (v !== (f || b)) {
+        changed++;
+        if (!v) b = f = 0;
+        else if (f || !backUsed) f = v;   // (back empty = the weapon is behind the whole body on this frame)
+        else b = v;
+      }
+      out.back[p] = b; out.front[p] = f;
+    }
+  }
+  if (changed > solid * 0.4) return null;
+  return { back: encodePng(W, H, out.back), front: encodePng(W, H, out.front) };
+}
+
 function writeJson(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp${process.pid}`;
@@ -62,7 +127,10 @@ const fileUrl = (id, rel, dir) => {
 function withUrls(id, dir, work) {
   const out = structuredClone(work);
   for (const d of Object.values(out.directions || {})) if (d.file) d.url = fileUrl(id, d.file, dir);
-  for (const c of Object.values(out.cells || {})) if (c.file) c.url = fileUrl(id, c.file, dir);
+  for (const c of Object.values(out.cells || {})) {
+    if (c.file) c.url = fileUrl(id, c.file, dir);
+    if (c.layers) c.layerUrls = { back: fileUrl(id, c.layers.back, dir), front: fileUrl(id, c.layers.front, dir) };
+  }
   return out;
 }
 
@@ -110,14 +178,19 @@ export async function handleCharacterApi(req, res, url, ctx) {
       work.directions[d] = { ...cleanMeta(v, ["rawFile", "mirrored", "warnings", "status", "error", "cx", "base", "prompt"]), file: has ? rel : null };
       if (has) keepFiles.add(rel);
     }
-    for (const [key, v] of Object.entries(b.cells || {})) {
+    for (let [key, v] of Object.entries(b.cells || {})) {
       const [act, d] = String(key).split("|");
       const a = cleanId(act);
       if (!a || !DIRS.has(d) || !v) continue;
       const rel = `char/cell_${a}_${d}.png`;
+      const was = v.mode === "rig" ? old.cells?.[`${a}|${d}`] : null, src = was && savedLayers(dir, was);
+      // baked again since the page read it: the files are the new ones, so are the sizes, hands and speed
+      if (src && !v.png && ["frameW", "frameH", "count", "cx", "base"].some(k => v[k] !== was[k])) v = was;
+      let layers = src && !v.png ? { back: null, front: null } : null;   // no new picture: the layer files stay as they are
       if (v.png) {
         const png = pngFromDataUrl(v.png);
         if (v.frameW > 0 && v.count > 0 && png.w !== v.frameW * v.count) { sendJson(res, 400, { ok: false, error: `${key} 的条带宽度和帧数对不上` }); return true; }
+        if (src && v.frameW > 0 && v.count > 0) layers = fitLayers(png, { frameW: v.frameW, count: v.count, cx: num(v.cx, 0, v.frameW, src.cx), base: num(v.base, 0, png.h, src.base) }, src);
         fs.writeFileSync(path.join(dir, rel), png.buf);
       }
       const has = fs.existsSync(path.join(dir, rel));
@@ -128,6 +201,23 @@ export async function handleCharacterApi(req, res, url, ctx) {
       }
       if (typeof v.stepNote === "string" && v.stepNote.trim()) work.cells[`${a}|${d}`].stepNote = v.stepNote.slice(0, 2000);
       if (v.mode === "breathe") work.cells[`${a}|${d}`].mode = "breathe";
+      // baked from the 2D skeleton: its two layers and its own speed
+      if (v.mode === "rig") {
+        const cell = work.cells[`${a}|${d}`];
+        cell.mode = "rig";
+        const fps = v.fps ?? was?.fps, loop = v.loop ?? was?.loop;
+        if (fps !== undefined) cell.fps = num(fps, 1, 60, 8);
+        if (loop !== undefined) cell.loop = Boolean(loop);
+        if (has && layers) {
+          cell.layers = {};
+          for (const k of ["back", "front"]) {
+            const file = `char/cell_${a}_${d}_${k}.png`;
+            if (layers[k]) fs.writeFileSync(path.join(dir, file), layers[k]);
+            cell.layers[k] = file;
+            keepFiles.add(file);
+          }
+        }
+      }
       if (Number.isInteger(v.handsV)) work.cells[`${a}|${d}`].handsV = v.handsV;
       const hands = has ? workHands(v.hands, Math.round(num(v.count, 0, 256, 0))) : undefined;
       if (hands) work.cells[`${a}|${d}`].hands = hands;
@@ -146,6 +236,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
     if (!list.length) { sendJson(res, 400, { ok: false, error: "没有可保存的动画" }); return true; }
     const anims = [];
     const files = new Set();
+    const work = readJson(workFile, {});
     for (const a of list) {
       const act = cleanId(a.actionId || a.action);
       const d = DIRS.has(a.direction) ? a.direction : cleanId(a.direction);
@@ -158,14 +249,20 @@ export async function handleCharacterApi(req, res, url, ctx) {
       files.add(file);
       fs.writeFileSync(path.join(dir, file), png.buf);
       const hands = animationHands(a.hands, count, frameW, png.h);
+      const cx = Math.round(num(a.cx, 0, frameW, frameW / 2)), base = Math.round(num(a.base, 0, png.h, png.h - 1));
+      // baked from the 2D skeleton: the body in two layers as well, the weapon goes between them
+      const src = savedLayers(dir, work.cells?.[`${act}|${d}`]), lay = src && fitLayers(png, { frameW, count, cx, base }, src);
+      const layers = lay && { back: `anim_${act}_${d}_back.png`, front: `anim_${act}_${d}_front.png` };
+      if (lay) for (const k of ["back", "front"]) { fs.writeFileSync(path.join(dir, layers[k]), lay[k]); files.add(layers[k]); }
       anims.push({
         id: `${act}_${d}`, name: `${act}_${d}`,
         action: String(a.actionName || act).slice(0, 40), actionId: act,
         direction: d, directionName: String(a.directionName || d).slice(0, 20),
         fps: num(a.fps, 1, 60, 8), loop: a.loop !== false,
         file, frameW, frameH: png.h, count,
-        cx: Math.round(num(a.cx, 0, frameW, frameW / 2)), base: Math.round(num(a.base, 0, png.h, png.h - 1)),
-        ...(hands ? { hands } : {})
+        cx, base,
+        ...(hands ? { hands } : {}),
+        ...(layers ? { layers } : {})
       });
     }
     for (const f of fs.readdirSync(dir)) if (/^anim_.+\.png$/i.test(f) && !files.has(f)) fs.rmSync(path.join(dir, f), { force: true });

@@ -7,11 +7,13 @@
  *   "N frames"            → N poses side by side in one row (sprite strip)
  *   "4 directions" / "8 directions" → that many views side by side
  *   "a grid of C columns and R rows" → poses in that grid
+ *   "PARTS SHEET" (骨骼: parts.js partsPrompt) → a small figure taken apart (parts-figure.mjs); with MOCKBAD one whole figure
  *   background = "transparent" (Images API) → transparent background
  * Models whose id contains "image" or "banana" refuse chat completions (like real image models).
  */
 import http from "node:http";
 import { encodePng } from "../lib/png.mjs";
+import { partsSheet } from "./parts-figure.mjs";
 
 const PORT = Number(process.argv[2] || 14299);
 const MODELS = ["gpt-image-mock", "nano-banana-mock", "gpt-5-mock", "text-embedding-mock"];
@@ -39,6 +41,7 @@ function sprite(n, pose, dir) {
 }
 
 function fakePicture(prompt, seed, { transparent = false } = {}) {
+  if (/PARTS SHEET/.test(prompt) && !/MOCKBAD/.test(prompt)) { const s = partsSheet(seed); return encodePng(s.w, s.h, s.rgba); }
   const frames = Math.min(16, Number(/(\d+)\s*(?:frames|帧)/i.exec(prompt)?.[1] || 0));
   const dirs = Number(/(\d+)\s*(?:directions|views|方向)/i.exec(prompt)?.[1] || 0);
   const count = frames || dirs || 1;

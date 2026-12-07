@@ -6,10 +6,15 @@
  * input:
  *   name          display name
  *   exportName    file / folder name (ASCII recommended)
- *   animations    [{ name, fps, loop, frames: [{ rgba, w, h }], hands? }]   — a still image = one animation, one frame
+ *   animations    [{ name, fps, loop, frames: [{ rgba, w, h }], hands?, layers? }]   — a still image = one animation, one frame
  *                 hands: one { x, y, angle, flip, behind, hidden? } per frame, frame pixels (see shared/hands.js) — the hand
  *                 point (挂点) a separate weapon picture is attached to; hidden = no weapon on that frame (e.g. dying).
  *                 Animations without hands export as before.
+ *                 layers: { back: [{ rgba, w, h }], front: [{ rgba, w, h }] } — skeleton (rig) animations: the same frames split
+ *                 in two (back = the body behind the weapon, front = the near arm / hand over it; back + front = the frame).
+ *                 Every target then draws back → weapon on the hand → front, in sync (see LAYER_SPACE). Animations without
+ *                 layers export exactly as before; so do layers that don't fit their frames (+ a line in summary.warnings).
+ *                 layersError: why an animation that should have layers comes without them (goes into summary.warnings).
  *   pivot         "center" | "bottom"   (bottom = feet on the bottom edge)
  *   grip          weapon pictures only: { x, y } pixels of the picture = the point the hand holds
  *   aim           weapon pictures only: the direction the weapon points in its own picture, degrees clockwise (y down):
@@ -96,6 +101,23 @@ export function cleanExportHands(list, count) {
   return out;
 }
 
+/**
+ * an animation's layers → { back, front } (each one frame per frame, the same size as it) or null when it has none
+ * (or they don't match the frames — then the animation exports as a plain one)
+ */
+export function cleanLayers(layers, frames) {
+  if (!layers || typeof layers !== "object" || !Array.isArray(frames) || !frames.length) return null;
+  const ok = list => Array.isArray(list) && list.length === frames.length &&
+    list.every((f, i) => f && f.rgba && f.w === frames[i].w && f.h === frames[i].h && f.rgba.length === f.w * f.h * 4);
+  return ok(layers.back) && ok(layers.front) ? { back: layers.back, front: layers.front } : null;
+}
+
+/** Chinese lines for animations that should have layers but export as plain ones (layers missing / not fitting) */
+export const layerWarnings = animations => (animations || []).filter(a => a?.frames?.length && (a.layersError || (a.layers && !cleanLayers(a.layers, a.frames))))
+  .map(a => `动画「${a.name}」：${a.layersError || "前后两层的图和动画对不上（张数或大小不一样）"}，这段先按不分层导出（武器会整个盖在身体前面或后面）。在骨骼编辑器里重新烘一次、再到人物动画页存一次就好。`);
+
+export const LAYER_SPACE = "layers (skeleton animations): every frame is also split in two pictures of the same size and place — back = the body behind the weapon, front = the near arm / hand in front of it (back + front = the whole frame). Draw back, then the weapon on the hand point, then front, all on the same frame. On frames where the weapon goes behind the body (hand.behind) draw the weapon first; skeleton frames then have an empty back and everything in front, so back → weapon → front gives the same picture";
+
 /** { x, y } with finite numbers, or null */
 export function cleanGrip(g) {
   return g && typeof g === "object" && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { x: num(+g.x), y: num(+g.y) } : null;
@@ -107,53 +129,8 @@ export const cleanAim = a => (a === null || a === undefined || a === "" || !Numb
 export const HAND_SPACE = "hand: frame pixels from the frame's top-left corner, y down (fractions allowed); angle = degrees clockwise on screen = where the weapon points, 0 = right; flip = draw the weapon mirrored left-right; behind = draw it behind the body; hidden = true: don't show the weapon on this frame (left out when false). Draw a weapon (grip and aim come with the weapon, aim 0 if it has none): translate(x, y) · rotate(angle - (flip ? -aim : aim)) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)";
 export const GRIP_SPACE = "grip: pixels from the picture's top-left corner, y down = the point the hand holds; aim: the direction the weapon points in its own picture, degrees clockwise (y down), 0 = right, -45 = up-right. On a hand the picture turns by angle - aim (mirrored: angle + aim), so weapon pictures may point any way";
 
-/**
- * Unity: a prefab of the weapon — a SpriteRenderer turned by aim (rotation Z = aim: Unity turns counter-clockwise with
- * y up, so the picture's clockwise -aim on screen is +aim here). Put under "Hand" it holds the weapon right.
- * Written the way Unity 2021.3 saves one (PrefabUtility.SaveAsPrefabAsset). sprite: { fileID, guid }, size in units.
- */
-export function unityWeaponPrefab({ name, sprite, aim, size, seed }) {
-  const h = hash128(`pixelpipeline:weapon-prefab:${seed}`);
-  const id = k => BigInt(`0x${h.slice(k * 8, k * 8 + 15)}`) % 9000000000000000000n + 100000000000000000n;
-  const go = id(0), tr = id(1), sr = id(2);
-  const r = aim * Math.PI / 360, f = v => +(+v).toPrecision(8) || 0;
-  return {
-    prefab: `%YAML 1.1
-%TAG !u! tag:unity3d.com,2011:
---- !u!1 &${go}
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: ${tr}}
-  - component: {fileID: ${sr}}
-  m_Layer: 0
-  m_Name: ${name}
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &${tr}
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: ${go}}
-  m_LocalRotation: {x: 0, y: 0, z: ${f(Math.sin(r))}, w: ${f(Math.cos(r))}}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_RootOrder: 0
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: ${num(aim)}}
---- !u!212 &${sr}
-SpriteRenderer:
+/** Unity: the text of a SpriteRenderer component (after its "--- !u!212" line); go: its GameObject's fileID */
+const spriteRendererYaml = (go, sprite, size) => `SpriteRenderer:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -204,8 +181,106 @@ SpriteRenderer:
   m_WasSpriteAssigned: 1
   m_MaskInteraction: 0
   m_SpriteSortPoint: 0
-`,
+`;
+
+/**
+ * Unity: a prefab of the weapon — a SpriteRenderer turned by aim (rotation Z = aim: Unity turns counter-clockwise with
+ * y up, so the picture's clockwise -aim on screen is +aim here). Put under "Hand" it holds the weapon right.
+ * Written the way Unity 2021.3 saves one (PrefabUtility.SaveAsPrefabAsset). sprite: { fileID, guid }, size in units.
+ */
+export function unityWeaponPrefab({ name, sprite, aim, size, seed }) {
+  const h = hash128(`pixelpipeline:weapon-prefab:${seed}`);
+  const id = k => BigInt(`0x${h.slice(k * 8, k * 8 + 15)}`) % 9000000000000000000n + 100000000000000000n;
+  const go = id(0), tr = id(1), sr = id(2);
+  const r = aim * Math.PI / 360, f = v => +(+v).toPrecision(8) || 0;
+  return {
+    prefab: `%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &${go}
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: ${tr}}
+  - component: {fileID: ${sr}}
+  m_Layer: 0
+  m_Name: ${name}
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &${tr}
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: ${go}}
+  m_LocalRotation: {x: 0, y: 0, z: ${f(Math.sin(r))}, w: ${f(Math.cos(r))}}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_RootOrder: 0
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: ${num(aim)}}
+--- !u!212 &${sr}
+${spriteRendererYaml(go, sprite, size)}`,
     meta: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:weapon-prefab-guid:${seed}`)}\nPrefabImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n`
+  };
+}
+
+/**
+ * Unity: a ready body for skeleton (layered) animations: root SpriteRenderer (the back layer) with the empty child "Hand"
+ * (the weapon goes under it) and the child "Front" (SpriteRenderer, the front layer, z -0.02 = nearest to the camera).
+ * The clips move Hand and change both pictures. back / front: { fileID, guid } of the sprites shown before anything
+ * plays, size in units.
+ */
+export function unityLayerPrefab({ name, back, front, size, seed }) {
+  const id = k => BigInt(`0x${hash128(`pixelpipeline:layer-prefab:${seed}:${k}`).slice(0, 15)}`) % 9000000000000000000n + 100000000000000000n;
+  // [GameObject, Transform, SpriteRenderer]
+  const ids = { root: [id(0), id(1), id(2)], hand: [id(3), id(4)], front: [id(5), id(6), id(7)] };
+  const node = ([go, tr, sr], nm, { father = null, children = [], z = 0, order = 0, sprite = null } = {}) => `--- !u!1 &${go}
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: ${tr}}
+${sr ? `  - component: {fileID: ${sr}}\n` : ""}  m_Layer: 0
+  m_Name: ${nm}
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &${tr}
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: ${go}}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: ${z}}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:${children.length ? "\n" + children.map(c => `  - {fileID: ${c}}`).join("\n") : " []"}
+  m_Father: {fileID: ${father || 0}}
+  m_RootOrder: ${order}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+${sr ? `--- !u!212 &${sr}\n${spriteRendererYaml(go, sprite, size)}` : ""}`;
+  return {
+    prefab: `%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+${node(ids.root, name, { children: [ids.hand[1], ids.front[1]], sprite: back })}${node(ids.hand, "Hand", { father: ids.root[1] })}${node(ids.front, "Front", { father: ids.root[1], z: -0.02, order: 1, sprite: front })}`,
+    meta: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:layer-prefab-guid:${seed}`)}\nPrefabImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n`
   };
 }
 
@@ -390,6 +465,135 @@ func update_hand() -> void:
 `;
 }
 
+/** Godot 4: the script of the "Front" AnimatedSprite2D (skeleton layers) under the body's AnimatedSprite2D */
+export function godotFrontScript(title) {
+  return `extends AnimatedSprite2D
+## Front layer (the near arm / hand) of ${title} — generated by PixelPipeline.
+## Scene: AnimatedSprite2D (the body = the layer behind the weapon) → Hand (the weapon under it) → Front (this node,
+## after Hand). Godot draws children after their parent, in order: body → weapon → Front, so the near hand covers
+## the grip. (A weapon with show_behind_parent is drawn before the body; on those frames the body layer is empty.)
+## Front always shows the same animation and frame as its parent (and copies centered / offset / flip_h / flip_v /
+## self_modulate, and uses its material); animations without a front layer hide it. Don't play Front yourself.
+
+
+func _ready() -> void:
+\tuse_parent_material = true
+\tvar body := get_parent() as AnimatedSprite2D
+\tif body != null:
+\t\t# at once when the body changes, so body, weapon and Front never show different frames
+\t\tbody.frame_changed.connect(_on_body_changed)
+\t\tbody.animation_changed.connect(_on_body_changed)
+\tsync_with_body()
+
+
+func _on_body_changed() -> void:
+\tvar hand := get_parent().get_node_or_null("Hand")
+\tif hand != null and hand.has_method("update_hand"):
+\t\thand.call("update_hand")
+\tsync_with_body()
+
+
+func _process(_delta: float) -> void:
+\tsync_with_body()
+
+
+func sync_with_body() -> void:
+\tvar body := get_parent() as AnimatedSprite2D
+\tif body == null or sprite_frames == null or not sprite_frames.has_animation(body.animation):
+\t\tvisible = false
+\t\treturn
+\tif is_playing():
+\t\tstop()
+\tif animation != body.animation:
+\t\tanimation = body.animation
+\tframe = body.frame
+\tcentered = body.centered
+\toffset = body.offset
+\tflip_h = body.flip_h
+\tflip_v = body.flip_v
+\tself_modulate = body.self_modulate
+\tposition = Vector2.ZERO
+\tvisible = true
+`;
+}
+
+/** Lua, shared by PixelSprite and PixelAtlas: the front layer (skeleton animations) — an ImageLabel over the body */
+export const ROBLOX_PLACE_FRONT = `-- Skeleton (layered) animations: the body ImageLabel shows the layer behind the weapon; the near arm / hand is a
+-- second ImageLabel next to it (same Parent, named <body>_Front, made here) drawn over the weapon: ZIndex + 2
+-- (the weapon is body ZIndex - 1 or + 1). It copies the body's Size / Position / AnchorPoint / Visible / colour… the
+-- moment they change (also after the animation ended or was stopped) and goes away with the body.
+type Front = { label: ImageLabel, on: boolean, conns: { RBXScriptConnection } }
+local FRONT_COPIES = { "Size", "Position", "AnchorPoint", "ZIndex", "Visible", "ImageColor3", "ImageTransparency", "ScaleType", "Parent" }
+local fronts = (setmetatable({}, { __mode = "k" }) :: any) :: { [any]: Front }
+
+local function followBody(body: any, front: Front)
+	local f = front.label
+	f.Size = body.Size
+	f.Position = body.Position
+	f.AnchorPoint = body.AnchorPoint
+	f.ZIndex = body.ZIndex + 2
+	f.ImageColor3 = body.ImageColor3
+	f.ImageTransparency = body.ImageTransparency
+	f.ScaleType = body.ScaleType
+	f.Visible = front.on and body.Visible
+	if f.Parent ~= body.Parent then
+		f.Parent = body.Parent
+	end
+end
+
+-- the body was removed: remove its front layer too
+local function dropFront(body: any)
+	local front = fronts[body]
+	if front then
+		fronts[body] = nil
+		for _, c in front.conns do
+			c:Disconnect()
+		end
+		front.label:Destroy()
+	end
+end
+
+local function placeFront(body: any, image: string?, x: number, y: number, w: number, h: number)
+	local front = fronts[body]
+	if image == nil then
+		-- no front layer on this frame (an animation without layers): hide it
+		if front and front.on then
+			front.on = false
+			front.label.Visible = false
+		end
+		return
+	end
+	if front == nil then
+		local label = Instance.new("ImageLabel")
+		label.Name = body.Name .. "_Front"
+		label.BackgroundTransparency = 1
+		label.BorderSizePixel = 0
+		label.ResampleMode = Enum.ResamplerMode.Pixelated
+		local made: Front = { label = label, on = true, conns = {} }
+		for _, prop in FRONT_COPIES do
+			local changed = body:GetPropertyChangedSignal(prop):Connect(function()
+				followBody(body, made)
+			end)
+			table.insert(made.conns, changed)
+		end
+		local destroying = body.Destroying:Connect(function()
+			dropFront(body)
+		end)
+		table.insert(made.conns, destroying)
+		fronts[body] = made
+		front = made
+	end
+	local f = front.label
+	if f.Image ~= image then
+		f.Image = image :: string
+	end
+	f.ImageRectOffset = Vector2.new(x, y)
+	f.ImageRectSize = Vector2.new(w, h)
+	front.on = true
+	followBody(body, front)
+end
+`;
+
 /** Lua, shared by PixelSprite and PixelAtlas: put a weapon ImageLabel on a hand point */
 export const ROBLOX_PLACE_WEAPON = `-- Weapon on the hand (挂点). info = { image, flipImage, size = { w, h }, grip = { x, y }, aim?, rect?, flipRect? }
 -- (the <name>_weapon module of the weapon's own export, or PixelAtlas.weapon(data, name) for a weapon in an atlas).
@@ -473,13 +677,16 @@ function normalizeFrames(animations, pivot) {
     anims: animations.map((a, i) => {
       // hand points move with their frame onto the shared canvas
       const hands = cleanExportHands(a.hands, a.frames.length);
+      // skeleton layers move onto the shared canvas exactly like their frames
+      const layers = cleanLayers(a.layers, a.frames);
       return {
         name: a.name || `anim${i}`,
         id: asciiId(a.name, `anim${i}`).toLowerCase(),
         fps: Math.max(1, +a.fps || 8),
         loop: a.loop !== false,
         frames: a.frames.map(place),
-        hands: hands && hands.map((h, k) => { const [ox, oy] = offsetOf(a.frames[k]); return { ...h, x: num(h.x + ox), y: num(h.y + oy) }; })
+        hands: hands && hands.map((h, k) => { const [ox, oy] = offsetOf(a.frames[k]); return { ...h, x: num(h.x + ox), y: num(h.y + oy) }; }),
+        ...(layers ? { layers: { back: layers.back.map(place), front: layers.front.map(place) } } : {})
       };
     })
   };
@@ -512,6 +719,19 @@ function exportGeneric(ctx, o) {
       path: `generic/frames/${base}_${a.id}_${String(i).padStart(2, "0")}.png`, kind: "image", width: cw, height: ch, rgba: buf
     })));
   }
+  // skeleton layers: two more sheets laid out exactly like the main one (+ the layer frames of layered animations)
+  const layerFiles = {};
+  if (ctx.hasLayers) {
+    for (const L of ["back", "front"]) {
+      const sh = packRows(ctx.layerRows[L], cw, ch, o.padding);
+      layerFiles[L] = `${base}_${L}.png`;
+      files.push({ path: `generic/${base}_${L}.png`, kind: "image", width: sh.texW, height: sh.texH, rgba: sh.rgba });
+      if (o.scale > 1) files.push({ path: `generic/${base}_${L}_x${o.scale}.png`, kind: "image", width: sh.texW * o.scale, height: sh.texH * o.scale, rgba: upscale(sh.rgba, sh.texW, sh.texH, o.scale) });
+    }
+    anims.forEach(a => a.layers && ["back", "front"].forEach(L => a.layers[L].forEach((buf, i) => files.push({
+      path: `generic/frames/${base}_${a.id}_${String(i).padStart(2, "0")}_${L}.png`, kind: "image", width: cw, height: ch, rgba: buf
+    }))));
+  }
   const frames = [], tags = [];
   let k = 0;
   anims.forEach((a, r) => {
@@ -542,8 +762,9 @@ function exportGeneric(ctx, o) {
       frameTags: tags,
       pixelSprite: {
         name: ctx.name, frameSize: { w: cw, h: ch }, pivot: ctx.pivot,
-        animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length })),
+        animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length, ...(ctx.hasLayers && a.layers ? { layers: true } : {}) })),
         ...(ctx.hasHands ? { handSpace: HAND_SPACE } : {}),
+        ...(ctx.hasLayers ? { layers: { back: layerFiles.back, front: layerFiles.front, order: ["back", "weapon", "front"], layerSpace: LAYER_SPACE } } : {}),
         ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim, gripSpace: GRIP_SPACE } : {})
       }
     }
@@ -786,6 +1007,68 @@ export function addUnityHandCurves(clip, locals, times, { active = false } = {})
   return t;
 }
 
+/**
+ * Skeleton layers in a clip written by unityAnim / atlas unityClip (after addUnityHandCurves, if any): the child "Front"
+ * (a SpriteRenderer) shows the front layer — sprites: one { guid, internalId } per key, at times — and/or is switched
+ * on / off for the whole clip (active: 1 / 0; null = no on/off curve). The root's own sprite curve shows the back layer.
+ */
+export function addUnityFrontLayer(clip, { sprites = null, times = [], active = null } = {}) {
+  const path = "Front", crc = crc32(path);
+  const swap = (s, from, to) => {
+    if (!s.includes(from)) throw new Error(`Unity 动画模板里找不到「${from.trim()}」`);
+    return s.replace(from, () => to);
+  };
+  const ref = s => `{fileID: ${s.internalId}, guid: ${s.guid}, type: 3}`;
+  // the root's sprite binding (typeID 212, path 0): float bindings go before it, the Front sprite binding after it
+  const rootSprite = "    - serializedVersion: 2\n      path: 0\n      attribute: 0\n      script: {fileID: 0}\n      typeID: 212\n      customType: 23\n      isPPtrCurve: 1\n";
+  let t = clip;
+  if (active === 0 || active === 1) {
+    const curve = `  - curve:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 0
+        value: ${active}
+        inSlope: Infinity
+        outSlope: Infinity
+        tangentMode: 103
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    attribute: m_IsActive
+    path: ${path}
+    classID: 1
+    script: {fileID: 0}`;
+    t = t.includes("  m_FloatCurves: []\n") ? swap(t, "  m_FloatCurves: []\n", `  m_FloatCurves:\n${curve}\n`) : swap(t, "  m_PPtrCurves:\n", `${curve}\n  m_PPtrCurves:\n`);
+    t = t.includes("  m_EditorCurves: []\n") ? swap(t, "  m_EditorCurves: []\n", `  m_EditorCurves:\n${curve}\n`) : swap(t, "  m_EulerEditorCurves:", `${curve}\n  m_EulerEditorCurves:`);
+    t = swap(t, rootSprite, `    - serializedVersion: 2\n      path: ${crc}\n      attribute: ${crc32("m_IsActive")}\n      script: {fileID: 0}\n      typeID: 1\n      customType: 0\n      isPPtrCurve: 0\n${rootSprite}`);
+  }
+  if (sprites && sprites.length) {
+    const keys = sprites.map((s, i) => `    - time: ${times[i]}\n      value: ${ref(s)}`).join("\n");
+    t = swap(t, "  m_SampleRate:", `  - curve:\n${keys}\n    attribute: m_Sprite\n    path: ${path}\n    classID: 212\n    script: {fileID: 0}\n  m_SampleRate:`);
+    t = swap(t, rootSprite, `${rootSprite}    - serializedVersion: 2\n      path: ${crc}\n      attribute: 0\n      script: {fileID: 0}\n      typeID: 212\n      customType: 23\n      isPPtrCurve: 1\n`);
+    t = swap(t, "  m_AnimationClipSettings:", `${sprites.map(s => `    - ${ref(s)}`).join("\n")}\n  m_AnimationClipSettings:`);
+  }
+  return t;
+}
+
+/** Unity README lines for skeleton layers: the layered animations, the others (names joined, "" = none) */
+export const UNITY_LAYER_README = (anims, others, prefab) => [
+  `骨骼动画分了两层（${anims}）：武器要夹在身体和前面那只手中间。`,
+  `  最省事：把 ${prefab} 拖进场景，身体、Hand、Front 都搭好了；再把 .anim 拖到它身上（Unity 会自动加 Animator），武器放到 Hand 下面。`,
+  `  少了 Front 子物体，前面那只手就不显示，所以别只用一个 SpriteRenderer 放这些动画。自己搭的话：`,
+  `  1. 播放动画的物体（SpriteRenderer + Animator）自己显示「身后层」（身体，在武器后面）。`,
+  `  2. 在它下面再建一个子物体，名字必须叫 Front，加一个 SpriteRenderer（Sorting Layer、Order in Layer 和身体一样），位置 (0, 0, -0.02)：`,
+  `     动画每帧给它换「前手层」的图（近侧手臂和手，盖在武器上面），和身体同一帧切换。`,
+  `  3. 武器照常放在 Hand 下面：Hand 的 z 是 ±0.01，所以前后顺序是 身体(0) → 武器(-0.01) → Front(-0.02)；武器该在身体后面的帧 Hand 的 z = +0.01，这时身后层是空的，整个身体都在 Front 里，武器就在最后面。`,
+  `  项目要是改成了按 Y 轴排序（Transparency Sort Mode = Custom Axis），z 就不管用了：把 Front 的 Order in Layer 设成比身体大 2，武器在前面的帧比身体大 1。`,
+  `  人物要转身就把整个物体的 x 缩放设成 -1（别用 SpriteRenderer 的 Flip X，那只翻身体这一层）；几个人物会叠在一起时，给人物加一个 Sorting Group，各层才不会互相穿插。`,
+  ...(others ? [`  没分层的动画（${others}）会把 Front 关掉（Active 勾掉），分层的动画会把它打开。`] : [])
+];
+
 /** ppu; hidden: some frames have no weapon */
 export const UNITY_HAND_README = (ppu, hidden = false) => [
   `挂武器（挂点）：动画里带了每一帧手的位置。`,
@@ -824,14 +1107,35 @@ function exportUnity(ctx, o) {
   const clips = [];
   let withHands = 0;
   const anyHidden = anims.some(a => a.hands?.some(h => h.hidden));
+  // skeleton layers: two more textures sliced exactly like the main one; the body shows back, the child "Front" front
+  const layer = {};
+  if (ctx.hasLayers && !single) {
+    for (const L of ["back", "front"]) {
+      const sh = packRows(ctx.layerRows[L], cw, ch, o.padding);
+      const guid = hash128(`pixelpipeline:sprite:tex:${id}:${L}`);
+      const list = sprites.map((s, k) => ({ ...s, name: `${id}_${L}_${s.name.slice(id.length + 1)}`, spriteId: hash128(`pixelpipeline:sprite:${id}:${L}:${k}`) }));
+      layer[L] = { guid, list };
+      files.push({ path: `${dir}/${id}_${L}.png`, kind: "image", width: sh.texW, height: sh.texH, rgba: sh.rgba });
+      files.push({ path: `${dir}/${id}_${L}.png.meta`, kind: "text", text: unityTextureMeta({ guid, sprites: list, single: false, ppu, texW: sh.texW, texH: sh.texH, pivot }) });
+    }
+  }
   if (!single) {
     anims.forEach((a, r) => {
       const sp = sprites.filter(s => s.anim === r);
       const clipName = `${id}_${a.id}`;
-      let text = unityAnim({ name: clipName, texGuid, sprites: sp, fps: a.fps, loop: a.loop });
+      const lay = layer.back && a.layers;
+      let text = unityAnim({ name: clipName, texGuid: lay ? layer.back.guid : texGuid, sprites: lay ? layer.back.list.filter(s => s.anim === r) : sp, fps: a.fps, loop: a.loop });
       if (a.hands) {
         text = addUnityHandCurves(text, a.hands.map(h => unityHandLocal(h, { w: cw, h: ch, pivot, ppu })), sp.map((_, i) => num(i / a.fps)), { active: anyHidden });
         withHands++;
+      }
+      if (layer.back) {
+        // Front shows the front layer; it is switched off in animations without layers (and on again in the others)
+        text = addUnityFrontLayer(text, {
+          sprites: lay ? layer.front.list.filter(s => s.anim === r).map(s => ({ guid: layer.front.guid, internalId: s.internalId })) : null,
+          times: sp.map((_, i) => num(i / a.fps)),
+          active: ctx.plainNames.length ? (lay ? 1 : 0) : null
+        });
       }
       files.push({ path: `${dir}/${clipName}.anim`, kind: "text", text });
       files.push({ path: `${dir}/${clipName}.anim.meta`, kind: "text", text: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:sprite:anim:${clipName}`)}\nNativeFormatImporter:\n  externalObjects: {}\n  mainObjectFileID: 7400000\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n` });
@@ -844,6 +1148,13 @@ function exportUnity(ctx, o) {
     files.push({ path: `${dir}/${id}.prefab`, kind: "text", text: pf.prefab });
     files.push({ path: `${dir}/${id}.prefab.meta`, kind: "text", text: pf.meta });
   }
+  if (layer.back) {
+    // the ready body: back + Hand + Front, showing the first layered frame
+    const k = sprites.findIndex(s => anims[s.anim].layers), ref = L => ({ fileID: layer[L].list[k].internalId, guid: layer[L].guid });
+    const pf = unityLayerPrefab({ name: id, back: ref("back"), front: ref("front"), size: [cw / ppu, ch / ppu], seed: `sprite:${id}` });
+    files.push({ path: `${dir}/${id}_body.prefab`, kind: "text", text: pf.prefab });
+    files.push({ path: `${dir}/${id}_body.prefab.meta`, kind: "text", text: pf.meta });
+  }
   files.push({
     path: `${dir}/README.txt`, kind: "text", text: [
       `${ctx.name} → Unity`,
@@ -855,10 +1166,12 @@ function exportUnity(ctx, o) {
         `  武器图本来${aimWords(ctx.aim)}，旋转 Z 填 ${ctx.aim} 它才朝 Hand 指的方向；Hand 左右翻转的帧它会跟着一起翻。`,
         `  更省事：直接把 ${id}.prefab 拖到 Hand 下面，里面就是这张图，位置 0、旋转 Z = ${ctx.aim} 已经填好。`
       ] : []),
-      ...(withHands ? ["", ...UNITY_HAND_README(ppu, anyHidden)] : [])
+      ...(withHands ? ["", ...UNITY_HAND_README(ppu, anyHidden)] : []),
+      ...(layer.back ? ["", `分层的图：${id}_back.png（身后层）、${id}_front.png（前手层），切法和 ${id}.png 一样；${id}.png 还是完整的一张（不带武器时直接用）。`,
+        ...UNITY_LAYER_README(ctx.layerNames.join("、"), ctx.plainNames.join("、"), `${id}_body.prefab`)] : [])
     ].join("\n")
   });
-  return { files, info: { target: "unity", ppu, sprites: sprites.length, clips: clips.length, ...(withHands ? { handClips: withHands } : {}) } };
+  return { files, info: { target: "unity", ppu, sprites: sprites.length, clips: clips.length, ...(withHands ? { handClips: withHands } : {}), ...(layer.back ? { layerClips: ctx.layerNames.length } : {}) } };
 }
 
 // ─── Godot 4 ───────────────────────────────────────────────────────────────────
@@ -890,40 +1203,58 @@ ${placement}
 `
     });
   } else {
-    const subs = [], animText = [];
-    let n = 0;
-    anims.forEach((a, r) => {
-      const fr = a.frames.map((_, i) => {
-        const rc = sheet.rects[r][i];
-        const sid = `AtlasTexture_${n++}`;
-        subs.push(`[sub_resource type="AtlasTexture" id="${sid}"]\natlas = ExtResource("1_tex")\nregion = Rect2(${rc.x}, ${rc.y}, ${rc.w}, ${rc.h})\n`);
-        return `{\n"duration": 1.0,\n"texture": SubResource("${sid}")\n}`;
+    // SpriteFrames over one sheet (all rows have the main sheet's layout): rows = the animation indexes to put in
+    const framesTres = (png, rows) => {
+      const subs = [], animText = [];
+      let n = 0;
+      rows.forEach(r => {
+        const a = anims[r];
+        const fr = a.frames.map((_, i) => {
+          const rc = sheet.rects[r][i];
+          const sid = `AtlasTexture_${n++}`;
+          subs.push(`[sub_resource type="AtlasTexture" id="${sid}"]\natlas = ExtResource("1_tex")\nregion = Rect2(${rc.x}, ${rc.y}, ${rc.w}, ${rc.h})\n`);
+          return `{\n"duration": 1.0,\n"texture": SubResource("${sid}")\n}`;
+        });
+        animText.push(`{\n"frames": [${fr.join(", ")}],\n"loop": ${a.loop ? "true" : "false"},\n"name": &"${a.id}",\n"speed": ${num(a.fps)}\n}`);
       });
-      animText.push(`{\n"frames": [${fr.join(", ")}],\n"loop": ${a.loop ? "true" : "false"},\n"name": &"${a.id}",\n"speed": ${num(a.fps)}\n}`);
-    });
-    files.push({
-      path: `${dir}/${lid}_frames.tres`, kind: "text", text: `[gd_resource type="SpriteFrames" load_steps=${n + 2} format=3]
+      return `[gd_resource type="SpriteFrames" load_steps=${n + 2} format=3]
 
-[ext_resource type="Texture2D" path="${resDir}/${lid}.png" id="1_tex"]
+[ext_resource type="Texture2D" path="${resDir}/${png}" id="1_tex"]
 
 ${subs.join("\n")}
 [resource]
 animations = [${animText.join(", ")}]
-`
-    });
+`;
+    };
+    const allRows = anims.map((_, r) => r);
+    files.push({ path: `${dir}/${lid}_frames.tres`, kind: "text", text: framesTres(`${lid}.png`, allRows) });
     if (handScript) files.push({ path: `${dir}/${handScript}`, kind: "text", text: godotHandScript(`"${ctx.name}"`, handAnims.map(a => [a.id, a.hands])) });
+    // skeleton layers: the body plays <lid>_back_frames.tres (the layer behind the weapon), a child "Front" (after Hand)
+    // shows the front layer of the same frame; <lid>_frames.tres stays the whole picture
+    const front = ctx.hasLayers ? `${lid}_front.gd` : null;
+    if (front) {
+      for (const L of ["back", "front"]) {
+        const sh = packRows(ctx.layerRows[L], cw, ch, o.padding);
+        files.push({ path: `${dir}/${lid}_${L}.png`, kind: "image", width: sh.texW, height: sh.texH, rgba: sh.rgba });
+      }
+      files.push({ path: `${dir}/${lid}_back_frames.tres`, kind: "text", text: framesTres(`${lid}_back.png`, allRows) });
+      files.push({ path: `${dir}/${lid}_front_frames.tres`, kind: "text", text: framesTres(`${lid}_front.png`, allRows.filter(r => anims[r].layers)) });
+      files.push({ path: `${dir}/${front}`, kind: "text", text: godotFrontScript(`"${ctx.name}"`) });
+    }
+    // before the script runs (the editor) Front matches the body's first animation: the same one, or hidden
+    const firstLayered = front && anims.find(a => a.layers).id;
     files.push({
-      path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=${handScript ? 3 : 2} format=3]
+      path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=${(handScript ? 3 : 2) + (front ? 2 : 0)} format=3]
 
-[ext_resource type="SpriteFrames" path="${resDir}/${lid}_frames.tres" id="1_frames"]
-${handScript ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}
+[ext_resource type="SpriteFrames" path="${resDir}/${lid}${front ? "_back" : ""}_frames.tres" id="1_frames"]
+${handScript ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}${front ? `[ext_resource type="SpriteFrames" path="${resDir}/${lid}_front_frames.tres" id="3_front"]\n[ext_resource type="Script" path="${resDir}/${front}" id="4_front"]\n` : ""}
 [node name="${id}" type="AnimatedSprite2D"]
 texture_filter = 1
 sprite_frames = ExtResource("1_frames")
 animation = &"${anims[0].id}"
 autoplay = "${anims[0].id}"
 ${placement}
-${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}`
+${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}${front ? `\n[node name="Front" type="AnimatedSprite2D" parent="."]\n${anims[0].layers ? "" : "visible = false\n"}sprite_frames = ExtResource("3_front")\nanimation = &"${firstLayered}"\n${placement}\nscript = ExtResource("4_front")\n` : ""}`
     });
   }
   files.push({
@@ -942,6 +1273,14 @@ ${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResou
         `  把武器场景（武器自己导出的 .tscn，原点是握点）拖到 Hand 下面，位置 0。`,
         `  Hand 每帧跟着当前动画、当前帧改位置、角度（rotation_degrees）、左右翻转（scale.x = -1）；武器该在身体后面时打开 show_behind_parent。`,
         `  没有挂点的动画（${anims.filter(a => !a.hands).map(a => a.id).join("、") || "无"}）会把 Hand 藏起来${handAnims.some(a => a.hands.some(h => h.hidden)) ? "，不拿武器的帧（比如死亡）也会" : ""}。自己做的 AnimatedSprite2D 也能用：加一个子节点 Hand 挂上 ${handScript}，动画名要和 ${lid}_frames.tres 里的一样。`
+      ] : []),
+      ...(ctx.hasLayers && ctx.frameCount > 1 ? [
+        ``,
+        `骨骼动画分了两层（${ctx.layerNames.join("、")}）：武器要夹在身体和前面那只手中间。${lid}.tscn 已经搭好了：`,
+        `  身体（AnimatedSprite2D）放的是 ${lid}_back_frames.tres（身后层，在武器后面）；它下面在 Hand 之后还有一个 Front（AnimatedSprite2D，${lid}_front_frames.tres + ${lid}_front.gd），`,
+        `  每帧跟身体放同一段动画、同一帧（也跟着 offset / flip_h），画在武器上面。Godot 按「父节点 → 子节点按顺序」画，所以是 身体 → 武器 → 前手；Front 一定要排在 Hand 后面。`,
+        `  武器该在身体后面的帧（show_behind_parent）身后层是空的，整个身体都在 Front 里，武器就在最后面。${ctx.plainNames.length ? `没分层的动画（${ctx.plainNames.join("、")}）会把 Front 藏起来。` : ""}`,
+        `  ${lid}_frames.tres / ${lid}.png 还是完整的一张（不带武器时直接用）；${lid}_back.png、${lid}_front.png 是两层的图，排法和 ${lid}.png 一样。`
       ] : [])
     ].join("\n")
   });
@@ -1078,6 +1417,41 @@ PixelSprite.placeWeapon = placeWeapon
 	return handle :: Handle`]
 ]);
 
+/**
+ * A player (PixelSprite / PixelAtlas, with or without hands) grown to show skeleton layers: placeFront + dropFront
+ * added after `local <Module> = {}`, the heartbeat removes the front layer with the body; show is the caller's patch.
+ */
+export function withFrontLayer(player, moduleName, showPairs) {
+  return patchText(player, [
+    [`local ${moduleName} = {}\n`, `local ${moduleName} = {}\n\n${ROBLOX_PLACE_FRONT}
+-- for your own animation code: ${moduleName}.placeFront(body, image, x, y, w, h) (image nil = hide)\n${moduleName}.placeFront = placeFront\n`],
+    [`		if not alive or label.Parent == nil then
+			conn:Disconnect()
+			return
+		end`, `		if not alive or label.Parent == nil then
+			conn:Disconnect()
+			if label.Parent == nil then
+				dropFront(label)
+			end
+			return
+		end`],
+    ...showPairs
+  ]);
+}
+
+/** PixelSprite with skeleton layers: frames may carry front = { sheet, x, y } (the near hand, drawn over the weapon) */
+const spriteWithLayers = player => withFrontLayer(player, "PixelSprite", [
+  [`		label.ImageRectOffset = Vector2.new(f[2], f[3])
+`, `		label.ImageRectOffset = Vector2.new(f[2], f[3])
+		local fr = f.front
+		if fr then
+			placeFront(label, data.sheets[fr[1]], fr[2], fr[3], data.frameSize[1], data.frameSize[2])
+		else
+			placeFront(label, nil, 0, 0, 0, 0)
+		end
+`]
+]);
+
 function exportRoblox(ctx, o) {
   const { cw, ch, anims, base } = ctx;
   const files = [];
@@ -1134,10 +1508,14 @@ return {
   const perSheet = cols * rowsPer;
   if (cw > max || ch > max) warnings.push(`单帧 ${cw}x${ch} 比 ${max} 还大，会被 Roblox 缩小`);
   const all = [];
-  anims.forEach((a, ai) => a.frames.forEach((buf, fi) => all.push({ ai, fi, buf })));
+  // skeleton layers: the body shows the back layer, the front layer comes after every body frame (the whole picture
+  // isn't needed: PixelSprite always draws both)
+  const layered = ctx.hasLayers;
+  anims.forEach((a, ai) => (layered && a.layers ? a.layers.back : a.frames).forEach((buf, fi) => all.push({ ai, fi, buf })));
+  if (layered) anims.forEach((a, ai) => a.layers && a.layers.front.forEach((buf, fi) => all.push({ ai, fi, buf, front: true })));
   const sheetCount = Math.ceil(all.length / perSheet);
   const sheets = [];
-  const animFrames = anims.map(() => []);
+  const animFrames = anims.map(() => []), animFronts = anims.map(() => []);
   for (let sIdx = 0; sIdx < sheetCount; sIdx++) {
     const chunk = all.slice(sIdx * perSheet, (sIdx + 1) * perSheet);
     const usedCols = Math.min(cols, chunk.length), usedRows = Math.ceil(chunk.length / cols);
@@ -1146,7 +1524,7 @@ return {
     chunk.forEach((f, k) => {
       const x = (k % cols) * (cw + gap), y = Math.floor(k / cols) * (ch + gap);
       for (let yy = 0; yy < ch; yy++) rgba.set(f.buf.subarray(yy * cw * 4, (yy + 1) * cw * 4), ((y + yy) * texW + x) * 4);
-      animFrames[f.ai][f.fi] = [sIdx + 1, x, y];
+      (f.front ? animFronts : animFrames)[f.ai][f.fi] = [sIdx + 1, x, y];
     });
     const img = sheetCount > 1 ? `${base}_${sIdx + 1}.png` : `${base}.png`;
     files.push({ path: `${dir}/${img}`, kind: "image", width: texW, height: texH, rgba });
@@ -1158,6 +1536,8 @@ return {
 ${hands ? `-- hand = the hand point (挂点) of the frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
 -- (0 = the weapon points right); flip = weapon drawn mirrored; behind = weapon drawn behind the body;
 -- hidden = true: no weapon on this frame
+` : ""}${layered ? `-- front = { sheet, x, y }: skeleton animations are split in two layers — the frame itself is the body behind the
+-- weapon, front is the near arm / hand drawn over the weapon (PixelSprite draws body → weapon → front)
 ` : ""}return {
 	frameSize = { ${cw}, ${ch} },
 	pivot = "${ctx.pivot}",
@@ -1168,18 +1548,20 @@ ${sheets.map(f => `		"rbxassetid://0", -- ${f}`).join("\n")}
 ${anims.map((a, ai) => `		["${a.id}"] = {
 			fps = ${num(a.fps)},
 			loop = ${a.loop ? "true" : "false"},
-			frames = { ${animFrames[ai].map((f, fi) => `{ ${f.join(", ")}${a.hands ? `, hand = ${luaHand(a.hands[fi])}` : ""} }`).join(", ")} }, -- { sheet, x, y${a.hands ? ", hand" : ""} }
+			frames = { ${animFrames[ai].map((f, fi) => `{ ${f.join(", ")}${layered && a.layers ? `, front = { ${animFronts[ai][fi].join(", ")} }` : ""}${a.hands ? `, hand = ${luaHand(a.hands[fi])}` : ""} }`).join(", ")} }, -- { sheet, x, y${layered && a.layers ? ", front" : ""}${a.hands ? ", hand" : ""} }
 		},`).join("\n")}
 	},${ctx.grip ? `\n\tgrip = { ${ctx.grip.x}, ${ctx.grip.y} }, -- weapon: the point the hand holds, frame pixels\n\taim = ${ctx.aim}, -- weapon: where it points in the picture, degrees clockwise (0 = right)` : ""}
 }
 `;
   files.push({ path: `${dir}/${base}_frames.lua`, kind: "text", text: lua });
-  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: hands ? ROBLOX_SPRITE_PLAYER_HANDS : ROBLOX_SPRITE_PLAYER });
+  // the layers player is the biggest one (also weapons): it plays every export, so one copy can serve all characters
+  const player = hands || layered ? ROBLOX_SPRITE_PLAYER_HANDS : ROBLOX_SPRITE_PLAYER;
+  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: layered ? spriteWithLayers(player) : player });
   files.push({
     path: `${dir}/README.txt`, kind: "text", text: [
       `${ctx.name} → Roblox`,
       ``,
-      `${anims.length} 段动画、${all.length} 帧，拼成 ${sheets.length} 张图：${sheets.join("、")}（单帧 ${cw}x${ch}，每张最大 ${max}x${max}）。`,
+      `${anims.length} 段动画、${all.length} ${layered ? "张小图（分层的动画每帧两张）" : "帧"}，拼成 ${sheets.length} 张图：${sheets.join("、")}（单帧 ${cw}x${ch}，每张最大 ${max}x${max}）。`,
       `1. 上传这些 PNG，按顺序把编号填进 ${base}_frames.lua 的 sheets。`,
       `2. ${base}_frames.lua 和 PixelSprite.lua 都建成 ModuleScript。`,
       `3. PixelSprite.play(某个 ImageLabel, require(${base}_frames), "${anims[0].id}")`,
@@ -1190,6 +1572,12 @@ ${anims.map((a, ai) => `		["${a.id}"] = {
         `   武器_weapon.lua 和 武器_flip.png 来自武器自己的导出（Roblox）。武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；`,
         `   该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张图。h:Detach() 取下。`,
         `   身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。带挂点的动画：${anims.filter(a => a.hands).map(a => a.id).join("、")}；其他动画里武器会藏起来${anims.some(a => a.hands?.some(h => h.hidden)) ? "，不拿武器的帧（比如死亡）也会" : ""}。`
+      ] : []),
+      ...(layered ? [
+        `${hands ? 5 : 4}. 骨骼动画分了两层（${ctx.layerNames.join("、")}）：身体的 ImageLabel 显示「身后层」，PixelSprite 会在它旁边（同一个 Parent）自动建一个 <身体名字>_Front 的 ImageLabel 显示「前手层」，`,
+        `   ZIndex 比身体大 2（武器是身体 ±1），所以是 身体 → 武器 → 前手，和身体同一帧切换，位置、大小、AnchorPoint、Visible、颜色一直跟着身体（动画放完、停掉以后也跟）。身体删掉时它也一起删。
+   别在身体里面放 UIAspectRatioConstraint / UIScale（前手层学不到），放在外面那层 Frame 上；几个人物会叠在一起时，每个人物放进自己的 Frame。`,
+        `   图里存的就是这两层（分层的动画没有完整的一张）。几个人物共用一个 PixelSprite 时，用这一份（不分层的、不拿武器的它也能放；别的导出里那份不会画前手层）。${ctx.plainNames.length ? `没分层的动画（${ctx.plainNames.join("、")}）会把前手层藏起来。` : ""}`
       ] : []),
       ...(warnings.length ? ["", "提示：", ...warnings.map(w => `- ${w}`)] : [])
     ].join("\n")
@@ -1211,8 +1599,20 @@ export function buildSpriteExport({ name, exportName, animations, pivot = "cente
     name: name || base, base, id, cw, ch, anims, pivot, frameCount: anims.reduce((s, a) => s + a.frames.length, 0),
     hasHands: anims.some(a => a.hands), grip: g && { x: num(g.x + gox), y: num(g.y + goy) }, aim: g ? cleanAim(aim) : null
   };
+  // skeleton layers (only for animations: a single picture has nothing to play in sync)
+  ctx.hasLayers = ctx.frameCount > 1 && anims.some(a => a.layers);
+  if (ctx.hasLayers) {
+    const blank = new Uint8ClampedArray(cw * ch * 4);
+    // same rows / columns as the main sheet: animations without layers are all body (back) and nothing in front
+    ctx.layerRows = {
+      back: anims.map(a => ({ frames: a.layers ? a.layers.back : a.frames })),
+      front: anims.map(a => ({ frames: a.layers ? a.layers.front : a.frames.map(() => blank) }))
+    };
+    ctx.layerNames = anims.filter(a => a.layers).map(a => a.id);
+    ctx.plainNames = anims.filter(a => !a.layers).map(a => a.id);
+  }
   const run = { generic: exportGeneric, roblox: exportRoblox, unity: exportUnity, godot: exportGodot };
-  const files = [], targets = [];
+  const files = [], targets = [], warnings = layerWarnings(anims0);
   for (const t of o.targets) {
     const r = run[t](ctx, o);
     files.push(...r.files);
@@ -1222,7 +1622,7 @@ export function buildSpriteExport({ name, exportName, animations, pivot = "cente
     files,
     summary: {
       name: ctx.name, base, id, frameSize: [cw, ch], animations: anims.map(a => ({ name: a.name, frames: a.frames.length, fps: a.fps })), targets,
-      ...(ctx.hasHands ? { handAnimations: anims.filter(a => a.hands).length } : {}), ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim } : {})
+      ...(ctx.hasHands ? { handAnimations: anims.filter(a => a.hands).length } : {}), ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim } : {}), ...(ctx.hasLayers ? { layerAnimations: ctx.layerNames.length } : {}), ...(warnings.length ? { warnings } : {})
     }
   };
 }

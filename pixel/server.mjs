@@ -142,26 +142,49 @@ function loadPresets() {
 
 // ─── export ────────────────────────────────────────────────────────────────────
 
+/** a strip { rgba, w } → count frames of fw×fh */
+function cutStrip(strip, fw, fh, count) {
+  const frames = [];
+  for (let i = 0; i < count; i++) {
+    const rgba = new Uint8ClampedArray(fw * fh * 4);
+    for (let y = 0; y < fh; y++) {
+      const so = (y * strip.w + i * fw) * 4;
+      rgba.set(strip.rgba.subarray(so, so + fw * 4), y * fw * 4);
+    }
+    frames.push({ rgba, w: fw, h: fh });
+  }
+  return frames;
+}
+
+/**
+ * Skeleton (rig) layers of a saved animation: { layers: { back, front } } (frames), or { layersError } in plain Chinese
+ * when a picture is missing, broken or another size than the animation's own strip (it then exports without layers).
+ */
+function animationLayers(dir, a, strip) {
+  if (!a.layers || typeof a.layers !== "object") return {};
+  const layers = {};
+  for (const [L, word] of [["back", "身后层"], ["front", "前手层"]]) {
+    const file = String(a.layers[L] || ""), full = path.resolve(dir, file);
+    if (!file || !isInside(dir, full) || !fs.existsSync(full)) return { layersError: `${word}的图找不到了` };
+    let img;
+    try { img = decodePng(fs.readFileSync(full)); } catch { return { layersError: `${word}的图打不开` }; }
+    if (img.w !== strip.w || img.h !== strip.h) return { layersError: `${word}的图是 ${img.w}×${img.h}，动画是 ${strip.w}×${strip.h}，对不上` };
+    layers[L] = cutStrip(img, a.frameW, a.frameH, a.count);
+  }
+  return { layers };
+}
+
 /**
  * Frames of an asset for export: animations (strips) if it has any, otherwise the current still picture.
- * Saved animations may carry hands (one hand point / 挂点 per frame, frame pixels — see shared/hands.js).
+ * Saved animations may carry hands (one hand point / 挂点 per frame, frame pixels — see shared/hands.js) and
+ * layers (skeleton animations: the body behind the weapon / the near hand over it, see sprite-export.js).
  */
 export function assetAnimations(asset) {
   const dir = store.assetDir(asset.id);
   if (Array.isArray(asset.animations) && asset.animations.length) {
     return asset.animations.map(a => {
       const strip = decodePng(fs.readFileSync(path.join(dir, a.file)));
-      const fw = a.frameW, fh = a.frameH;
-      const frames = [];
-      for (let i = 0; i < a.count; i++) {
-        const rgba = new Uint8ClampedArray(fw * fh * 4);
-        for (let y = 0; y < fh; y++) {
-          const so = (y * strip.w + i * fw) * 4;
-          rgba.set(strip.rgba.subarray(so, so + fw * 4), y * fw * 4);
-        }
-        frames.push({ rgba, w: fw, h: fh });
-      }
-      return { name: a.name, fps: a.fps, loop: a.loop, frames, ...(Array.isArray(a.hands) ? { hands: a.hands } : {}) };
+      return { name: a.name, fps: a.fps, loop: a.loop, frames: cutStrip(strip, a.frameW, a.frameH, a.count), ...(Array.isArray(a.hands) ? { hands: a.hands } : {}), ...animationLayers(dir, a, strip) };
     });
   }
   const ver = asset.versions.find(v => v.v === asset.current) || asset.versions.at(-1);
@@ -350,6 +373,7 @@ async function handleApi(req, res, url) {
   }
 
   if (p.startsWith("/api/character/") && await handleCharacterApi(req, res, url, ctx)) return;
+  if (p.startsWith("/api/rig/") && await (await import("./lib/rig-routes.mjs")).handleRigApi(req, res, url, ctx)) return;
 
   return sendJson(res, 404, { ok: false, error: `没有这个接口：${m} ${p}` });
 }
