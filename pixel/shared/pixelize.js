@@ -142,6 +142,187 @@ export function detectGrid(rgba, W, H, { minPitch = 2, maxPitch = 0 } = {}) {
   return { found: true, pitchX, pitchY, offsetX: offsetFor(col, pitchX), offsetY: offsetFor(row, pitchY), confidence: Math.min(gx?.ratio || 99, gy?.ratio || 99) };
 }
 
+/**
+ * Pixel size from the lengths of same-colour runs (rows and columns). AI "pixel art" often has pixels of
+ * uneven size, so the comb in detectGrid finds nothing; the most common run length is still the pixel size.
+ * Returns 0 when the picture has no clear blocks.
+ */
+export function estimatePitchByRuns(rgba, W, H) {
+  const maxRun = Math.max(8, Math.floor(Math.min(W, H) / 4));
+  const hist = new Float64Array(maxRun + 2);
+  const same = (i, j) => {
+    const ai = rgba[i + 3] >= 128, aj = rgba[j + 3] >= 128;
+    if (ai !== aj) return false;
+    if (!ai) return true;
+    return Math.abs(rgba[i] - rgba[j]) + Math.abs(rgba[i + 1] - rgba[j + 1]) + Math.abs(rgba[i + 2] - rgba[j + 2]) < 60;
+  };
+  const step = Math.max(1, Math.floor(Math.min(W, H) / 400));
+  let runs = 0;
+  const end = (run, opaque) => { if (opaque && run >= 3 && run <= maxRun) { hist[run]++; runs++; } };
+  for (let y = 0; y < H; y += step) {
+    let run = 1;
+    for (let x = 1; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (same(i, i - 4)) run++; else { end(run, rgba[i - 1] >= 128); run = 1; }
+    }
+  }
+  for (let x = 0; x < W; x += step) {
+    let run = 1;
+    for (let y = 1; y < H; y++) {
+      const i = (y * W + x) * 4, j = i - W * 4;
+      if (same(i, j)) run++; else { end(run, rgba[j + 3] >= 128); run = 1; }
+    }
+  }
+  if (runs < 40) return 0;
+  // smooth (±12 %) and take the first strong peak: runs of 2, 3 … pixels make smaller peaks further right
+  const sm = new Float64Array(maxRun + 2);
+  let top = 0;
+  for (let n = 3; n <= maxRun; n++) {
+    const r = Math.max(1, Math.round(n * 0.12));
+    let s = 0;
+    for (let k = Math.max(3, n - r); k <= Math.min(maxRun, n + r); k++) s += hist[k];
+    sm[n] = s / (2 * r + 1);
+    top = Math.max(top, sm[n]);
+  }
+  if (top <= 0) return 0;
+  let peak = 0;
+  for (let n = 4; n < maxRun; n++) {
+    if (sm[n] >= top * 0.45 && sm[n] >= sm[n - 1] && sm[n] >= sm[n + 1]) { peak = n; break; }
+  }
+  if (!peak) return 0;
+  // weighted mean around the peak
+  let sw = 0, sx = 0;
+  for (let k = Math.round(peak * 0.85); k <= Math.round(peak * 1.15); k++) { sw += hist[k] || 0; sx += (hist[k] || 0) * k; }
+  // runs are counted between colour changes, so a run of 1 pixel ≈ the pixel size; real blocks are rarely shorter
+  return sw > 0 ? sx / sw : peak;
+}
+
+/**
+ * Cell boundaries along one axis: start from the regular comb (pitch, offset) and move each line to the
+ * strongest colour edge near where it is expected. Handles AI pictures whose pixels are not all the same size.
+ * Returns the sorted boundary positions, first 0 and last n.
+ */
+export function gridLines(prof, pitch, offset, n) {
+  const sorted = Array.from(prof.subarray(1)).sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.4)] || 0;
+  const e = new Float64Array(n + 1);
+  for (let i = 1; i < n; i++) e[i] = Math.max(0, prof[i] - floor);
+  // how strong a real boundary is: median of the best value near each comb line
+  const peaks = [];
+  for (let l = ((offset % pitch) + pitch) % pitch; l < n; l += pitch) {
+    let b = 0;
+    for (let k = Math.max(1, Math.floor(l - 1)); k <= Math.min(n - 1, Math.ceil(l + 1)); k++) b = Math.max(b, e[k]);
+    if (b > 0) peaks.push(b);
+  }
+  peaks.sort((a, b) => a - b);
+  const thr = peaks.length ? peaks[peaks.length >> 1] * 0.3 : Infinity;
+  const win = pitch * 0.35;
+  const snap = exp => {
+    let best = 0, bi = exp;
+    for (let k = Math.max(1, Math.ceil(exp - win)); k <= Math.min(n - 1, Math.floor(exp + win)); k++) {
+      // prefer the edge nearest to where we expect it when two are about as strong
+      const v = e[k] * (1 - 0.3 * Math.abs(k - exp) / win);
+      if (v > best) { best = v; bi = k; }
+    }
+    return best >= thr ? bi : exp;
+  };
+  const lines = [];
+  let x = ((offset % pitch) + pitch) % pitch;
+  if (x < 1) x += pitch;
+  x = snap(x);
+  while (x < n - pitch * 0.5) {
+    lines.push(x);
+    const next = snap(x + pitch);
+    x = next <= x + pitch * 0.5 ? x + pitch : next;
+  }
+  // first / last partial cells only count when they are at least half a pixel
+  const out = [];
+  if (!lines.length || lines[0] >= pitch * 0.5) out.push(0);
+  out.push(...lines);
+  if (n - out[out.length - 1] >= pitch * 0.5) out.push(n);
+  else out[out.length - 1] = n;
+  if (out.length < 2) return [0, n];
+  return out;
+}
+
+/**
+ * One output pixel per cell between the given boundaries (majority colour of the cell centre).
+ * adapt: AI pixels are often a bit off the grid; also try the window moved by a quarter cell each way and
+ * keep the one that is most one colour, so a cell lands on the AI pixel it mostly covers.
+ */
+export function sampleCellsAt(rgba, W, H, xs, ys, { inset = 0.25, adapt = true } = {}) {
+  const cw = xs.length - 1, ch = ys.length - 1;
+  const out = new Uint8ClampedArray(cw * ch * 4);
+  const counts = new Map();
+  const keyAt = i => (rgba[i + 3] >= 128 ? (((rgba[i] >> 3) << 10) | ((rgba[i + 1] >> 3) << 5) | (rgba[i + 2] >> 3)) : -2);
+  const win = (x0, x1, y0, y1) => {
+    counts.clear();
+    let bestKey = -1, bestN = 0, n = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * W + x) * 4, key = keyAt(i);
+        let c = counts.get(key);
+        if (!c) { c = { n: 0, r: 0, g: 0, b: 0 }; counts.set(key, c); }
+        c.n++; c.r += rgba[i]; c.g += rgba[i + 1]; c.b += rgba[i + 2]; n++;
+        if (c.n > bestN) { bestN = c.n; bestKey = key; }
+      }
+    }
+    const c = counts.get(bestKey);
+    return n ? { key: bestKey, share: bestN / n, r: c.r / c.n, g: c.g / c.n, b: c.b / c.n } : null;
+  };
+  const shifts = adapt ? [[0, 0], [-0.25, 0], [0.25, 0], [0, -0.25], [0, 0.25], [-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]] : [[0, 0]];
+  for (let cy = 0; cy < ch; cy++) {
+    const ph = ys[cy + 1] - ys[cy];
+    for (let cx = 0; cx < cw; cx++) {
+      const pw = xs[cx + 1] - xs[cx];
+      let best = null;
+      for (const [sx, sy] of shifts) {
+        const ax = xs[cx] + sx * pw, ay = ys[cy] + sy * ph;
+        const xi0 = Math.max(0, Math.floor(ax + pw * inset)), xi1 = Math.min(W, Math.max(Math.floor(ax + pw * inset) + 1, Math.ceil(ax + pw - pw * inset)));
+        const yi0 = Math.max(0, Math.floor(ay + ph * inset)), yi1 = Math.min(H, Math.max(Math.floor(ay + ph * inset) + 1, Math.ceil(ay + ph - ph * inset)));
+        if (xi1 <= xi0 || yi1 <= yi0) continue;
+        const r = win(xi0, xi1, yi0, yi1);
+        // the centre window wins ties; a moved one must be clearly more one colour
+        if (r && (!best || r.share > best.share + (best.centre ? 0.15 : 0))) best = { ...r, centre: sx === 0 && sy === 0 };
+        if (best?.centre && best.share >= 0.9) break;
+      }
+      if (!best || best.key === -2) continue;
+      const o = (cy * cw + cx) * 4;
+      out[o] = best.r; out[o + 1] = best.g; out[o + 2] = best.b; out[o + 3] = 255;
+    }
+  }
+  return { rgba: out, w: cw, h: ch };
+}
+
+/**
+ * Find the grid (regular comb first, then the run-length estimate) and sample it with boundaries snapped
+ * to the real colour edges. opts.pixelSize: a number to force the pixel size. Returns { rgba, w, h, grid }.
+ */
+export function sampleGrid(rgba, W, H, { pixelSize = 0, snap = true } = {}) {
+  let grid;
+  const p0 = Number(pixelSize) > 0 ? Number(pixelSize) : 0;
+  if (p0) {
+    const auto = detectGrid(rgba, W, H, { minPitch: Math.max(1.5, p0 * 0.97), maxPitch: p0 * 1.03 + 0.01 });
+    grid = { found: true, pitchX: p0, pitchY: p0, offsetX: auto.found ? auto.offsetX % p0 : 0, offsetY: auto.found ? auto.offsetY % p0 : 0, confidence: auto.confidence, manual: true };
+  } else {
+    grid = detectGrid(rgba, W, H);
+    if (!grid.found) {
+      const p = estimatePitchByRuns(rgba, W, H);
+      if (p >= 2) {
+        const auto = detectGrid(rgba, W, H, { minPitch: Math.max(1.5, p * 0.9), maxPitch: p * 1.1 + 0.01 });
+        const q = auto.found ? auto.pitchX : p;
+        grid = { found: true, estimated: true, pitchX: q, pitchY: q, offsetX: auto.found ? auto.offsetX % q : 0, offsetY: auto.found ? auto.offsetY % q : 0, confidence: auto.confidence };
+      }
+    }
+  }
+  if (!grid.found) return { ...sampleCells(rgba, W, H, grid), grid };
+  if (!snap) return { ...sampleCells(rgba, W, H, grid), grid };
+  const { col, row } = profiles(rgba, W, H);
+  const xs = gridLines(col, grid.pitchX, grid.offsetX, W);
+  const ys = gridLines(row, grid.pitchY, grid.offsetY, H);
+  return { ...sampleCellsAt(rgba, W, H, xs, ys), grid: { ...grid, snapped: true } };
+}
+
 // ─── sampling ──────────────────────────────────────────────────────────────────
 
 /** One output pixel per grid cell: majority colour of the cell centre (edges ignored). */
@@ -190,6 +371,28 @@ const dist2 = (r1, g1, b1, r2, g2, b2) => {
   const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
   return 2 * dr * dr + 4 * dg * dg + 3 * db * db;
 };
+
+// CIE Lab: "are these two colours the same to the eye?" (skin vs light gold differ mostly in blue, which the
+// quick RGB distance above undervalues)
+const labCache = new Map();
+function toLab(r, g, b) {
+  const key = (r << 16) | (g << 8) | b;
+  let v = labCache.get(key);
+  if (v) return v;
+  const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const R = lin(r), G = lin(g), B = lin(b);
+  const f = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const X = f((R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047), Y = f(R * 0.2126 + G * 0.7152 + B * 0.0722), Z = f((R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883);
+  v = [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+  if (labCache.size > 200000) labCache.clear();
+  labCache.set(key, v);
+  return v;
+}
+/** squared ΔE (CIE76) */
+function deltaE2(r1, g1, b1, r2, g2, b2) {
+  const a = toLab(Math.round(r1), Math.round(g1), Math.round(b1)), c = toLab(Math.round(r2), Math.round(g2), Math.round(b2));
+  return (a[0] - c[0]) ** 2 + (a[1] - c[1]) ** 2 + (a[2] - c[2]) ** 2;
+}
 
 /** Flood-fill the solid background from the borders. mode: "auto" | "none" */
 export function removeBackground(img, w, h, { mode = "auto", tolerance = 40 } = {}) {
@@ -285,7 +488,45 @@ export function quantizeColors(colors, k) {
     }
     centers = centers.map((c, j) => acc[j][3] ? [acc[j][0] / acc[j][3], acc[j][1] / acc[j][3], acc[j][2] / acc[j][3]] : c);
   }
-  return centers.map(c => c.map(v => Math.round(v)));
+  return keepDistinct(centers, uniq, colors, k).map(c => c.map(v => Math.round(v)));
+}
+
+/**
+ * Small patches of a clearly different colour (skin on a face, an eye, a gem) lose to big areas in median
+ * cut / k-means and get painted over. Give such a colour its own entry by joining the two most alike entries.
+ */
+function keepDistinct(centers, uniq, colors, k) {
+  const counts = new Map();
+  for (const c of colors) { const key = (c[0] << 16) | (c[1] << 8) | c[2]; counts.set(key, (counts.get(key) || 0) + 1); }
+  const minCount = Math.max(3, Math.round(colors.length * 0.002));
+  const FAR = 12 * 12;                          // ΔE² : clearly a different colour to the eye
+  centers = centers.map(c => c.slice());
+  for (let round = 0; round < Math.ceil(k / 2) && centers.length >= 2; round++) {
+    // the most "lost" colour: used often enough and far from every entry
+    let lost = null, ls = 0;
+    for (const [key, n] of counts) {
+      if (n < minCount) continue;
+      const c = uniq.get(key);
+      let d = Infinity;
+      for (const ce of centers) d = Math.min(d, deltaE2(c[0], c[1], c[2], ce[0], ce[1], ce[2]));
+      if (d > FAR && Math.sqrt(n) * d > ls) { ls = Math.sqrt(n) * d; lost = c; }
+    }
+    if (!lost) break;
+    // the two most alike entries make room (unless they are further apart than the lost colour is from them)
+    let bi = 0, bj = 1, bd = Infinity;
+    for (let i = 0; i < centers.length; i++) for (let j = i + 1; j < centers.length; j++) {
+      const d = deltaE2(...centers[i], ...centers[j]);
+      if (d < bd) { bd = d; bi = i; bj = j; }
+    }
+    if (bd > FAR * 2 && centers.length >= k) break;
+    if (centers.length >= k) {
+      const m = centers[bi].map((v, t) => (v + centers[bj][t]) / 2);
+      centers.splice(bj, 1);
+      centers[bi] = m;
+    }
+    centers.push(lost.slice());
+  }
+  return centers;
 }
 
 function nearestIndex(pal, r, g, b) {
@@ -320,7 +561,8 @@ export function mergeSimilarColors(img, tolerance = 24) {
     const k = (img[i] << 16) | (img[i + 1] << 8) | img[i + 2];
     counts.set(k, (counts.get(k) || 0) + 1);
   }
-  const tol2 = tolerance * tolerance * 9;
+  const tolE = tolerance / 2.5;                 // slider 24 ≈ ΔE 9.6: noise merges, skin vs gold (ΔE ~15) stays apart
+  const tol2 = tolE * tolE;
   const centers = []; // { r, g, b, n, sr, sg, sb }
   const assign = new Map();
   for (const [k, n] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
@@ -328,7 +570,7 @@ export function mergeSimilarColors(img, tolerance = 24) {
     let best = -1, bd = tol2;
     for (let j = 0; j < centers.length; j++) {
       const c = centers[j];
-      const d = dist2(r, g, b, c.r, c.g, c.b);
+      const d = deltaE2(r, g, b, c.r, c.g, c.b);
       if (d <= bd) { bd = d; best = j; }
     }
     if (best < 0) { centers.push({ r, g, b, n, sr: r * n, sg: g * n, sb: b * n }); best = centers.length - 1; }
@@ -467,7 +709,8 @@ export const DEFAULT_PIXELIZE = Object.freeze({
   outlineColor: "auto",// "auto" (darkest palette colour) | hex
   trim: true,
   canvas: null,        // [w, h] to place the result on a fixed canvas
-  align: "center"
+  align: "center",
+  snap: true           // move cell borders onto the real colour edges (AI pixels are not all the same size)
 });
 
 /**
@@ -475,16 +718,11 @@ export const DEFAULT_PIXELIZE = Object.freeze({
  */
 export function pixelize(src, W, H, options = {}) {
   const o = { ...DEFAULT_PIXELIZE, ...options };
-  let grid;
-  if (o.pixelSize !== "auto" && Number(o.pixelSize) > 0) {
-    const p = Number(o.pixelSize);
-    const auto = detectGrid(src, W, H, { minPitch: Math.max(1.5, p * 0.97), maxPitch: p * 1.03 + 0.01 });
-    grid = { found: true, pitchX: p, pitchY: p, offsetX: auto.found ? auto.offsetX % p : 0, offsetY: auto.found ? auto.offsetY % p : 0, confidence: auto.confidence, manual: true };
-  } else {
-    grid = detectGrid(src, W, H);
-    if (!grid.found) grid = gridFromTarget(W, H, o.fallbackWidth);
+  let { rgba, w, h, grid } = sampleGrid(src, W, H, { pixelSize: o.pixelSize !== "auto" ? o.pixelSize : 0, snap: o.snap !== false });
+  if (!grid.found) {
+    grid = gridFromTarget(W, H, o.fallbackWidth);
+    ({ rgba, w, h } = sampleCells(src, W, H, grid));
   }
-  let { rgba, w, h } = sampleCells(src, W, H, grid);
   const bg = removeBackground(rgba, w, h, { mode: o.bg, tolerance: o.bgTolerance });
 
   let pal = null;

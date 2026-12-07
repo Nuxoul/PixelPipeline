@@ -73,5 +73,37 @@ for (const [n, pitch, off, seed] of [[32, 29.3, 7, 1], [48, 21.0, 3, 2], [24, 40
   if (!good) fails++;
   console.log(`${good ? "OK  " : "FAIL"} n=${n} pitch=${pitch} → found=${g.found} pitch=${g.pitchX.toFixed(2)} conf=${g.confidence.toFixed(1)} | out ${res.w}x${res.h} vs ${cmp.ow}x${cmp.oh} match=${cmp.match}% colors=${res.palette.length} bgRemoved=${res.info.backgroundRemoved} (${Date.now() - t0}ms, ${W}x${H})`);
 }
+// uneven AI pixels (each column / row 0.8–1.2 × the pitch, so no regular grid), transparent background,
+// and a small patch of skin next to light gold: the run-length estimate + snapped borders must still find
+// every pixel, and the colour steps must not paint the skin gold
+{
+  const n = 30, r = rng(11);
+  const sprite = makeSprite(n, 6);
+  const SKIN = [249, 205, 170], GOLD = [240, 200, 136];
+  for (let y = 8; y < 12; y++) for (let x = 12; x < 16; x++) { const i = (y * n + x) * 4; sprite.set([...SKIN, 255], i); }
+  for (let y = 4; y < 8; y++) for (let x = 10; x < 20; x++) { const i = (y * n + x) * 4; sprite.set([...GOLD, 255], i); }
+  const edges = len => { const a = [0]; for (let k = 0; k < len; k++) a.push(a[k] + Math.round(23 * (0.8 + r() * 0.4))); return a; };
+  const ex = edges(n), ey = edges(n), pad = 30;
+  const W = ex[n] + pad * 2, H = ey[n] + pad * 2;
+  const img = new Uint8ClampedArray(W * H * 4);
+  for (let sy = 0; sy < n; sy++) for (let sx = 0; sx < n; sx++) {
+    const i = (sy * n + sx) * 4;
+    if (!sprite[i + 3]) continue;
+    for (let y = ey[sy]; y < ey[sy + 1]; y++) for (let x = ex[sx]; x < ex[sx + 1]; x++) {
+      const o = ((y + pad) * W + x + pad) * 4;
+      for (let k = 0; k < 3; k++) img[o + k] = Math.max(0, Math.min(255, sprite[i + k] + (r() - 0.5) * 10));
+      img[o + 3] = 255;
+    }
+  }
+  const t0 = Date.now();
+  const res = pixelize(img, W, H, { colors: 8, orphans: false });
+  const cmp = compare(sprite, n, res);
+  let skin = 0;
+  for (let i = 0; i < res.rgba.length; i += 4) if (res.rgba[i + 3] && Math.abs(res.rgba[i + 2] - SKIN[2]) < 15 && Math.abs(res.rgba[i] - SKIN[0]) < 15) skin++;
+  const good = cmp.sizeOk && cmp.match >= 97 && skin >= 12;
+  if (!good) fails++;
+  console.log(`${good ? "OK  " : "FAIL"} uneven pixels ~23 (±20%), transparent → pitch=${res.grid.pitchX.toFixed(2)}${res.grid.estimated ? " (from runs)" : ""} | out ${res.w}x${res.h} vs ${cmp.ow}x${cmp.oh} match=${cmp.match}% skin cells=${skin}/16 colors=${res.palette.length} (${Date.now() - t0}ms)`);
+}
+
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(fails ? 1 : 0);

@@ -4,7 +4,7 @@
  *   #/character/<assetId>  work on that character
  */
 import { h, api, toast, navigate, generateImages, modal, esc, getPresets } from "./util.js";
-import { loadRgba, rgbaToDataUrl, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl, shrinkToDataUrl } from "./imageio.js";
+import { loadRgba, rgbaToDataUrl, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
 import { stylePicker } from "./styles.js";
 import { icon } from "./icons.js";
@@ -93,7 +93,7 @@ async function uploadConcept(f) {
 
 // ─── state ─────────────────────────────────────────────────────────────────────
 
-const DEFAULT_SETTINGS = { v: 2, directions: 4, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
+const DEFAULT_SETTINGS = { v: 3, directions: 4, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
 // action prompts of the first version → the pose-list prompts (work saved before 12-07 afternoon)
 const OLD_ACTION_PROMPTS = {
   "a walking cycle: legs alternate, arms swing, body bobs slightly": "walk",
@@ -101,9 +101,15 @@ const OLD_ACTION_PROMPTS = {
   "a death animation: gets hit, staggers, falls down and lies still on the ground in the last frame": "death",
   "an idle breathing loop: standing still, subtle up-and-down breathing motion": "idle"
 };
-function migrateSettings(st) {
-  if ((st.v || 1) >= 2) return st;
-  return { ...st, v: 2, bg: "transparent", size: "fit", layout: "grid", dirMode: "each", matchHeight: true };
+// stored = what was saved for this character / on this computer (its own version number decides)
+function migrateSettings(stored, defaults) {
+  const st = { ...defaults, ...stored };
+  const v = stored.v || (Object.keys(stored).length ? 1 : DEFAULT_SETTINGS.v);
+  if (v < 2) Object.assign(st, { bg: "transparent", size: "fit", layout: "grid", dirMode: "each", matchHeight: true });
+  // 12-07 mistake: old settings got v 2 without the new defaults; the old default pair magenta + 1536x1024 → new defaults
+  if (v < 3 && st.bg === "magenta" && st.size === "1536x1024") Object.assign(st, { bg: "transparent", size: "fit" });
+  st.v = DEFAULT_SETTINGS.v;
+  return st;
 }
 function migrateActions(list) {
   return list.map(a => {
@@ -149,7 +155,8 @@ async function loadState(id) {
   const s = {
     id, asset, concept,
     palette: C.paletteOf(concept.rgba),
-    settings: migrateSettings({ ...DEFAULT_SETTINGS, ...(saved.settings || {}), ...(!work.settings && kindPreset.directions ? { directions: kindPreset.directions } : {}), ...(work.settings || {}) }),
+    // a new character takes its kind's direction count over what was last used on this computer
+    settings: migrateSettings({ ...(saved.settings || {}), ...(!work.settings && kindPreset.directions ? { directions: kindPreset.directions } : {}), ...(work.settings || {}) }, DEFAULT_SETTINGS),
     actions: migrateActions((work.actions?.length ? work.actions : kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))),
     kindActions,
     prompts: work.prompts?.version === C.PROMPTS_VERSION ? { ...C.DEFAULT_PROMPTS, ...work.prompts } : { ...C.DEFAULT_PROMPTS },
@@ -263,13 +270,17 @@ function ensurePicked() {
 
 const procOpts = refHeight => ({ palette: S.settings.keepPalette ? S.palette : null, colors: S.settings.keepPalette ? 0 : 16, refHeight, matchHeight: S.settings.matchHeight !== false });
 
-// the concept's original AI picture (more detail than the pixel version) — second reference picture
-async function conceptRawRef() {
-  if (S.conceptRawRef !== undefined) return S.conceptRawRef;
-  const v = S.asset.versions.find(x => x.v === S.asset.current) || S.asset.versions.at(-1);
-  S.conceptRawRef = null;
-  if (v?.raw) { try { S.conceptRawRef = await shrinkToDataUrl(`/data/library/${S.id}/${v.raw}`, 1024); } catch { /* no raw picture */ } }
-  return S.conceptRawRef;
+// reference picture on a solid background: for the edit endpoints a transparent area means "draw here",
+// which makes the model keep the reference pose
+function solidRef(img) {
+  const c = { magenta: [255, 0, 255], green: [0, 255, 0] }[S.settings.bg] || [255, 255, 255];
+  const out = img.rgba.slice();
+  for (let i = 0; i < out.length; i += 4) {
+    const a = out[i + 3] / 255;
+    for (let k = 0; k < 3; k++) out[i + k] = out[i + k] * a + c[k] * (1 - a);
+    out[i + 3] = 255;
+  }
+  return enlargeToDataUrl(out, img.w, img.h, 512);
 }
 
 async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows: 1 } }) {
@@ -278,10 +289,8 @@ async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows
   const ac = new AbortController();
   S.aborts.add(ac);
   try {
-    const ref = C.placeFrame(refFrame, C.canvasFor([refFrame], 2));
-    const refs = [enlargeToDataUrl(ref.rgba, ref.w, ref.h, 512)];
-    const rawRef = await conceptRawRef();
-    if (rawRef) refs.push(rawRef);
+    // only the pixel picture: the concept's AI original pulls every view back to its own angle
+    const refs = [solidRef(C.placeFrame(refFrame, C.canvasFor([refFrame], 4)))];
     // real transparency: OpenAI Images (gpt-image) takes background = "transparent"
     const extra = S.settings.bg === "transparent" && p.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {};
     const r = await generateImages({

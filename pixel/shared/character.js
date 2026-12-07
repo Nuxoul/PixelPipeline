@@ -10,22 +10,22 @@
  * by = feet row (baseline). Placing a frame puts ax in the canvas centre and by on the bottom row.
  */
 import {
-  detectGrid, sampleCells, removeBackground, quantizeColors, mapToPalette, cleanOrphans, mergeSimilarColors,
-  contentBounds, crop
+  detectGrid, removeBackground, quantizeColors, mapToPalette, cleanOrphans, mergeSimilarColors,
+  contentBounds, crop, estimatePitchByRuns, sampleGrid
 } from "./pixelize.js";
 import { hexToRgb, rgbToHex } from "./palettes.js";
 
 // ─── defaults ──────────────────────────────────────────────────────────────────
 
 export const DIRECTIONS = {
-  down: { name: "下（正面）", prompt: "FRONT view: the character faces the viewer straight on, face and chest visible, body symmetric left and right" },
-  up: { name: "上（背面）", prompt: "BACK view: the character faces directly away from the viewer, only the back of the head and the back are visible, no face" },
-  left: { name: "左", prompt: "SIDE view facing LEFT: exact profile, the character looks toward the left edge of the picture" },
-  right: { name: "右", prompt: "SIDE view facing RIGHT: exact profile, the character looks toward the right edge of the picture" },
-  down_right: { name: "右下", prompt: "3/4 FRONT view turned toward the bottom-right: face visible, body turned halfway to the right" },
-  down_left: { name: "左下", prompt: "3/4 FRONT view turned toward the bottom-left: face visible, body turned halfway to the left" },
-  up_right: { name: "右上", prompt: "3/4 BACK view turned toward the top-right: back mostly visible, body turned halfway to the right" },
-  up_left: { name: "左上", prompt: "3/4 BACK view turned toward the top-left: back mostly visible, body turned halfway to the left" }
+  down: { name: "下（正面）", prompt: "FRONT VIEW: the character faces the viewer straight on, both eyes visible, face and chest toward us, body symmetric left and right" },
+  up: { name: "上（背面）", prompt: "BACK VIEW: the character faces directly away from the viewer, we see the back of the head and the back, the face is NOT visible" },
+  left: { name: "左", prompt: "strict SIDE VIEW (profile) facing LEFT: nose and toes point to the LEFT edge of the picture, only one eye visible, the chest is not visible, the body looks narrow" },
+  right: { name: "右", prompt: "strict SIDE VIEW (profile) facing RIGHT: nose and toes point to the RIGHT edge of the picture, only one eye visible, the chest is not visible, the body looks narrow" },
+  down_right: { name: "右下", prompt: "3/4 FRONT VIEW turned toward the bottom-right: face visible, body turned halfway to the right" },
+  down_left: { name: "左下", prompt: "3/4 FRONT VIEW turned toward the bottom-left: face visible, body turned halfway to the left" },
+  up_right: { name: "右上", prompt: "3/4 BACK VIEW turned toward the top-right: mostly the back visible, body turned halfway to the right, face hidden" },
+  up_left: { name: "左上", prompt: "3/4 BACK VIEW turned toward the top-left: mostly the back visible, body turned halfway to the left, face hidden" }
 };
 
 export const DIRECTION_SETS = {
@@ -45,22 +45,25 @@ export const DEFAULT_ACTIONS = [
   { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
 ];
 
-export const PROMPTS_VERSION = 2;
+export const PROMPTS_VERSION = 3;
 export const DEFAULT_PROMPTS = {
   version: PROMPTS_VERSION,
   direction:
-    "Pixel art game sprite of the SAME character as the reference images: same outfit, colors, proportions and pixel size. {view}. Full body standing pose, feet at the bottom, centered, alone in the picture with empty space around it. " +
-    "Large hard square pixels, no anti-aliasing, no blur, limited palette like the reference. {bg} No text, no labels, no shadow. {note}",
+    "{view}. Pixel art game sprite of the SAME character as in the reference picture: same outfit, colors, proportions and pixel size, but turned to this angle. " +
+    "The reference only shows what the character looks like: do NOT copy its pose or viewing angle. " +
+    "Full body standing pose, feet at the bottom, centered, alone in the picture with empty space around it. " +
+    "Large hard square pixels, all the same size, no anti-aliasing, no blur, limited palette like the reference. {bg} No text, no labels, no shadow. {note}",
   directions:
-    "Pixel art character turnaround sheet of the SAME character as the reference images. {count} views side by side in ONE horizontal row, left to right: {list}. " +
-    "Same character in every view: same size, same proportions, same outfit and colors, full body, feet on the same baseline. " +
-    "Evenly spaced with clear empty gaps between the views. Large hard square pixels, no anti-aliasing, no blur, limited palette like the reference. " +
+    "Pixel art character turnaround sheet of the SAME character as the reference picture. {count} views side by side in ONE horizontal row, left to right: {list}. " +
+    "Each view is turned to its own angle (do not repeat the reference angle); same size, same proportions, same outfit and colors, full body, feet on the same baseline. " +
+    "Evenly spaced with clear empty gaps between the views. Large hard square pixels, all the same size, no anti-aliasing, no blur, limited palette like the reference. " +
     "{bg} No text, no labels, no grid lines, no shadows. {note}",
   strip:
-    "Pixel art sprite sheet of the SAME character as the reference images (same outfit, colors, proportions and pixel size), {direction}. Animation: {action}. " +
+    "Pixel art sprite sheet: {direction}. Animation: {action}. Same character as the reference picture (same outfit, colors, proportions and pixel size); " +
+    "the reference shows the character and the facing direction, the poses follow the animation. " +
     "Exactly {count} frames laid out as {layout}, in time order. Each frame shows a clearly DIFFERENT pose; played in order they must look like one smooth animation. " +
     "Every frame: full body, the same character size, feet on the same baseline, centered in its own cell with empty space around it. " +
-    "Large hard square pixels, no anti-aliasing, no blur, no motion blur, no smear frames. {bg} No text, no numbers, no frame borders, no grid lines. {note}"
+    "Large hard square pixels, all the same size, no anti-aliasing, no blur, no motion blur, no smear frames. {bg} No text, no numbers, no frame borders, no grid lines. {note}"
 };
 
 export const BACKGROUNDS = {
@@ -142,6 +145,20 @@ export function frameFromRegion(rgba, w, h) {
   if (!b) return null;
   const c = crop(rgba, w, h, b);
   return { rgba: c.rgba, w: c.w, h: c.h, ax: bodyCenterX(c.rgba, c.w, c.h), by: c.h - 1 };
+}
+
+/** Nearest-neighbour resize of a clean pixel picture by a factor (colours stay the same). */
+export function resizeNearest(rgba, w, h, s) {
+  const nw = Math.max(1, Math.round(w * s)), nh = Math.max(1, Math.round(h * s));
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    const sy = Math.min(h - 1, Math.floor((y + 0.5) * h / nh));
+    for (let x = 0; x < nw; x++) {
+      const sx = Math.min(w - 1, Math.floor((x + 0.5) * w / nw));
+      out.set(rgba.subarray((sy * w + sx) * 4, (sy * w + sx) * 4 + 4), (y * nw + x) * 4);
+    }
+  }
+  return { rgba: out, w: nw, h: nh };
 }
 
 /** Shared canvas for a set of frames: { w, h, cx, base } (cx = anchor column, base = feet row). */
@@ -372,14 +389,24 @@ export function processStrip(raw, W, H, opts = {}) {
     return top < 0 ? 0 : bottom - top + 1;
   });
 
-  // 2. one pixel size for the whole strip (median over the poses), each pose its own offset
+  // 2. one pixel size for the whole strip (median over the poses). AI pixels are often uneven, so when the
+  //    regular grid is not found, use the most common run length of one colour
+  const cutBg = r => {
+    const c = r.rgba.slice();
+    for (let i = 0; i < c.length; i += 4) if (isBg(c, i, bg, t2)) c[i + 3] = 0;
+    return c;
+  };
   let p = Number(opts.pixelSize) > 0 ? Number(opts.pixelSize) : 0;
-  let found = p > 0;
+  let found = p > 0, fromHeight = false;
   if (!p) {
-    const ps = regions.map(r => detectGrid(r.rgba, r.w, r.h)).filter(g => g.found).map(g => g.pitchX).sort((a, b) => a - b);
+    const ps = regions.map(r => {
+      const g = detectGrid(r.rgba, r.w, r.h);
+      return g.found ? g.pitchX : estimatePitchByRuns(cutBg(r), r.w, r.h);
+    }).filter(v => v >= 2).sort((a, b) => a - b);
     if (ps.length) { p = ps[ps.length >> 1]; found = true; }
     else {
       const ch = rawContentHeight(raw, W, H);
+      fromHeight = true;
       if (opts.refHeight > 0 && ch > 0) {
         p = Math.max(1.5, ch / opts.refHeight);
         warnings.push(`没找到像素格子，按定稿高度估了一个像素大小（约 ${p.toFixed(1)}）`);
@@ -389,28 +416,26 @@ export function processStrip(raw, W, H, opts = {}) {
       }
     }
   }
-  // keep the character the size of the concept / direction picture: the AI often draws a strip with
-  // a different pixel size; then sample at "pose height ÷ reference height" instead
-  if (!(Number(opts.pixelSize) > 0) && opts.refHeight > 0 && opts.matchHeight !== false) {
+  // every pose at the AI's own pixel size, cell borders moved onto the real colour edges
+  const perFrame = [];
+  const cells = regions.map(r => {
+    const c = sampleGrid(r.rgba, r.w, r.h, { pixelSize: p });
+    perFrame.push({ offsetX: c.grid.offsetX, offsetY: c.grid.offsetY, found: c.grid.found });
+    removeBackground(c.rgba, c.w, c.h, { mode: "auto", tolerance: opts.bgTolerance ?? 40 });
+    return { rgba: c.rgba, w: c.w, h: c.h };
+  });
+  // keep the character the size of the concept / direction picture. The AI often draws another pixel size:
+  // scale the clean frames (resampling the AI picture at a size that is not its own turns it to mush)
+  if (!(Number(opts.pixelSize) > 0) && !fromHeight && opts.refHeight > 0 && opts.matchHeight !== false) {
     const stand = Math.max(poseHeights[0] || 0, poseHeights[1] || 0);   // first poses stand upright in every default action
     if (stand > 0) {
-      const pt = stand / opts.refHeight;
-      if (!found || Math.abs(p - pt) / pt > 0.12) {
-        if (found) warnings.push(`AI 画的像素比定稿${p > pt ? "粗" : "细"}，已按定稿的大小缩放`);
-        p = Math.max(1, pt);
-        found = true;
+      const scale = opts.refHeight / (stand / p);
+      if (Math.abs(scale - 1) > 0.12) {
+        warnings.push(`AI 画的像素比定稿${scale > 1 ? "粗" : "细"}，已缩放到定稿的大小`);
+        for (const c of cells) Object.assign(c, resizeNearest(c.rgba, c.w, c.h, scale));
       }
     }
   }
-  const perFrame = [];
-  const cells = regions.map(r => {
-    const g = detectGrid(r.rgba, r.w, r.h, { minPitch: Math.max(1.5, p * 0.97), maxPitch: p * 1.03 + 0.01 });
-    const grid = { pitchX: p, pitchY: p, offsetX: g.found ? g.offsetX % p : 0, offsetY: g.found ? g.offsetY % p : 0 };
-    perFrame.push({ offsetX: grid.offsetX, offsetY: grid.offsetY, found: g.found });
-    const c = sampleCells(r.rgba, r.w, r.h, grid);
-    removeBackground(c.rgba, c.w, c.h, { mode: "auto", tolerance: opts.bgTolerance ?? 40 });
-    return c;
-  });
 
   // 3. one palette for all poses
   let pal = null;
