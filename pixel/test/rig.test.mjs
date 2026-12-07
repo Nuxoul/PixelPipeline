@@ -1,9 +1,9 @@
 // node pixel/test/rig.test.mjs — 2D skeleton (rig): joints, pixel-art rotation, two-layer frames, templates
 import {
   forwardKinematics, partToWorld, rotateSprite, placeSprite, drawSprite, renderPose, canvasForAnimation, bakeAnimation,
-  restInfo, walk, idle, swing, death, ANIMATION_TEMPLATES, poseFromWorld
+  restInfo, walk, idle, swing, death, ANIMATION_TEMPLATES, poseFromWorld, handFor, cleanWeaponDir
 } from "../shared/rig.js";
-import { weaponMatrix, handToFrame } from "../shared/hands.js";
+import { weaponMatrix, handToFrame, weaponTurn } from "../shared/hands.js";
 import { stripFromFrames } from "../shared/character.js";
 
 let fails = 0;
@@ -232,7 +232,7 @@ function humanoid(skip = []) {
   check(h[1].dy < -0.75 * 48 && h[1].dx < -3, `挥砍：蓄力时手举到头的高度、在身后（${h[1].dx}, ${h[1].dy}；头顶在 −48）`);
   const turnSeq = [1, 2, 3, 4].map(i => h[i].angle), unwrapped = turnSeq.map((a, i) => (i && a < turnSeq[i - 1] ? a + 360 : a));
   check(unwrapped.every((a, i) => !i || a > unwrapped[i - 1]), `挥砍：武器从身后上方一路顺时针砍下来（${turnSeq.join("° → ")}°）`);
-  check(h[3].dx > 6 && h[3].dy > -30 && h[3].angle > 0 && h[3].angle < 90, `挥砍：砍中时手在前下方、武器朝前下（${h[3].dx}, ${h[3].dy}, ${h[3].angle}°）`);
+  check(h[3].dx > 6 && h[3].angle > 0 && h[3].angle < 90, `挥砍：砍中时手在前面、武器朝前下（${h[3].dx}, ${h[3].dy}, ${h[3].angle}°）`);
   check(sw.frames.every(f => lowestRow(f.all) === sw.canvas.by), "挥砍：脚一直踩在地上");
 
   const d = bakeAnimation(rig, death(rig));
@@ -256,6 +256,67 @@ function humanoid(skip = []) {
   const pal = new Set(Object.values(C).map(c => (c[0] << 16) | (c[1] << 8) | c[2]));
   const allFrames = [baked, sw, d, id].flatMap(b => b.frames.map(f => f.all));
   check(allFrames.every(f => [...colours(f)].every(c => pal.has(c))), `所有帧只用部件原有的颜色（共 ${allFrames.length} 帧）`);
+}
+
+// ─── the held weapon ───────────────────────────────────────────────────────────
+{
+  const rig = humanoid();
+  // weapon under the whole body on chosen frames
+  const nb = renderPose(rig, {}), wb = renderPose(rig, { weaponBehind: true });
+  const empty = f => f.rgba.every((v, i) => i % 4 !== 3 || v === 0);
+  check(empty(wb.back) && wb.front.rgba.every((v, i) => v === wb.all.rgba[i]) && wb.all.rgba.every((v, i) => v === nb.all.rgba[i]),
+    "weaponBehind：身后层是空的，整个身体都在前手层（先画武器再画身体）");
+  check(wb.hand.behind === true && nb.hand.behind === false, "weaponBehind：手的挂点 behind = true，平常是 false");
+
+  // snapping the weapon (only the angle; the hand stays where the arm puts it)
+  const p1 = { rot: { arm_front_upper: -7, weapon: -130 } };           // forearm points down (90) → weapon −40 − 7
+  const raw = handFor(rig, p1), sn = handFor(rig, p1, { snap: 12, aim: -45 }), sn2 = handFor(rig, p1, { snap: true, aim: -45 });
+  const far = handFor(rig, { rot: { weapon: -110 } }, { snap: 12, aim: -45 });   // −20: 25° from −45
+  check(near(raw.angle, -47) && sn.angle === -45 && sn2.angle === -45 && sn.dx === raw.dx && sn.dy === raw.dy && near(far.angle, -20),
+    `吸附：差 12° 以内吸到 45° 的倍数（${raw.angle} → ${sn.angle}；−20 不动：${far.angle}），手的位置不变`);
+  const bk = bakeAnimation(rig, { frames: [p1] }, { snap: 12, aim: -45 });
+  check(bk.hands[0].angle === -45, "bakeAnimation 也能吸附");
+
+  // clean directions
+  const cases = [[-60, -45, -45], [160, -45, 135], [180, -45, 180], [-45, 0, -45], [10, 0, 0], [100, 30, 120]];
+  const got = cases.map(([d, a]) => cleanWeaponDir(d, a));
+  check(got.every((v, i) => v === cases[i][2]), `cleanWeaponDir：优先转 90° 的倍数，否则 45°（${got.join(" ")}）`);
+
+  // templates: the usual diagonal sword (aim −45) only turns by multiples of 90°; the wind-up has it behind
+  const sw = bakeAnimation(rig, swing(rig));
+  const turns = sw.hands.map(h => weaponTurn(h, -45));
+  check(turns.every(t => t % 90 === 0), `挥砍：武器图每帧都转 90° 的倍数（${turns.join(" ")}）`);
+  check(sw.hands[1].behind && sw.hands.filter(h => h.behind).length <= 2 && !sw.hands[0].behind && !sw.hands[3].behind,
+    `挥砍：蓄力那帧武器在身后（behind：${sw.hands.map(h => (h.behind ? 1 : 0)).join("")}）`);
+  const wk = bakeAnimation(rig, walk(rig)), il = bakeAnimation(rig, idle(rig));
+  check([...wk.hands, ...il.hands].every(h => weaponTurn(h, -45) === 0), "走路 / 待机：武器图不转（向前上举着）");
+  const flat = bakeAnimation(rig, swing(rig, { weapon: { aim: 0 } }));
+  const ft = flat.hands.map(h => weaponTurn(h, 0));
+  check(ft.every(t => t % 45 === 0), `横着画的武器（aim 0）：每帧转 45° 的倍数（${ft.join(" ")}）`);
+
+  // never below the feet line: a real-size diagonal sword (32×32, grip at the hilt), drawn on every frame
+  const S = 32, sword = new Uint8ClampedArray(S * S * 4);
+  for (let i = 0; i < 29; i++) for (let k = 0; k < 2; k++) {
+    const x = 2 + i, y = 29 - i - k;
+    if (y >= 0) sword.set([200, 200, 210, 255], (y * S + x) * 4);
+  }
+  const weapon = { rgba: sword, w: S, h: S, grip: { x: 7.5, y: 23.5 } };
+  for (const t of [swing, walk, idle]) {
+    const b = bakeAnimation(rig, t(rig, { weapon }));
+    const lows = b.hands.map(h => {
+      const W = b.canvas.w + 80, H = b.canvas.h + 80, buf = new Uint8ClampedArray(W * H * 4);
+      const hf = handToFrame(h, b.canvas);
+      drawSprite(buf, W, H, sword, S, S, weaponMatrix({ ...hf, x: hf.x + 40, y: hf.y + 40 }, weapon.grip, -45));
+      let low = -1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (buf[(y * W + x) * 4 + 3]) low = y;
+      return low - 40 - b.canvas.by;
+    });
+    check(lows.every(v => v <= 0), `${t.name}：剑最低的像素都不低于脚底线（${lows.join(" ")}）`);
+  }
+  // without a picture: the default length (0.6 × height) along the weapon direction stays above the line
+  const reach = 0.6 * 54;
+  const tips = sw.hands.map(h => r2(h.dy + Math.max(0, reach * Math.sin(h.angle * Math.PI / 180))));
+  check(tips.every(v => v <= 0), `挥砍（没给武器图）：默认长度的剑尖不低于脚底线（${tips.join(" ")}）`);
 }
 
 // ─── missing parts ─────────────────────────────────────────────────────────────

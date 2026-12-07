@@ -10,17 +10,19 @@
  *                                            8×8 block); whole multiples of 90° are exact; cached
  *   drawSprite(dst, dw, dh, src, sw, sh, m)  draw a picture through a 2D matrix (canvas setTransform order, e.g.
  *                                            weaponMatrix from hands.js) with the same pixel-art sampling
- *   renderPose(rig, pose, { canvas })        → { back, front, all, hand }
+ *   renderPose(rig, pose, { canvas, snap })  → { back, front, all, hand }
+ *   handFor(rig, pose, { snap })             just the hand point of a pose
  *   canvasForAnimation(rig, poses)           one canvas (size + anchor) for a whole animation
  *   bakeAnimation(rig, anim)                 → { id, fps, loop, frames: [{ back, front, all }], hands, canvas }
- *   walk / idle / swing / death (rig)        animation templates for the standard side-view humanoid
+ *   walk / idle / swing / death (rig, { weapon })   animation templates for the standard side-view humanoid
+ *   cleanWeaponDir(dir, aim)                 nearest weapon direction whose picture turn is a multiple of 90° (or 45°)
  *   groundPose(rig, pose)                    move a pose up / down so its lowest pixel stands on the feet line
  *
  * Coordinates: pixels, y down; a point (x, y) is continuous — pixel (i, j) covers i..i+1, its centre is i + 0.5.
  * Angles: degrees, clockwise on screen. World space = the standing picture: the root's joint at the root's `at`
  * (or, without one, the root drawn at its own pixel coordinates).
  */
-import { normAngle } from "./hands.js";
+import { normAngle, weaponAim, defaultGrip } from "./hands.js";
 
 export const RIG_VERSION = 1;
 export const DEFAULT_WEAPON_Z = 8.5;
@@ -51,6 +53,8 @@ const clean = v => Math.round(v * 1e6) / 1e6;        // drop floating-point nois
 const roundPx = v => Math.round(clean(v));
 const round2 = v => Math.round(v * 100) / 100;
 const frac = v => v - Math.floor(v);
+/** degrees into (−180, 180], not rounded */
+const wrapDeg = a => { let v = ((num(a) % 360) + 360) % 360; if (v > 180) v -= 360; return v; };
 
 /** cos / sin of an angle in degrees, exact for whole multiples of 90° */
 function cosSin(deg) {
@@ -425,7 +429,11 @@ function gripRestDir(rig) {
  * Draw one pose. opts.canvas: from canvasForAnimation (or character.js canvasFor-style { w, h, cx, base });
  * without it the canvas fits this pose. Returns { back, front, all, hand }: three frames { rgba, w, h, ax, by }
  * of the same size and anchor (back = parts with z < weaponZ, front = the rest) and the hand point
- * { dx, dy, angle, flip: false, behind: false } (null when the rig has no grip part).
+ * { dx, dy, angle, flip: false, behind } (null when the rig has no grip part).
+ * pose.weaponBehind: the weapon goes under the whole body on this frame — back is empty, every part is in front,
+ * hand.behind = true (drawing back → weapon → front still works).
+ * opts.snap (degrees, true = 12) with opts.aim (the weapon picture's aim): when the weapon's turn is that close
+ * to a multiple of 45°, the hand angle snaps onto it (sharper weapon pixels); the arm itself doesn't move.
  */
 export function renderPose(rig, pose = {}, opts = {}) {
   const rest = restInfo(rig);
@@ -434,10 +442,10 @@ export function renderPose(rig, pose = {}, opts = {}) {
   if (!cv) cv = canvasFromBoxes(rest, [boxOf(list)], opts.margin ?? 1);
   const ax = cv.ax ?? cv.cx, by = cv.by ?? cv.base;
   const x0 = cv.x0 ?? rest.ax - ax, y0 = cv.y0 ?? rest.by - by;
-  const W = cv.w, H = cv.h, wz = weaponZOf(rig);
+  const W = cv.w, H = cv.h, wz = weaponZOf(rig), behind = Boolean(pose && pose.weaponBehind);
   const back = new Uint8ClampedArray(W * H * 4), front = new Uint8ClampedArray(W * H * 4), all = new Uint8ClampedArray(W * H * 4);
   for (const pl of list) {
-    const { rgba, w, h } = pl.spr, layer = pl.z < wz ? back : front;
+    const { rgba, w, h } = pl.spr, layer = !behind && pl.z < wz ? back : front;
     for (let y = 0; y < h; y++) {
       const ty = pl.y + y - y0;
       if (ty < 0 || ty >= H) continue;
@@ -452,19 +460,30 @@ export function renderPose(rig, pose = {}, opts = {}) {
     }
   }
   const frame = rgba => ({ rgba, w: W, h: H, ax, by });
-  return { back: frame(back), front: frame(front), all: frame(all), hand: handOf(rig, pose, map, rest) };
+  return { back: frame(back), front: frame(front), all: frame(all), hand: handOf(rig, pose, map, rest, opts) };
 }
 
-function handOf(rig, pose, map, rest) {
+/** The hand point of a pose (same as renderPose(...).hand, without drawing). opts: { snap, aim }. */
+export function handFor(rig, pose = {}, opts = {}) {
+  return handOf(rig, pose, placements(rig, pose).map, restInfo(rig), opts);
+}
+
+function handOf(rig, pose, map, rest, opts = {}) {
   const g = rig.grip, pl = g && map.get(g.part);
   if (!pl) return null;
   const pv = pivotOf(pl.part);
   const [vx, vy] = turn(num(g.x) - pv.x, num(g.y) - pv.y, pl.angle);
   const gx = pl.P.x + vx, gy = pl.P.y + vy;
   const wrist = num(pose && pose.rot && pose.rot.weapon);
+  let angle = normAngle(clean(wrapDeg(gripRestDir(rig) + pl.angle + wrist)));
+  const snap = opts.snap === true ? 12 : num(opts.snap);
+  if (snap > 0) {
+    const aim = num(opts.aim), t = wrapDeg(angle - aim), k = Math.round(t / 45) * 45;
+    if (Math.abs(t - k) <= snap) angle = normAngle(aim + k);
+  }
   return {
     dx: round2(gx - (rest.ax + 0.5)), dy: round2(gy - (rest.by + 1)),
-    angle: normAngle(gripRestDir(rig) + pl.angle + wrist), flip: false, behind: false
+    angle, flip: false, behind: Boolean(pose && pose.weaponBehind)
   };
 }
 
@@ -472,14 +491,14 @@ function handOf(rig, pose, map, rest) {
  * Bake an animation { id, fps, loop, frames: Pose[] } on one shared canvas.
  * → { id, fps, loop, frames: [{ back, front, all }], hands: [hand | null], canvas }
  * canvas also works as a character.js canvas: stripFromFrames(frames.map(f => f.all), canvas),
- * handToFrame(hand, canvas).
+ * handToFrame(hand, canvas). opts: { canvas, margin, snap, aim } (snap / aim as in renderPose).
  */
 export function bakeAnimation(rig, anim, opts = {}) {
   const poses = (anim && anim.frames) || [];
   const canvas = opts.canvas || canvasForAnimation(rig, poses, opts.margin ?? 1);
   const frames = [], hands = [];
   for (const p of poses) {
-    const r = renderPose(rig, p, { canvas });
+    const r = renderPose(rig, p, { canvas, snap: opts.snap, aim: opts.aim });
     frames.push({ back: r.back, front: r.front, all: r.all });
     hands.push(r.hand);
   }
@@ -520,9 +539,10 @@ export function restDirection(rig, id) {
 /**
  * A pose from world terms. world: { id: degrees turned from standing, in world terms } (a part not listed keeps
  * its parent's turn); dir: { id: direction the limb should point } (0 = forward / right, 90 = down, −90 = up);
- * weapon: direction the weapon should point (sets rot.weapon); ground: stand the lowest pixel on the feet line.
+ * weapon: direction the weapon should point (sets rot.weapon); weaponBehind: the weapon goes under the whole body;
+ * ground: stand the lowest pixel on the feet line.
  */
-export function poseFromWorld(rig, { x = 0, y = 0, world = {}, dir = {}, weapon = null, shift = null, ground = false } = {}) {
+export function poseFromWorld(rig, { x = 0, y = 0, world = {}, dir = {}, weapon = null, weaponBehind = false, shift = null, ground = false } = {}) {
   const { order, byId, has } = chain(rig);
   const W = new Map();
   const worldOf = id => {
@@ -541,10 +561,14 @@ export function poseFromWorld(rig, { x = 0, y = 0, world = {}, dir = {}, weapon 
     if (r) rot[p.id] = r;
   }
   if (weapon != null && rig.grip && has(rig.grip.part)) {
-    const r = normAngle(num(weapon) - gripRestDir(rig) - worldOf(rig.grip.part));
+    // from the turns as stored (rounded), so the hand ends up pointing exactly along `weapon`
+    let held = 0;
+    for (let id = rig.grip.part; id; id = byId.get(id).parent) held += num(rot[id]);
+    const r = clean(wrapDeg(num(weapon) - gripRestDir(rig) - held));
     if (r) rot.weapon = r;
   }
   let pose = { x, y, rot };
+  if (weaponBehind) pose.weaponBehind = true;
   if (shift) pose.shift = shift;
   if (ground) pose = groundPose(rig, pose);
   return pose;
@@ -554,71 +578,144 @@ export function poseFromWorld(rig, { x = 0, y = 0, world = {}, dir = {}, weapon 
 const sizeOf = rig => Math.max(0.25, (num(rig.height) || restInfo(rig).height || 54) / 54);
 
 /**
+ * The weapon direction nearest to `dir` that turns the weapon picture (aim = where it points in its own picture)
+ * by a multiple of 90° — pixels stay exact — when one is within `tolerance` degrees, else by a multiple of 45°.
+ */
+export function cleanWeaponDir(dir, aim = -45, tolerance = 25) {
+  const t = wrapDeg(num(dir) - num(aim)), k90 = Math.round(t / 90) * 90;
+  return normAngle(num(aim) + (Math.abs(t - k90) <= tolerance ? k90 : Math.round(t / 45) * 45));
+}
+
+/**
+ * What the templates know about the held weapon. opts.weapon: a weapon picture { rgba, w, h, grip, aim? } (its
+ * exact shape keeps it off the floor) or { aim, reach } (reach = grip → far end, pixels). Default: the usual
+ * diagonal icon (aim −45) about 0.6 × the standing height long.
+ */
+function weaponInfo(rig, opts = {}) {
+  const wp = (opts && opts.weapon) || {};
+  let aim = wp.aim != null && Number.isFinite(+wp.aim) ? +wp.aim : null, pts = null;
+  if (wp.rgba && wp.w > 0 && wp.h > 0) {
+    const g = wp.grip || defaultGrip(wp.w, wp.h);
+    if (aim == null) aim = weaponAim(wp.rgba, wp.w, wp.h, g);
+    pts = [];
+    for (let y = 0; y < wp.h; y++) for (let x = 0; x < wp.w; x++) if (wp.rgba[(y * wp.w + x) * 4 + 3] >= 128) {
+      pts.push(x - g.x, y - g.y, x + 1 - g.x, y - g.y, x - g.x, y + 1 - g.y, x + 1 - g.x, y + 1 - g.y);
+    }
+  }
+  if (aim == null) aim = -45;
+  const reach = Number.isFinite(+wp.reach) && +wp.reach > 0 ? +wp.reach : 0.6 * (num(rig.height) || restInfo(rig).height || 54);
+  /** how far below the hand the weapon's lowest point is when it points along `dir` */
+  const drop = dir => {
+    if (!pts) return Math.max(0, reach * cosSin(dir)[1]);
+    const [c, s] = cosSin(dir - aim);
+    let m = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) m = Math.max(m, s * pts[i] + c * pts[i + 1]);
+    return m;
+  };
+  return { aim, drop };
+}
+
+/** a limb direction turned `by` degrees toward pointing up (forward limbs rise forward, backward ones backward) */
+const liftDir = (d, by) => (Math.cos(d * DEG) >= 0 ? d - by : d + by);
+
+/**
+ * A frame holding the weapon: its direction cleaned (cleanWeaponDir), and kept above the feet line — first the
+ * near arm is lifted 5° at a time (up to 60°), then the weapon turns 45° toward level. build(lift, dir) → pose.
+ */
+function holdWeapon(rig, W, wantDir, build) {
+  let dir = cleanWeaponDir(wantDir, W.aim), lift = 0, pose = build(lift, dir);
+  for (let i = 0; i < 60; i++) {
+    const h = handFor(rig, pose);
+    if (!h || h.dy + W.drop(h.angle) <= -0.5) break;
+    if (lift < 60) lift += 5;
+    else {
+      const [c, sn] = cosSin(dir);
+      if (sn <= 0) break;
+      dir = normAngle(c >= 0 ? dir - 45 : dir + 45);
+      lift = 0;
+    }
+    pose = build(lift, dir);
+  }
+  return pose;
+}
+
+/**
  * walk — 8 frames: contact, down, passing, up, then the same with the other leg. Legs swing, knees bend, arms
  * swing the other way, the body bobs (the lowest foot always stands on the feet line), the cape trails a little.
+ * opts.weapon: see weaponInfo (the weapon is held up and forward, its picture turned by a multiple of 90°).
  */
-export function walk(rig) {
+export function walk(rig, opts = {}) {
   // leg A over the cycle, world turn from standing (+ = backward): contact (heel strike), down (knee bends),
   // passing (leg under the body), up (pushing off the toe), then trailing, lifting, swinging forward, reaching.
   // The lower leg carries the foot (no ankle), so a lifted foot keeps its shin near upright — turning it back
   // would push the toe through the floor.
   const thigh = [-24, -24, -4, 12, 20, 24, -24, -32];
   const shin = [-20, 0, -2, 12, 4, 4, 0, -16];
+  const W = weaponInfo(rig, opts);
   const frames = [];
   for (let i = 0; i < 8; i++) {
     const j = (i + 4) % 8, s = Math.cos(2 * Math.PI * i / 8);
-    frames.push(poseFromWorld(rig, {
+    frames.push(holdWeapon(rig, W, -45, (lift, wp) => poseFromWorld(rig, {
       world: {
         leg_front_upper: thigh[i], leg_front_lower: shin[i],
         leg_back_upper: thigh[j], leg_back_lower: shin[j],
         // front leg forward → front arm back (+), elbows bend forward more on the forward swing
-        arm_front_upper: 20 * s, arm_front_lower: 20 * s - 10 - 14 * Math.max(0, -s),
+        arm_front_upper: 20 * s - lift, arm_front_lower: 20 * s - 10 - 14 * Math.max(0, -s) - lift,
         arm_back_upper: -20 * s, arm_back_lower: -20 * s - 10 - 14 * Math.max(0, s),
         // cape: trails back, swings a frame behind the bob
         cape: 6 + 4 * Math.cos(2 * Math.PI * (i - 1) / 4)
       },
-      weapon: -45,
+      weapon: wp,
       ground: true
-    }));
+    })));
   }
   return { id: "walk", fps: 10, loop: true, frames };
 }
 
 /** idle — 4 frames breathing: the upper body sinks 1 px (2 px for big rigs) and comes back, feet stay put. */
-export function idle(rig) {
-  const d = Math.max(1, Math.round(sizeOf(rig)));
+export function idle(rig, opts = {}) {
+  const d = Math.max(1, Math.round(sizeOf(rig))), W = weaponInfo(rig, opts);
   // (no cape sway: turning a long thin cape by 2–3° only leaves a stair-step in it)
   const frames = [0, 0, 1, 1].map(k => {
     const down = k * d, legs = { x: 0, y: -down };
-    return poseFromWorld(rig, { y: down, shift: down ? { leg_front_upper: legs, leg_back_upper: legs } : null, weapon: -45 });
+    return holdWeapon(rig, W, -45, (lift, wp) => poseFromWorld(rig, {
+      y: down, shift: down ? { leg_front_upper: legs, leg_back_upper: legs } : null,
+      world: lift ? { arm_front_upper: -lift, arm_front_lower: -lift } : {},
+      weapon: wp
+    }));
   });
   return { id: "idle", fps: 4, loop: true, frames };
 }
 
 /**
- * swing — 6 frames, one-handed overhead slash: ready, wind-up (arm high behind the head), swing, impact (arm
- * forward-down), follow-through, recover. The body leans back on the wind-up and forward into the hit.
+ * swing — 6 frames, one-handed overhead slash: ready, wind-up (arm high behind the head, the weapon behind the
+ * body), swing, impact (arm forward, blade forward-down), follow-through (blade swept on, down-back behind the
+ * body), recover. The body leans back on the wind-up and forward into the hit. For the usual diagonal icon the
+ * weapon's picture only turns by multiples of 90° (sharp pixels), and it never dips below the feet line
+ * (opts.weapon, see weaponInfo).
  */
-export function swing(rig) {
+export function swing(rig, opts = {}) {
   const K = [
     // torso lean (+ = forward), front arm upper / lower direction, weapon direction, back arm, legs (thigh / shin,
     // world; the back shin stays near upright so the toe of a long foot doesn't lift the body)
     { lean: 0, fu: 80, fl: 25, wp: -45, bu: 100, bl: 80, f: [-14, -8], b: [16, 4] },
-    { lean: -8, fu: -110, fl: -150, wp: -135, bu: 55, bl: 20, f: [-10, -6], b: [18, 4] },
-    { lean: 6, fu: -50, fl: -40, wp: -60, bu: 90, bl: 70, f: [-20, -8], b: [20, 4] },
-    { lean: 14, fu: 25, fl: 40, wp: 45, bu: 130, bl: 115, f: [-28, -10], b: [24, 4] },
-    { lean: 16, fu: 85, fl: 120, wp: 160, bu: 135, bl: 120, f: [-28, -10], b: [24, 4] },
-    { lean: 5, fu: 80, fl: 35, wp: -20, bu: 105, bl: 85, f: [-16, -8], b: [18, 4] }
+    { lean: -8, fu: -110, fl: -150, wp: -135, behind: true, bu: 55, bl: 20, f: [-10, -6], b: [18, 4] },
+    { lean: 6, fu: -50, fl: -40, wp: -45, bu: 90, bl: 70, f: [-20, -8], b: [20, 4] },
+    { lean: 14, fu: 10, fl: 25, wp: 45, bu: 130, bl: 115, f: [-28, -10], b: [24, 4] },
+    { lean: 16, fu: 30, fl: 50, wp: 135, behind: true, bu: 135, bl: 120, f: [-28, -10], b: [24, 4] },
+    { lean: 5, fu: 80, fl: 35, wp: -45, bu: 105, bl: 85, f: [-16, -8], b: [18, 4] }
   ];
-  const frames = K.map(k => poseFromWorld(rig, {
+  const W = weaponInfo(rig, opts);
+  const frames = K.map(k => holdWeapon(rig, W, k.wp, (lift, wp) => poseFromWorld(rig, {
     world: {
       torso: k.lean, head: k.lean * 0.3, cape: k.lean + 4,
       leg_front_upper: k.f[0], leg_front_lower: k.f[1], leg_back_upper: k.b[0], leg_back_lower: k.b[1]
     },
-    dir: { arm_front_upper: k.fu, arm_front_lower: k.fl, arm_back_upper: k.bu, arm_back_lower: k.bl },
-    weapon: k.wp,
+    dir: { arm_front_upper: liftDir(k.fu, lift), arm_front_lower: liftDir(k.fl, lift), arm_back_upper: k.bu, arm_back_lower: k.bl },
+    weapon: wp,
+    weaponBehind: Boolean(k.behind),
     ground: true
-  }));
+  })));
   return { id: "swing", fps: 12, loop: false, frames };
 }
 
@@ -626,7 +723,7 @@ export function swing(rig) {
  * death — 6 frames: hit (thrown back), knees buckle, falling, falling, hitting the ground, lying flat on the back
  * (everything turned exactly −90°, so the last frame stays pixel-sharp). The game hides the weapon.
  */
-export function death(rig) {
+export function death(rig, opts = {}) {
   const k = sizeOf(rig);
   // arms in world terms here (turn from hanging down), so the last frame is exactly −90° everywhere
   const K = [
@@ -651,8 +748,8 @@ export function death(rig) {
 
 export const ANIMATION_TEMPLATES = { walk, idle, swing, death };
 
-/** an animation template by id ("walk" / "idle" / "swing" / "death"), or null */
-export function animationFor(rig, id) {
+/** an animation template by id ("walk" / "idle" / "swing" / "death"), or null. opts: { weapon } */
+export function animationFor(rig, id, opts = {}) {
   const t = ANIMATION_TEMPLATES[id];
-  return t ? t(rig) : null;
+  return t ? t(rig, opts) : null;
 }
