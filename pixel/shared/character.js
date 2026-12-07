@@ -45,25 +45,27 @@ export const DEFAULT_ACTIONS = [
   { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
 ];
 
-export const PROMPTS_VERSION = 3;
+export const PROMPTS_VERSION = 4;
 export const DEFAULT_PROMPTS = {
   version: PROMPTS_VERSION,
   direction:
-    "{view}. Pixel art game sprite of the SAME character as in the reference picture: same outfit, colors, proportions and pixel size, but turned to this angle. " +
+    "{view}. Pixel art game sprite of the SAME character as in the reference picture: same outfit, colors and pixel size, and exactly the same proportions " +
+    "(head size, body width, about {height} art pixels tall), but turned to this angle. " +
     "The reference only shows what the character looks like: do NOT copy its pose or viewing angle. " +
     "Full body standing pose, feet at the bottom, centered, alone in the picture with empty space around it. " +
-    "Large hard square pixels, all the same size, no anti-aliasing, no blur, limited palette like the reference. {bg} No text, no labels, no shadow. {note}",
+    "Large hard square pixels, all the same size, no anti-aliasing, no blur, limited palette like the reference. No glow, no aura, no light effects. {bg} No text, no labels, no shadow. {note}",
   directions:
     "Pixel art character turnaround sheet of the SAME character as the reference picture. {count} views side by side in ONE horizontal row, left to right: {list}. " +
-    "Each view is turned to its own angle (do not repeat the reference angle); same size, same proportions, same outfit and colors, full body, feet on the same baseline. " +
+    "Each view is turned to its own angle (do not repeat the reference angle); same size (about {height} art pixels tall), same proportions, same outfit and colors, full body, feet on the same baseline. " +
     "Evenly spaced with clear empty gaps between the views. Large hard square pixels, all the same size, no anti-aliasing, no blur, limited palette like the reference. " +
-    "{bg} No text, no labels, no grid lines, no shadows. {note}",
+    "No glow, no aura. {bg} No text, no labels, no grid lines, no shadows. {note}",
   strip:
-    "Pixel art sprite sheet: {direction}. Animation: {action}. Same character as the reference picture (same outfit, colors, proportions and pixel size); " +
-    "the reference shows the character and the facing direction, the poses follow the animation. " +
-    "Exactly {count} frames laid out as {layout}, in time order. Each frame shows a clearly DIFFERENT pose; played in order they must look like one smooth animation. " +
+    "Pixel art sprite sheet: {direction}. Animation: {action}. Same character as the reference picture: same outfit, colors and pixel size, and exactly the same proportions " +
+    "(head size, body width, about {height} art pixels tall); do not make it more chibi or bulkier. " +
+    "The reference shows the character and the facing direction, the poses follow the animation. " +
+    "Exactly {count} frames laid out as {layout}, in time order. Each frame shows a clearly DIFFERENT pose with big, readable movement of the arms and legs; played in order they must look like one smooth animation. " +
     "Every frame: full body, the same character size, feet on the same baseline, centered in its own cell with empty space around it. " +
-    "Large hard square pixels, all the same size, no anti-aliasing, no blur, no motion blur, no smear frames. {bg} No text, no numbers, no frame borders, no grid lines. {note}"
+    "Large hard square pixels, all the same size, no anti-aliasing, no blur, no motion blur, no smear frames. No glow, no aura, no light effects. {bg} No text, no numbers, no frame borders, no grid lines. {note}"
 };
 
 export const BACKGROUNDS = {
@@ -145,6 +147,29 @@ export function frameFromRegion(rgba, w, h) {
   if (!b) return null;
   const c = crop(rgba, w, h, b);
   return { rgba: c.rgba, w: c.w, h: c.h, ax: bodyCenterX(c.rgba, c.w, c.h), by: c.h - 1 };
+}
+
+/** A frame scaled by a factor (nearest neighbour, colours stay the same), anchor and feet kept. */
+export function scaleFrame(f, s) {
+  const r = resizeNearest(f.rgba, f.w, f.h, s);
+  return frameFromRegion(r.rgba, r.w, r.h) || f;
+}
+
+/**
+ * Directions generated one by one come back at slightly different sizes. Scale the ones more than 5 % off
+ * the middle height. frames: { key: frame }. Returns { key: { frame, from, to } } for the ones changed.
+ */
+export function evenHeights(frames, tolerance = 0.05) {
+  const hs = Object.values(frames).filter(Boolean).map(f => f.by + 1).sort((a, b) => a - b);
+  if (hs.length < 2) return {};
+  const target = hs[(hs.length - 1) >> 1];
+  const out = {};
+  for (const [k, f] of Object.entries(frames)) {
+    if (!f) continue;
+    const h = f.by + 1;
+    if (Math.abs(h / target - 1) > tolerance) out[k] = { frame: scaleFrame(f, target / h), from: h, to: target };
+  }
+  return out;
 }
 
 /** Nearest-neighbour resize of a clean pixel picture by a factor (colours stay the same). */

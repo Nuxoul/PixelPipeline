@@ -247,19 +247,20 @@ function directionsPrompt() {
   return withStyle(C.buildPrompt(S.prompts.directions, {
     count: list.length,
     list: list.map((d, i) => `${i + 1}) ${C.DIRECTIONS[d].prompt}`).join(", "),
-    bg: bgPrompt(), note: S.settings.note
+    bg: bgPrompt(), note: S.settings.note, height: S.concept.by + 1
   }));
 }
 
 // one direction on its own (dirMode "each")
 function directionPrompt(d) {
-  return withStyle(C.buildPrompt(S.prompts.direction, { view: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note }));
+  return withStyle(C.buildPrompt(S.prompts.direction, { view: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note, height: S.concept.by + 1 }));
 }
 
 const gridOf = a => C.gridFor(a.frames, S.settings.layout);
 
 function stripPrompt(a, d) {
-  return withStyle(C.buildPrompt(S.prompts.strip, { count: a.frames, layout: C.layoutWords(gridOf(a)), action: a.prompt, direction: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note }));
+  const ref = S.dirs[mirrorSource(d) || d]?.frame || S.concept;
+  return withStyle(C.buildPrompt(S.prompts.strip, { count: a.frames, layout: C.layoutWords(gridOf(a)), action: a.prompt, direction: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note, height: ref.by + 1 }));
 }
 
 function ensurePicked() {
@@ -283,7 +284,8 @@ function solidRef(img) {
   return enlargeToDataUrl(out, img.w, img.h, 512);
 }
 
-async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows: 1 } }) {
+// match: scale the poses to refFrame's height (animations); directions are evened out among themselves instead
+async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows: 1 }, match = true }) {
   const p = ensurePicked();
   if (!p) throw new Error("没选模型");
   const ac = new AbortController();
@@ -299,7 +301,7 @@ async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows
       refImages: refs, extra, signal: ac.signal
     });
     const raw = await loadRgba(r.images[0].url);
-    const res = C.processStrip(raw.rgba, raw.w, raw.h, { count, rows: grid.rows, cols: grid.cols, ...procOpts(refFrame.by + 1) });
+    const res = C.processStrip(raw.rgba, raw.w, raw.h, { count, rows: grid.rows, cols: grid.cols, ...procOpts(refFrame.by + 1), ...(match ? {} : { matchHeight: false }) });
     return { ...res, rawFile: r.images[0].file };
   } finally {
     S.aborts.delete(ac);
@@ -322,7 +324,7 @@ async function generateDirections() {
   const prompt = S.prompts.directionsOverride?.trim() || directionsPrompt();
   try {
     if (S.settings.dirMode === "sheet") {
-      const r = await runGenerate({ prompt, refFrame: S.concept, count: list.length, grid: { cols: list.length, rows: 1 } });
+      const r = await runGenerate({ prompt, refFrame: S.concept, count: list.length, grid: { cols: list.length, rows: 1 }, match: false });
       list.forEach((d, i) => { S.dirs[d] = { frame: r.frames[i], rawFile: r.rawFile, status: "done", mirrored: false, warnings: r.warnings, prompt }; });
     } else {
       // each direction its own request: models follow "front / back / side" much better one at a time
@@ -332,7 +334,7 @@ async function generateDirections() {
           const d = queue.shift();
           const pr = directionPrompt(d);
           try {
-            const r = await runGenerate({ prompt: pr, refFrame: S.concept, count: 1, grid: { cols: 1, rows: 1 } });
+            const r = await runGenerate({ prompt: pr, refFrame: S.concept, count: 1, grid: { cols: 1, rows: 1 }, match: false });
             S.dirs[d] = { frame: r.frames[0], rawFile: r.rawFile, status: "done", mirrored: false, warnings: r.warnings, prompt: pr };
           } catch (err) {
             S.dirs[d] = { ...(S.dirs[d] || {}), status: "error", error: err.message };
@@ -343,6 +345,15 @@ async function generateDirections() {
       };
       await Promise.all(Array.from({ length: Math.max(1, Math.min(list.length, S.settings.parallel || 2)) }, worker));
       if (errors.length === list.length) throw errors[0];
+    }
+    // the concept is only the design: views are kept at the AI's own pixel size and evened out among themselves
+    // (shrinking a whole picture to the concept's size loses outlines and faces)
+    if (S.settings.matchHeight !== false) {
+      const changed = C.evenHeights(Object.fromEntries(list.map(d => [d, S.dirs[d]?.status === "done" ? S.dirs[d].frame : null])));
+      for (const [d, c] of Object.entries(changed)) {
+        S.dirs[d].frame = c.frame;
+        S.dirs[d].warnings = [...(S.dirs[d].warnings || []), `比其它方向${c.from > c.to ? "高" : "矮"}（${c.from} → ${c.to} 像素），已缩放成一样高`];
+      }
     }
     for (const d of set) {
       const src = mirrorSource(d);
@@ -611,7 +622,7 @@ function settingsCard(openDefault) {
       h("div", { class: "grid3" },
         h("label", { class: "field" }, h("span", {}, "帧怎么排"), sel(st.layout, [["grid", "排成几行（每帧更大更清楚，推荐）"], ["row", "排成一排"]], v => { st.layout = v; changed(); })),
         h("label", { class: "field" }, h("span", {}, "方向怎么出"), sel(st.dirMode, [["each", "每个方向单独出（更准，推荐）"], ["sheet", "一张图出全部方向（省请求）"]], v => { st.dirMode = v; changed(); })),
-        h("label", { class: "check", style: { alignSelf: "end", height: "34px" } }, h("input", { type: "checkbox", checked: st.matchHeight !== false, onchange: e => { st.matchHeight = e.target.checked; changed(); } }), "人物大小跟定稿一样")),
+        h("label", { class: "check", style: { alignSelf: "end", height: "34px" } }, h("input", { type: "checkbox", checked: st.matchHeight !== false, onchange: e => { st.matchHeight = e.target.checked; changed(); } }), "各方向、各动画高矮统一")),
       h("div", { class: "row center" },
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.mirror, onchange: e => { st.mirror = e.target.checked; changed(); } }), "左右用镜像（只生成右边，左边翻过来，省钱）"),
         h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.keepPalette, onchange: e => { st.keepPalette = e.target.checked; changed(); } }), "颜色跟定稿一致"),
@@ -671,7 +682,7 @@ function promptsCard() {
     h("summary", {},
       h("span", { class: "fold-chev" }, icon("chevronDown", 14)),
       h("span", { class: "fold-title" }, "提示词模板"),
-      h("span", { class: "muted small" }, "高级 · 自动填入 {count} {layout} {action} {direction} {view} {bg} {note} {list}")),
+      h("span", { class: "muted small" }, "高级 · 自动填入 {count} {layout} {action} {direction} {view} {height} {bg} {note} {list}")),
     h("div", { class: "char-fold-body" },
       h("label", { class: "field" }, h("span", {}, "生成一个方向（每个方向单独出时用）"), oneDirTa),
       h("label", { class: "field" }, h("span", {}, "生成全部方向（一张图出全部时用）"), dirTa),

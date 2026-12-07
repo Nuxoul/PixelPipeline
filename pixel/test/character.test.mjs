@@ -1,5 +1,5 @@
 // node pixel/test/character.test.mjs — character strip helpers on synthetic "AI" strips
-import { gridFor, sizeForGrid,
+import { gridFor, sizeForGrid, evenHeights, frameFromRegion,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
   directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX
 } from "../shared/character.js";
@@ -159,6 +159,13 @@ const spread = a => Math.max(...a) - Math.min(...a);
   const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL, refHeight: ref });
   const hs = r.frames.map(f => f.by + 1);
   check(Math.abs(Math.max(...hs) - ref) <= 1 && r.warnings.some(w => w.includes("缩放")), `比定稿大的条带缩到定稿高度（原 ${h0}，定稿 ${ref}，结果 ${hs.join(",")}）`);
+}
+
+// directions drawn at slightly different sizes: only the ones more than 5 % off the middle height are scaled
+{
+  const box = (w, h) => { const rgba = new Uint8ClampedArray(w * h * 4); for (let k = 0; k < w * h; k++) rgba.set([200, 60, 60, 255], k * 4); return frameFromRegion(rgba, w, h); };
+  const ch = evenHeights({ down: box(20, 40), up: box(22, 50), right: box(18, 52) });
+  check(Object.keys(ch).join() === "down" && ch.down.to === 50 && ch.down.frame.by + 1 === 50 && ch.down.frame.w === 25, `方向高矮统一：只缩放差太多的那个（${Object.entries(ch).map(([k, c]) => `${k} ${c.from}→${c.to}，宽 ${c.frame.w}`).join("；")}）`);
 }
 
 // grid helpers
