@@ -37,7 +37,7 @@ function animationHands(list, count, fw, fh) {
   const out = [];
   for (const p of list) {
     if (!p || typeof p !== "object") return null;
-    out.push({ x: round2(num(p.x, -fw, fw * 2, fw / 2)), y: round2(num(p.y, -fh, fh * 2, fh / 2)), angle: normAngle(p.angle), flip: Boolean(p.flip), behind: Boolean(p.behind) });
+    out.push({ x: round2(num(p.x, -fw, fw * 2, fw / 2)), y: round2(num(p.y, -fh, fh * 2, fh / 2)), angle: normAngle(p.angle), flip: Boolean(p.flip), behind: Boolean(p.behind), ...(p.hidden === true ? { hidden: true } : {}) });
   }
   return out;
 }
@@ -128,6 +128,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       }
       if (typeof v.stepNote === "string" && v.stepNote.trim()) work.cells[`${a}|${d}`].stepNote = v.stepNote.slice(0, 2000);
       if (v.mode === "breathe") work.cells[`${a}|${d}`].mode = "breathe";
+      if (Number.isInteger(v.handsV)) work.cells[`${a}|${d}`].handsV = v.handsV;
       const hands = has ? workHands(v.hands, Math.round(num(v.count, 0, 256, 0))) : undefined;
       if (hands) work.cells[`${a}|${d}`].hands = hands;
       if (has) keepFiles.add(rel);

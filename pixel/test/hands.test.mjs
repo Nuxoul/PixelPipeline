@@ -1,5 +1,5 @@
 // node pixel/test/hands.test.mjs — hand anchor points (挂点) helpers
-import { guessHand, mirrorHand, handToFrame, frameToHand, cleanHand, defaultGrip, weaponMatrix, normAngle } from "../shared/hands.js";
+import { guessHand, mirrorHand, handToFrame, frameToHand, cleanHand, defaultGrip, weaponMatrix, normAngle, weaponAim, weaponTurn } from "../shared/hands.js";
 import { mirrorFrame, frameFromRegion, canvasFor } from "../shared/character.js";
 
 let fails = 0;
@@ -19,10 +19,10 @@ const f = frameFromRegion(rgba, W, H);   // cropped to the figure: x − 3, y �
 {
   const r = guessHand(f, "right");
   const abs = { x: f.ax + 0.5 + r.dx, y: f.by + 1 + r.dy };
-  check(near(abs.x, 12.5) && abs.y >= 15 && abs.y <= 18 && r.angle === 0 && !r.behind, `朝右：手在右边伸出的胳膊尖上（${abs.x}, ${abs.y}）`);
+  check(near(abs.x, 12.5) && abs.y >= 15 && abs.y <= 18 && r.angle === -45 && !r.behind, `朝右：手在右边伸出的胳膊尖上（${abs.x}, ${abs.y}）`);
   const d = guessHand(f, "down");
   const absD = { x: f.ax + 0.5 + d.dx, y: f.by + 1 + d.dy };
-  check(near(absD.x, 1.5) && absD.y >= 18 && absD.y <= 20 && d.angle === 90, `正面：手在画面左边（人物的右手）（${absD.x}, ${absD.y}）`);
+  check(near(absD.x, 1.5) && absD.y >= 18 && absD.y <= 20 && d.angle === -135, `正面：手在画面左边（人物的右手）（${absD.x}, ${absD.y}）`);
   check(guessHand(f, "up").behind === true, "背面：武器默认画在身体后面");
   // left = mirror of right
   const l = guessHand(mirrorFrame(f), "left"), rr = guessHand(f, "right");
@@ -61,5 +61,23 @@ const f = frameFromRegion(rgba, W, H);   // cropped to the figure: x − 3, y �
   check(ok, "镜像帧上画出的武器正好是原来那张的镜像");
 }
 
+{
+  // a diagonal sword icon 16×16: handle bottom-left, tip top-right
+  const W = 16, img = new Uint8ClampedArray(W * W * 4);
+  for (let k = 1; k < 15; k++) img.set([200, 200, 210, 255], ((15 - k) * W + k) * 4);
+  const grip = { x: 2.5, y: 13.5 };
+  check(weaponAim(img, W, W, grip) === -45, `斜着画的剑认出是朝右上（${weaponAim(img, W, W, grip)}°）`);
+  const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const hand = { x: 20, y: 30, angle: 0, flip: false, behind: false };
+  const m = weaponMatrix(hand, grip, -45), [gx, gy] = apply(m, grip.x, grip.y), [tx, ty] = apply(m, 14.5, 1.5);
+  check(Math.abs(gx - 20) < 0.01 && Math.abs(gy - 30) < 0.01 && Math.abs(ty - 30) < 0.6 && tx > 30, `挂点角度 0：斜剑转平，剑尖朝右（${tx.toFixed(1)}, ${ty.toFixed(1)}）`);
+  check(weaponTurn({ angle: -45 }, -45) === 0 && weaponTurn({ angle: -135 }, -45) === -90 && weaponTurn({ angle: 45, flip: true }, -45) === 0, "默认角度配斜剑只转 0° 或 90°（像素不碎）");
+  // mirrored frame with an aim: still the mirror image of the original drawing
+  const FW = 40, src = { dx: 5, dy: -10, angle: -45, flip: false, behind: false };
+  const A = weaponMatrix(handToFrame(src, { cx: 19, base: 38 }), grip, -45), B = weaponMatrix(handToFrame(mirrorHand(src), { cx: FW - 1 - 19, base: 38 }), grip, -45);
+  let ok = true;
+  for (const [x, y] of [[0, 0], [16, 0], [16, 16], [3, 7]]) { const [ax, ay] = apply(A, x, y), [bx, by] = apply(B, x, y); if (Math.abs(bx - (FW - ax)) > 0.01 || Math.abs(by - ay) > 0.01) ok = false; }
+  check(ok, "有武器方向时，镜像帧上的武器还是原来的镜像");
+}
 console.log(fails ? `${fails} 项没过` : "全部通过");
 process.exit(fails ? 1 : 0);

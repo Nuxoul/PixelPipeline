@@ -163,6 +163,9 @@ export function createStore(dataDir) {
       const g = v => Math.round(Math.max(0, Math.min(4096, Number(v))) * 100) / 100;
       a.grip = { x: g(patch.grip.x), y: g(patch.grip.y) };
     }
+    // where the weapon points in its own picture (degrees, clockwise, y down); null clears it
+    if (patch.aim === null) delete a.aim;
+    else if (patch.aim !== undefined && Number.isFinite(Number(patch.aim))) a.aim = Math.round(((Number(patch.aim) % 360 + 540) % 360 - 180) * 100) / 100;
     a.updatedAt = new Date().toISOString();
     writeJson(path.join(assetDir(id), "asset.json"), a);
     return a;

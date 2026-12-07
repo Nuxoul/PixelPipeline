@@ -254,7 +254,8 @@ check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 f
   const dn = actionDirection("down"), up = actionDirection("up"), rt = actionDirection("right");
   check(/FRONT VIEW/.test(dn) && /toward the viewer/.test(dn) && /away from the viewer/.test(up) && /to the RIGHT/.test(rt) && /EVERY frame/.test(dn) && /does not show/.test(dn), "动画提示词：每帧都保持这个朝向，正面朝镜头打、背面往里、右边往右，不加原图没有的东西");
   const atk = DEFAULT_ACTIONS.find(a => a.id === "attack").prompt;
-  check(/EMPTY hands/.test(atk) && /NO sword/.test(atk) && !/weapon pulled|weapon fully/.test(atk) && PREVIOUS_ACTION_PROMPTS.attack.length === 1, "默认攻击：空手（握拳），不画剑；老的攻击提示词会换成新的");
+  check(/EMPTY hand/.test(atk) && /do NOT draw any sword/.test(atk) && /raised high above and behind the head/.test(atk) && !/weapon pulled|weapon fully/.test(atk) && PREVIOUS_ACTION_PROMPTS.attack.length === 2,
+    "默认攻击：像拿着单手武器那样挥（手臂高举再往前下砍），空手不画剑；前两版攻击提示词都会换成新的");
   const sp = buildPrompt(DEFAULT_PROMPTS.strip, { count: 6, layout: "one row", action: atk, direction: dn, bg: "", note: "", height: 54 });
   check(/6 frames/.test(sp) && /toward the viewer/.test(sp) && !/\{/.test(sp), "填好的攻击提示词里有帧数、朝向和打的方向");
 }

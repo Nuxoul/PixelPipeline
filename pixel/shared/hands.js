@@ -16,17 +16,24 @@
  * In exported animations (asset.animations[i].hands[k], one per frame), frame pixel coordinates:
  *   { x, y, angle, flip, behind }   x, y from the top-left corner of the frame, y down.
  *
- * Weapon assets: grip { x, y } — the point the hand holds, in the weapon picture's pixel coordinates.
+ * Weapon assets: grip { x, y } — the point the hand holds, in the weapon picture's pixel coordinates;
+ * aim — the direction the weapon points in its own picture (degrees, clockwise, y down: 0 = right, −45 = up-right,
+ * the usual diagonal icon). `angle` of a hand is where the weapon should point on screen, so the picture turns by
+ * angle − aim (angle + aim when flipped). A turn of a whole multiple of 90° keeps the pixels sharp.
  *
  * Drawing a weapon on a frame (2D, y down):
- *   translate(x, y) · rotate(angle) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)
+ *   translate(x, y) · rotate(angle − (flip ? −aim : aim)) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)
+ * In an engine: a node `Hand` (position, rotation = angle, scale.x = flip ? −1 : 1) with the weapon as its child,
+ * the child turned by −aim (constant) and its origin at the grip.
  */
 
+// where the weapon points when nothing is set: held up and forward / outward. With the usual diagonal weapon
+// picture (aim −45) these turn it by 0° or 90° only, so its pixels stay sharp
 export const HAND_DEFAULTS = {
-  right: { angle: 0, behind: false },
-  down: { angle: 90, behind: false },
-  up: { angle: 90, behind: true },
-  down_right: { angle: 45, behind: false },
+  right: { angle: -45, behind: false },
+  down: { angle: -135, behind: false },
+  up: { angle: -45, behind: true },
+  down_right: { angle: -45, behind: false },
   up_right: { angle: -45, behind: true }
 };
 /** directions drawn by mirroring their right-hand counterpart */
@@ -71,6 +78,17 @@ function mirrorFrameLite(f) {
   return { rgba: out, w: f.w, h: f.h, ax: f.w - 1 - f.ax, by: f.by };
 }
 
+/**
+ * Swinging a weapon (side views): it continues the arm, from the shoulder to the hand, in 45° steps.
+ * standH = the standing height (the shoulder sits at 63 % of it); null for views where this doesn't apply.
+ */
+export function armAngle(hand, d, standH) {
+  if (d !== "right" && d !== "left") return null;
+  const sx = (d === "left" ? -1 : 1) * standH * 0.04, sy = -standH * 0.63;
+  const a = Math.atan2(hand.dy - sy, hand.dx - sx) * 180 / Math.PI;
+  return normAngle(Math.round(a / 45) * 45);
+}
+
 /** The hand of a mirrored frame (matches mirrorFrame in character.js). */
 export function mirrorHand(h) {
   return { dx: round2(-h.dx), dy: h.dy, angle: normAngle(-h.angle), flip: !h.flip, behind: Boolean(h.behind) };
@@ -105,11 +123,31 @@ export function defaultGrip(w, h) {
 }
 
 /**
- * 2D matrix [a, b, c, d, e, f] (canvas setTransform order) that draws a weapon picture so its grip lands on
- * the hand. x' = a·x + c·y + e, y' = b·x + d·y + f.
+ * Where the weapon points in its own picture (aim, degrees clockwise, y down): from the grip toward the far end
+ * (the tip). Within 6° of a multiple of 45° it is rounded to it (weapon icons are drawn straight or diagonal).
  */
-export function weaponMatrix(hand, grip) {
-  const r = (hand.angle || 0) * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r), s = hand.flip ? -1 : 1;
+export function weaponAim(rgba, w, h, grip) {
+  const g = grip || defaultGrip(w, h), pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (rgba[(y * w + x) * 4 + 3] >= 128) pts.push([x + 0.5 - g.x, y + 0.5 - g.y]);
+  if (!pts.length) return 0;
+  pts.sort((p, q) => Math.hypot(q[0], q[1]) - Math.hypot(p[0], p[1]));
+  const far = pts.slice(0, Math.max(1, Math.round(pts.length * 0.04)));
+  const sx = far.reduce((t, p) => t + p[0], 0), sy = far.reduce((t, p) => t + p[1], 0);
+  let a = Math.atan2(sy, sx) * 180 / Math.PI;
+  const snap = Math.round(a / 45) * 45;
+  if (Math.abs(a - snap) <= 6) a = snap;
+  return normAngle(a);
+}
+
+/** how far the weapon picture turns for this hand (degrees) */
+export const weaponTurn = (hand, aim = 0) => normAngle((hand.angle || 0) - (hand.flip ? -aim : aim));
+
+/**
+ * 2D matrix [a, b, c, d, e, f] (canvas setTransform order) that draws a weapon picture so its grip lands on
+ * the hand and it points along hand.angle. x' = a·x + c·y + e, y' = b·x + d·y + f.
+ */
+export function weaponMatrix(hand, grip, aim = 0) {
+  const r = weaponTurn(hand, aim) * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r), s = hand.flip ? -1 : 1;
   // T(x,y) · R · S(s,1) · T(-gx,-gy)
   const a = cos * s, b = sin * s, c = -sin, d = cos;
   const e = hand.x - (a * grip.x + c * grip.y), f = hand.y - (b * grip.x + d * grip.y);

@@ -40,14 +40,14 @@ export const MIRROR_OF = { left: "right", up_left: "up_right", down_left: "down_
 // action prompts name the key poses in order: image models follow a pose list much better than "a walk cycle"
 export const DEFAULT_ACTIONS = [
   { id: "walk", name: "移动", frames: 4, fps: 7, loop: true, make: "steps", prompt: "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame" },
-  { id: "attack", name: "攻击", frames: 6, fps: 12, loop: false, prompt: "an attack with EMPTY hands (the weapon is a separate sprite added by the game): the attacking hand is a closed fist as if gripping a handle, but NO sword, weapon, shield or item is drawn. Poses in order: ready stance, wind-up (the attacking arm pulled far back), fast swing, impact (the arm fully extended in the facing direction, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion" },
+  { id: "attack", name: "攻击", frames: 6, fps: 12, loop: false, prompt: "swinging a one-handed weapon with an EMPTY hand (the weapon is a separate sprite added by the game, so do NOT draw any sword, weapon, shield or item): the attacking hand is a closed fist as if gripping a handle. Poses in order: ready stance (fist at the hip), wind-up (the attacking arm raised high above and behind the head), fast swing (the arm sweeping down and forward), impact (the arm fully extended forward and down, the biggest pose), follow-through (the arm low across the front of the body), back to the ready stance. Big, clearly readable arm motion" },
   { id: "death", name: "死亡", frames: 6, fps: 10, loop: false, prompt: "a death animation. Poses in order: hit reaction (head and body knocked back), stagger, knees buckle, falling toward the ground, landing on the ground, lying flat and still on the ground" },
   { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, make: "breathe", prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
 ];
 
 /** earlier default action prompts → replaced by the current default when a saved action still has one */
 export const PREVIOUS_ACTION_PROMPTS = {
-  attack: ["a melee weapon attack. Poses in order: ready stance, wind-up (weapon pulled far back, body twisted), fast swing, impact (weapon fully extended forward, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion"]
+  attack: ["an attack with EMPTY hands (the weapon is a separate sprite added by the game): the attacking hand is a closed fist as if gripping a handle, but NO sword, weapon, shield or item is drawn. Poses in order: ready stance, wind-up (the attacking arm pulled far back), fast swing, impact (the arm fully extended in the facing direction, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion", "a melee weapon attack. Poses in order: ready stance, wind-up (weapon pulled far back, body twisted), fast swing, impact (weapon fully extended forward, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion"]
 };
 
 /** where an action moves in each view (attacks and steps go this way; the view never changes) */
@@ -554,6 +554,17 @@ export function actionMake(a) {
   return "strip";
 }
 export const isStepsAction = a => actionMake(a) === "steps";
+/**
+ * The weapon on an action: "hide" (not shown, e.g. dying), "hold" (held at a fixed angle) or "swing" (follows the
+ * arm). Nothing set: death → hide, attacks → swing, the rest → hold.
+ */
+export function actionWeapon(a) {
+  if (a && ["hide", "hold", "swing"].includes(a.weapon)) return a.weapon;
+  const id = String(a?.id || "");
+  if (/death|die|dead/i.test(id)) return "hide";
+  if (/attack|melee|slash|strike|swing/i.test(id)) return "swing";
+  return "hold";
+}
 export const BREATHE_FRAMES = 4;
 
 /**
