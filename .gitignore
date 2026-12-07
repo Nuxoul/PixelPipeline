@@ -1,0 +1,11 @@
+# 本机产物，不进仓库
+/library/
+/data/
+/out/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+# 本机设置（含 API Key）
+/settings.local.json
+/vfx/vfx-studio/projects/.ai-config.json
