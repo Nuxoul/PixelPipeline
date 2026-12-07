@@ -15,6 +15,7 @@ import { findFfmpegExecutable } from "./sdk/cli/doctor.mjs";
 import { PIPELINE_MODES } from "./sdk/core/categories.js";
 import { createRegistry } from "./sdk/assets/registry.js";
 import { exportVfxToMc3d } from "./sdk/mc3d/exporter.js";
+import { handlePixelPipelineApi } from "./pp-routes.mjs"; // PixelPipeline
 import {
   readAiConfig,
   saveAiConfig,
@@ -35,6 +36,7 @@ const PROJECTS_DIR = path.join(DIR, "projects");
 const TEMPLATES_DIR = path.join(DIR, "sdk", "templates");
 const PORT = Number(process.env.PORT || 4180);
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const SHOW_MC = process.env.VFX_SHOW_MC === "1"; // PixelPipeline: Minecraft templates hidden by default
 
 function pathsEqual(a, b) {
   return IS_WIN ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -280,6 +282,7 @@ function listTemplates() {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, fname), "utf8"));
       if (data.pipeline && !PIPELINE_MODES.includes(data.pipeline)) continue;
+      if (data.pipeline === "mc3d" && !SHOW_MC) continue; // PixelPipeline
       out.push({
         id: fname.replace(/\.vfx\.json$/, ""),
         fileName: fname,
@@ -315,6 +318,9 @@ async function handleApi(req, res, urlObj) {
   const method = req.method || "GET";
 
   try {
+    // PixelPipeline: engine export + helpers
+    if (pathname.startsWith("/api/pp/") && await handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir: PROJECTS_DIR, buildServerRegistry })) return;
+
     if (pathname === "/api/fs/tree" && method === "GET") {
       ensureProjectsDir();
       return sendJson(res, 200, { ok: true, entries: scanTree(PROJECTS_DIR) });

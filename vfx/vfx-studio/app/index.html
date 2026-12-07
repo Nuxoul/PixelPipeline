@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>VFX Studio</title>
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./pp/pp.css" />
 </head>
 <body>
   <div class="ide-shell">
@@ -218,6 +219,7 @@
 
         <div class="sp-footer" style="flex-wrap:wrap;gap:6px;">
           <button id="sp-btn-mc3d" class="tbtn sm accent sp-3d-only hidden" style="flex:1 1 100%;justify-content:center;">导出 MC 3D (RP+BP)</button>
+          <button id="sp-btn-engine" class="tbtn sm accent" style="flex:1 1 100%;justify-content:center;">导出到引擎（通用 / Roblox / Unity / Godot）</button>
           <button id="sp-btn-png" class="tbtn sm" style="flex:1;justify-content:center;">导出 PNG</button>
           <button id="sp-btn-wav" class="tbtn sm" style="flex:1;justify-content:center;">导出 WAV</button>
           <button id="sp-btn-mp4" class="tbtn sm" style="flex:1;justify-content:center;">导出 MP4</button>
@@ -297,5 +299,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script type="module" src="./main.js"></script>
+  <script type="module" src="./pp/engine-export-modal.js"></script>
 </body>
 </html>
