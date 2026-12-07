@@ -1,0 +1,27 @@
+{
+  "note": "团队共用的预设，改了提交到 git 大家就都有了。每个人自己存的预设在 pixel/data/presets.local.json（不进 git）。",
+  "kinds": [
+    { "id": "prop", "name": "道具 / 物品", "size": [32, 32], "view": "front", "outline": true, "colors": 16, "pivot": "center", "hint": "a single game item" },
+    { "id": "icon", "name": "图标", "size": [32, 32], "view": "front", "outline": true, "colors": 16, "pivot": "center", "hint": "a game UI icon" },
+    { "id": "weapon", "name": "武器", "size": [32, 32], "view": "side", "outline": true, "colors": 16, "pivot": "center", "hint": "a single weapon, diagonal pose" },
+    { "id": "building", "name": "建筑 / 大物件", "size": [64, 64], "view": "three_quarter", "outline": true, "colors": 24, "pivot": "bottom", "hint": "a building" },
+    { "id": "ui", "name": "界面元素", "size": [48, 24], "view": "front", "outline": false, "colors": 16, "pivot": "center", "hint": "a game UI element" },
+    { "id": "character", "name": "人物（定稿）", "size": [32, 32], "view": "side", "outline": true, "colors": 16, "pivot": "bottom", "hint": "a game character, full body, standing idle", "directions": 4, "actions": ["移动", "攻击", "死亡", "待机"] },
+    { "id": "tile", "name": "地块", "size": [16, 16], "view": "top", "outline": false, "colors": 16, "pivot": "center", "hint": "a seamless ground tile texture filling the whole square" }
+  ],
+  "views": [
+    { "id": "front", "name": "正面", "prompt": "front view" },
+    { "id": "side", "name": "侧面", "prompt": "side view, facing right" },
+    { "id": "top", "name": "俯视", "prompt": "top-down view" },
+    { "id": "three_quarter", "name": "3/4 俯视", "prompt": "3/4 top-down view, classic RPG style" },
+    { "id": "isometric", "name": "等距", "prompt": "isometric view" }
+  ],
+  "backgrounds": [
+    { "id": "magenta", "name": "品红（好去）", "prompt": "solid flat magenta (#FF00FF)" },
+    { "id": "green", "name": "绿幕", "prompt": "solid flat green (#00FF00)" },
+    { "id": "white", "name": "白", "prompt": "solid flat white" },
+    { "id": "transparent", "name": "透明（模型支持时）", "prompt": "transparent" }
+  ],
+  "promptTemplate": "Pixel art game asset: {subject}. {kindHint}. {view}. Low-resolution {w}x{h} pixel sprite, drawn with large hard square pixels, crisp edges, no anti-aliasing, no blur, no gradients, no dithering noise. Limited palette of about {colors} colors. {outline}. Flat shading. One centered subject, fully visible with empty margin around it. Plain {bg} background. No text, no border, no ground shadow.",
+  "imageSizes": ["1024x1024", "1536x1024", "1024x1536", "auto", ""]
+}

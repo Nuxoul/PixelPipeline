@@ -9,3 +9,4 @@ Thumbs.db
 # 本机设置（含 API Key）
 /settings.local.json
 /vfx/vfx-studio/projects/.ai-config.json
+/pixel/data/

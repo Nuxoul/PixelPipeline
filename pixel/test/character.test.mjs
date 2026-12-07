@@ -1,0 +1,150 @@
+// node pixel/test/character.test.mjs — character strip helpers on synthetic "AI" strips
+import {
+  processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
+  directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX
+} from "../shared/character.js";
+
+let fails = 0;
+const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };
+function rng(seed) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+const C = { skin: [240, 200, 160], torso: [30, 160, 220], dark: [40, 30, 50], blade: [230, 230, 240] };
+const PAL = ["f0c8a0", "1ea0dc", "281e32", "e6e6f0"];
+
+// 24×32 pose; kind: walk | attack | death
+function pose(kind, i, n) {
+  const W = 40, H = 32;
+  const img = new Uint8ClampedArray(W * H * 4);
+  const put = (x, y, c) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const k = (y * W + x) * 4; img[k] = c[0]; img[k + 1] = c[1]; img[k + 2] = c[2]; img[k + 3] = 255; };
+  const cx = 14;
+  if (kind === "death" && i >= n - 2) { // lying down
+    for (let x = cx - 8; x < cx + 8; x++) for (let y = 27; y < 31; y++) put(x, y, x < cx - 4 ? C.skin : C.torso);
+    for (let x = cx - 8; x < cx + 9; x++) put(x, 31, C.dark);
+    return { img, W, H };
+  }
+  const bob = kind === "walk" ? (i % 2) : 0;
+  for (let y = 4; y < 11; y++) for (let x = cx - 3; x < cx + 4; x++) put(x, y + bob, C.skin);
+  for (let y = 11; y < 22; y++) for (let x = cx - 4; x < cx + 5; x++) put(x, y + bob, C.torso);
+  const leg = kind === "walk" ? Math.round(Math.sin(i / n * 6.283) * 2) : 0;
+  for (let y = 22; y < 32; y++) for (let x = 0; x < 3; x++) { put(cx - 3 + x + leg, y, C.dark); put(cx + 1 + x - leg, y, C.dark); }
+  if (kind === "attack") { // sword sticks out further and further to the right (thin, 2 rows)
+    const len = 4 + Math.round(i / (n - 1) * 20);
+    for (let x = cx + 5; x < cx + 5 + len; x++) { put(x, 15 + bob, C.blade); put(x, 16 + bob, C.blade); }
+  }
+  return { img, W, H };
+}
+
+// fake AI strip: poses in a row, each drawn at a random horizontal offset inside its cell, upscaled
+function fakeStrip(kind, n, pitch, { gap = true, seed = 1 } = {}) {
+  const r = rng(seed);
+  const poses = Array.from({ length: n }, (_, i) => pose(kind, i, n));
+  // gap=false: poses packed so tight that neighbours touch (no empty column between them)
+  const cellW = gap ? poses[0].W + 10 : 8, cellH = poses[0].H + 6;
+  const sw = gap ? cellW * n : cellW * n + 16, sh = cellH;
+  const small = new Uint8ClampedArray(sw * sh * 4);
+  for (let i = 0; i < sw * sh; i++) { small[i * 4] = 255; small[i * 4 + 1] = 0; small[i * 4 + 2] = 255; small[i * 4 + 3] = 255; }
+  const offsets = [];
+  poses.forEach((p, i) => {
+    const ox = gap ? i * cellW + 3 + Math.floor(r() * 5) : i * cellW + 8 - 10, oy = 3;
+    offsets.push(ox);
+    for (let y = 0; y < p.H; y++) for (let x = 0; x < p.W; x++) {
+      const s = (y * p.W + x) * 4;
+      if (!p.img[s + 3]) continue;
+      if (ox + x < 0 || ox + x >= sw) continue;
+      const d = ((oy + y) * sw + ox + x) * 4;
+      small[d] = p.img[s]; small[d + 1] = p.img[s + 1]; small[d + 2] = p.img[s + 2];
+    }
+  });
+  const W = Math.round(sw * pitch), H = Math.round(sh * pitch);
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const s = (Math.min(sh - 1, Math.floor(y / pitch)) * sw + Math.min(sw - 1, Math.floor(x / pitch))) * 4, d = (y * W + x) * 4;
+    for (let k = 0; k < 3; k++) out[d + k] = small[s + k] + (r() - 0.5) * 12;
+    out[d + 3] = 255;
+  }
+  return { rgba: out, W, H };
+}
+
+function torsoCenter(p) {
+  let s = 0, n = 0;
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+    const i = (y * p.w + x) * 4;
+    if (p.rgba[i + 3] && p.rgba[i] === 30 && p.rgba[i + 1] === 160 && p.rgba[i + 2] === 220) { s += x; n++; }
+  }
+  return n ? s / n : NaN;
+}
+const spread = a => Math.max(...a) - Math.min(...a);
+
+// 1. walk strip with gaps
+{
+  const s = fakeStrip("walk", 6, 9.3, { seed: 3 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL, refHeight: 32 });
+  check(r.frames.length === 6 && r.split.method === "gaps", `walk: 6 帧，按空隙切（得到 ${r.frames.length}，${r.split.method}），像素大小 ${r.grid.pitchX.toFixed(2)}`);
+  const cv = canvasFor(r.frames);
+  const placed = r.frames.map(f => placeFrame(f, cv));
+  const tc = placed.map(torsoCenter);
+  check(spread(tc) <= 1.01, `walk: 身体水平位置抖动 ${spread(tc).toFixed(2)} 像素（${tc.map(v => v.toFixed(1)).join(",")}）`);
+  const feet = placed.map(p => { for (let y = p.h - 1; y >= 0; y--) for (let x = 0; x < p.w; x++) if (p.rgba[(y * p.w + x) * 4 + 3]) return y; return -1; });
+  check(spread(feet) === 0 && feet[0] === cv.base, `walk: 脚底都在第 ${cv.base} 行（${feet.join(",")}）`);
+  check(r.warnings.length === 0, `walk: 没有提示（${r.warnings.join("；") || "无"}）`);
+}
+
+// 2. attack: sword grows to the right, body must not move
+{
+  const s = fakeStrip("attack", 6, 11.7, { seed: 5 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL });
+  const cv = canvasFor(r.frames);
+  const tc = r.frames.map(f => torsoCenter(placeFrame(f, cv)));
+  const ws = r.frames.map(f => f.w);
+  check(r.frames.length === 6 && spread(tc) <= 1.01 && ws.every((w, i) => i === 0 || w >= ws[i - 1]) && ws[0] >= 9, `attack: 剑伸出去身体不跑（抖动 ${spread(tc).toFixed(2)}，帧宽 ${ws.join(",")}，像素大小 ${r.grid.pitchX.toFixed(2)}）`);
+}
+
+// 3. death: lying down frames keep the feet row
+{
+  const s = fakeStrip("death", 6, 8.2, { seed: 7 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL });
+  const cv = canvasFor(r.frames);
+  const hs = r.frames.map(f => f.h);
+  check(r.frames.length === 6 && r.frames.every(f => f.by === f.h - 1) && hs[0] >= 25 && hs[5] <= 6, `death: 6 帧，躺下的帧也贴着脚底线（高 ${hs.join(",")}，像素大小 ${r.grid.pitchX.toFixed(2)}）`);
+}
+
+// 4. poses touching each other → equal slices
+{
+  const s = fakeStrip("walk", 4, 10, { gap: false, seed: 9 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 4, palette: PAL });
+  check(r.frames.length === 4 && r.split.method === "equal" && r.warnings.some(w => w.includes("等宽")), `挨在一起的条带按等宽切（${r.split.method}，提示：${r.warnings[0] || "无"}）`);
+}
+
+// 5. a spark between poses joins a pose instead of becoming a frame
+{
+  const w = 60, h = 10, img = new Uint8ClampedArray(w * h * 4);
+  const fill = (x0, x1, y0, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) img[(y * w + x) * 4 + 3] = 255; };
+  fill(2, 12, 0, 10); fill(16, 17, 4, 5); fill(22, 32, 0, 10); fill(42, 52, 0, 10);
+  const sp = splitColumns(img, w, h, 3);
+  check(sp.ranges.length === 3 && sp.method === "gaps", `小碎点并进最近的一帧（${JSON.stringify(sp.ranges)}）`);
+}
+
+// 6. mirror / strip round trip
+{
+  const s = fakeStrip("attack", 3, 7, { seed: 11 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 3, palette: PAL });
+  const f = r.frames[2];
+  const m2 = mirrorFrame(mirrorFrame(f));
+  check(m2.ax === f.ax && m2.rgba.every((v, i) => v === f.rgba[i]), "镜像两次和原来一样");
+  const m = mirrorFrame(f);
+  check(Math.abs(bodyCenterX(m.rgba, m.w, m.h) - m.ax) <= 1, `镜像后身体中心还对得上（${bodyCenterX(m.rgba, m.w, m.h)} vs ${m.ax}）`);
+  const cv = canvasFor(r.frames);
+  const strip = stripFromFrames(r.frames, cv);
+  const back = framesFromStrip(strip.rgba, strip.w, strip.h, cv.w, 3, cv.cx, cv.base);
+  const same = back.every((b, i) => { const p1 = placeFrame(b, cv), p0 = placeFrame(r.frames[i], cv); return p1.rgba.every((v, k) => v === p0.rgba[k]); });
+  check(same, "存成条带再切回来，位置一点不差");
+}
+
+// 7. directions & prompts
+check(JSON.stringify(directionsToGenerate(DIRECTION_SETS[4], true)) === JSON.stringify(["down", "up", "right"]), "4 方向开镜像：只生成 下/上/右");
+check(directionsToGenerate(DIRECTION_SETS[8], true).length === 5, "8 方向开镜像：只生成 5 个");
+const pr = buildPrompt(DEFAULT_PROMPTS.strip, { count: 6, action: "a walking cycle", direction: "facing right", bg: "magenta", note: "" });
+check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 frames）");
+
+console.log(fails ? `${fails} 项没过` : "全部通过");
+process.exit(fails ? 1 : 0);

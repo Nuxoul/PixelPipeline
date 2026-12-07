@@ -1,0 +1,178 @@
+/**
+ * OpenAI-compatible image services: model list + image generation.
+ *   format "openai-images": POST {base}/images/generations  (with reference pictures: /images/edits, multipart)
+ *   format "openai-chat"  : POST {base}/chat/completions, pictures come back inside the message
+ */
+import { sniffImage, dataUrlToBuffer } from "./png.mjs";
+
+export const AI_FORMATS = [
+  { id: "openai-images", name: "OpenAI Images（/images/generations）" },
+  { id: "openai-chat", name: "OpenAI Chat Completions（回复里带图）" }
+];
+
+const TIMEOUT_MS = 300000;
+
+function cleanBase(url) {
+  return String(url || "").trim().replace(/\/+$/, "")
+    .replace(/\/(chat\/completions|images\/generations|images\/edits|models)$/i, "").replace(/\/+$/, "");
+}
+
+const hasVersion = b => /\/v\d+[a-z0-9]*$/i.test(b);
+
+/** Try base+path; when the service answers 404 and the address has no /v1, try base+/v1+path. */
+async function fetchWithV1Fallback(base, path, init) {
+  const first = `${base}${path}`;
+  let r = await fetch(first, init());
+  if ((r.status === 404 || r.status === 405) && !hasVersion(base)) {
+    const second = `${base}/v1${path}`;
+    const r2 = await fetch(second, init());
+    if (r2.status !== 404) return { res: r2, url: second };
+  }
+  return { res: r, url: first };
+}
+
+function friendly(status, msg) {
+  const m = String(msg || "");
+  if (status === 401 || status === 403) return `密钥不对、过期，或没有这个模型的使用资格（HTTP ${status}：${m}）`;
+  if (status === 404) return `地址不对，或这个服务没有这个接口（HTTP 404：${m}）。接口地址一般以 /v1 结尾`;
+  if (status === 429) return `请求太频繁或额度用完了（HTTP 429：${m}）`;
+  if (/not supported on the chat completions|not a chat model/i.test(m)) return `这个模型不能走 Chat Completions，把「接口格式」改成 OpenAI Images 试试（${m}）`;
+  if (/images\/generations|not supported.*image|does not support image/i.test(m)) return `这个模型不能走 Images 接口，把「接口格式」改成 OpenAI Chat Completions 试试（${m}）`;
+  return `HTTP ${status}：${m}`;
+}
+
+async function readError(res) {
+  const text = await res.text().catch(() => "");
+  try {
+    const j = JSON.parse(text);
+    return j?.error?.message || j?.message || j?.error || text.slice(0, 400);
+  } catch {
+    return text.slice(0, 400);
+  }
+}
+
+export async function listModels({ baseUrl, apiKey }) {
+  const base = cleanBase(baseUrl);
+  if (!/^https?:\/\//i.test(base)) throw new Error("接口地址要以 http:// 或 https:// 开头");
+  if (!apiKey) throw new Error("先填 API 密钥");
+  const { res, url } = await fetchWithV1Fallback(base, "/models", () => ({
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(20000)
+  }));
+  if (!res.ok) throw new Error(friendly(res.status, await readError(res)));
+  const j = await res.json().catch(() => null);
+  const list = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : null;
+  if (!list) throw new Error("返回里没有模型列表");
+  return {
+    url,
+    models: list.map(m => (typeof m === "string" ? { id: m } : { id: String(m?.id || m?.name || "").replace(/^models\//, ""), owner: m?.owned_by || "" })).filter(m => m.id)
+  };
+}
+
+async function download(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(120000) });
+  if (!r.ok) throw new Error(`下载图片失败（HTTP ${r.status}）`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+function toImage(buf) {
+  const t = sniffImage(buf);
+  if (!t) throw new Error("返回的不是图片");
+  return { buf, ...t };
+}
+
+// pictures inside a chat reply: message.images[], content parts, markdown / data urls / plain links
+async function imagesFromChatMessage(msg) {
+  const urls = [];
+  for (const im of msg?.images || []) urls.push(im?.image_url?.url || im?.url || im);
+  const content = msg?.content;
+  const texts = [];
+  if (Array.isArray(content)) {
+    for (const part of content) {
+      if (part?.type === "image_url") urls.push(part.image_url?.url || part.image_url);
+      else if (part?.type === "output_image" || part?.type === "image") urls.push(part.image_url || part.url || (part.b64_json ? `data:image/png;base64,${part.b64_json}` : null) || (part.data ? `data:${part.mime_type || "image/png"};base64,${part.data}` : null));
+      else if (typeof part?.text === "string") texts.push(part.text);
+    }
+  } else if (typeof content === "string") texts.push(content);
+  for (const t of texts) {
+    for (const m of t.matchAll(/data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+/g)) urls.push(m[0]);
+    for (const m of t.matchAll(/!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g)) urls.push(m[1]);
+    if (!urls.length) for (const m of t.matchAll(/https?:\/\/\S+?\.(?:png|jpe?g|webp)(?:\?\S*)?(?=[\s)"']|$)/gi)) urls.push(m[0]);
+  }
+  const out = [];
+  for (const u of urls.filter(Boolean)) {
+    const s = String(u);
+    if (s.startsWith("data:")) out.push(toImage(dataUrlToBuffer(s)));
+    else if (/^https?:/i.test(s)) out.push(toImage(await download(s)));
+  }
+  return { images: out, text: texts.join("\n").slice(0, 2000) };
+}
+
+/**
+ * @returns {Promise<{ images: {buf, ext, mime}[], endpoint: string, text?: string }>}
+ */
+export async function generateImages({ service, model, prompt, n = 1, size = "", refImages = [], extra = {}, signal }) {
+  const base = cleanBase(service.baseUrl);
+  if (!/^https?:\/\//i.test(base)) throw new Error("服务的接口地址要以 http:// 或 https:// 开头");
+  if (!service.apiKey) throw new Error("这个服务还没填 API 密钥");
+  if (!model) throw new Error("先选模型");
+  const auth = { Authorization: `Bearer ${service.apiKey}` };
+  const timeout = () => (signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS));
+  const merged = { ...(service.extra || {}), ...(extra || {}) };
+
+  if ((service.format || "openai-images") === "openai-images") {
+    const refs = refImages.map(dataUrlToBuffer).filter(Boolean);
+    let res, url;
+    if (!refs.length) {
+      const body = { model, prompt, n: Math.max(1, n), ...(size ? { size } : {}), ...merged };
+      ({ res, url } = await fetchWithV1Fallback(base, "/images/generations", () => ({
+        method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: timeout()
+      })));
+    } else {
+      ({ res, url } = await fetchWithV1Fallback(base, "/images/edits", () => {
+        const fd = new FormData();
+        fd.append("model", model);
+        fd.append("prompt", prompt);
+        fd.append("n", String(Math.max(1, n)));
+        if (size) fd.append("size", size);
+        for (const [k, v] of Object.entries(merged)) fd.append(k, typeof v === "string" ? v : JSON.stringify(v));
+        refs.forEach((b, i) => {
+          const t = sniffImage(b) || { ext: "png", mime: "image/png" };
+          fd.append(refs.length > 1 ? "image[]" : "image", new Blob([b], { type: t.mime }), `ref${i}.${t.ext}`);
+        });
+        return { method: "POST", headers: auth, body: fd, signal: timeout() };
+      }));
+    }
+    if (!res.ok) throw new Error(friendly(res.status, await readError(res)));
+    const j = await res.json();
+    const images = [];
+    for (const d of j?.data || []) {
+      if (d?.b64_json) images.push(toImage(Buffer.from(d.b64_json, "base64")));
+      else if (d?.url) images.push(String(d.url).startsWith("data:") ? toImage(dataUrlToBuffer(d.url)) : toImage(await download(d.url)));
+    }
+    if (!images.length) throw new Error("服务没返回图片");
+    return { images, endpoint: url };
+  }
+
+  // openai-chat: one request per picture
+  const content = [{ type: "text", text: prompt }, ...refImages.map(u => ({ type: "image_url", image_url: { url: u } }))];
+  const one = async () => {
+    const body = { model, messages: [{ role: "user", content }], stream: false, ...merged };
+    const { res, url } = await fetchWithV1Fallback(base, "/chat/completions", () => ({
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: timeout()
+    }));
+    if (!res.ok) throw new Error(friendly(res.status, await readError(res)));
+    const j = await res.json();
+    const r = await imagesFromChatMessage(j?.choices?.[0]?.message);
+    return { ...r, url };
+  };
+  const results = await Promise.allSettled(Array.from({ length: Math.max(1, n) }, one));
+  const images = [], errors = [];
+  let endpoint = "", text = "";
+  for (const r of results) {
+    if (r.status === "fulfilled") { images.push(...r.value.images); endpoint = r.value.url; text ||= r.value.text; }
+    else errors.push(r.reason?.message || String(r.reason));
+  }
+  if (!images.length) throw new Error(errors[0] || (text ? `模型只回了文字，没有图：${text.slice(0, 300)}` : "服务没返回图片"));
+  return { images, endpoint, text, errors };
+}
