@@ -12,6 +12,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { indexModuleSections, formatOutline, extractFocusedContext, parseAndApplyPatches } from "./code-indexer.mjs";
+import { normalizeOpenAiApi, normalizeResponsesUrl, responsesHint, chatPayloadToResponses, adaptResponsesParams, responsesToChatShape } from "./pp-responses.mjs"; // PixelPipeline: 接口类型 Responses
 
 const IS_WIN = process.platform === "win32";
 const AI_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -20,7 +21,7 @@ const PROJECTS_DIR = path.join(STUDIO_DIR, "projects");
 const GENERATED_DIR = path.join(PROJECTS_DIR, ".generated");
 const HISTORY_DIR = path.join(GENERATED_DIR, ".history");
 const MANIFEST_PATH = path.join(GENERATED_DIR, "manifest.json");
-const CONFIG_PATH = path.join(PROJECTS_DIR, ".ai-config.json");
+const CONFIG_PATH = process.env.VFX_AI_CONFIG || path.join(PROJECTS_DIR, ".ai-config.json"); // PixelPipeline: VFX_AI_CONFIG lets tests use a throwaway file
 const SDK_CORE_DIR = path.join(STUDIO_DIR, "sdk", "core");
 const SUBSKILLS_DIR = path.resolve(STUDIO_DIR, "../.agents/skills/craft-pixel-vfx-composable/subskills");
 
@@ -106,6 +107,7 @@ export function readAiConfig() {
     baseUrl: saved.baseUrl || "https://api.openai.com/v1",
     apiKey: saved.apiKey || "",
     model: saved.model || "gpt-4o-mini",
+    openaiApi: normalizeOpenAiApi(saved.openaiApi), // PixelPipeline: "chat" | "responses"
     anthropicBaseUrl: saved.anthropicBaseUrl || "https://api.anthropic.com",
     anthropicApiKey: saved.anthropicApiKey || "",
     anthropicModel: saved.anthropicModel || "claude-sonnet-4-20250514",
@@ -118,7 +120,7 @@ export function readAiConfig() {
 }
 
 export function saveAiConfig(patch) {
-  fs.mkdirSync(PROJECTS_DIR, { recursive: true });
+  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
   const prev = readAiConfig();
   const nextProvider = ["cli", "openai", "anthropic"].includes(patch.provider) ? patch.provider : prev.provider;
   const nextCliTool = patch.cliTool || prev.cliTool;
@@ -138,6 +140,7 @@ export function saveAiConfig(patch) {
     baseUrl: String(patch.baseUrl ?? prev.baseUrl).trim(),
     apiKey: patch.apiKey !== undefined ? String(patch.apiKey).trim() : prev.apiKey,
     model: String(patch.model ?? prev.model).trim(),
+    openaiApi: ["chat", "responses"].includes(patch.openaiApi) ? patch.openaiApi : prev.openaiApi, // PixelPipeline
     anthropicBaseUrl: String(patch.anthropicBaseUrl ?? prev.anthropicBaseUrl).trim(),
     anthropicApiKey: patch.anthropicApiKey !== undefined ? String(patch.anthropicApiKey).trim() : prev.anthropicApiKey,
     anthropicModel: String(patch.anthropicModel ?? prev.anthropicModel).trim(),
@@ -1080,7 +1083,9 @@ async function singleOpenAiChatTurn(
     err.nonRetryable = true;
     throw err;
   }
-  const url = normalizeChatCompletionsUrl(cfg.baseUrl);
+  const isResponses = cfg.openaiApi === "responses"; // PixelPipeline: POST /responses (pp-responses.mjs)
+  const rs = {};
+  const url = isResponses ? normalizeResponsesUrl(cfg.baseUrl) : normalizeChatCompletionsUrl(cfg.baseUrl);
   const model = String(cfg.model || "gpt-4o-mini").trim();
   const isReasoner = isReasoningModelName(model);
   const forceDisableThinking = thinkingOverride === "disabled";
@@ -1129,7 +1134,7 @@ async function singleOpenAiChatTurn(
           Accept: useStream ? "text/event-stream, application/json" : "application/json",
           Authorization: `Bearer ${apiKey}`
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(isResponses ? chatPayloadToResponses(payload, rs) : payload),
         signal: linked.controller.signal
       });
 
@@ -1180,12 +1185,15 @@ async function singleOpenAiChatTurn(
             useStream = false;
             adapted = true;
           }
+          if (isResponses && adaptResponsesParams(apiMsg, rs)) adapted = true;
           if (adapted) {
             adaptCount++;
             netTry--; // Parameter adaptation does not consume network retry budget
             continue;
           }
         }
+
+        if (!isResponses) apiMsg += responsesHint(apiMsg); // PixelPipeline: site only takes /responses → say where to switch
 
         // Non-retryable client/auth errors fail fast with clear diagnostics
         if (status === 401 || status === 403) {
@@ -1216,7 +1224,7 @@ async function singleOpenAiChatTurn(
         throw err;
       }
 
-      return await readOpenAiStreamOrJson(res, {
+      return await readOpenAiStreamOrJson(isResponses ? await responsesToChatShape(res) : res, {
         idleTimeoutMs: Math.min(90000, timeoutMs),
         controller: linked.controller,
         userSignal: signal,
@@ -2514,7 +2522,7 @@ export async function testAiConnection(draftPatch = {}) {
 
   try {
     if (cfg.provider === "openai") {
-      const endpoint = normalizeChatCompletionsUrl(cfg.baseUrl);
+      const endpoint = cfg.openaiApi === "responses" ? normalizeResponsesUrl(cfg.baseUrl) : normalizeChatCompletionsUrl(cfg.baseUrl);
       const turn = await singleOpenAiChatTurn(cfg, probeSystem, probeMessages, {
         mode: "fast",
         maxTokensOverride: 64,
@@ -2526,6 +2534,7 @@ export async function testAiConnection(draftPatch = {}) {
         ok: true,
         provider: "openai",
         model: cfg.model,
+        openaiApi: normalizeOpenAiApi(cfg.openaiApi),
         endpoint,
         latencyMs: Date.now() - t0,
         reply
@@ -2618,7 +2627,7 @@ export async function testAiConnection(draftPatch = {}) {
       model: cfg.provider === "anthropic" ? cfg.anthropicModel : (cfg.provider === "openai" ? cfg.model : cfg.cliTool),
       endpoint: cfg.provider === "anthropic"
         ? normalizeAnthropicMessagesUrl(cfg.anthropicBaseUrl)
-        : (cfg.provider === "openai" ? normalizeChatCompletionsUrl(cfg.baseUrl) : (findLocalCliPath(cfg.cliTool || "claude") || cfg.cliTool)),
+        : (cfg.provider === "openai" ? (cfg.openaiApi === "responses" ? normalizeResponsesUrl(cfg.baseUrl) : normalizeChatCompletionsUrl(cfg.baseUrl)) : (findLocalCliPath(cfg.cliTool || "claude") || cfg.cliTool)),
       latencyMs: Date.now() - t0,
       error: err?.message || String(err)
     };

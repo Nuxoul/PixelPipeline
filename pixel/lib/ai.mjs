@@ -2,19 +2,22 @@
  * OpenAI-compatible image services: model list + image generation.
  *   format "openai-images": POST {base}/images/generations  (with reference pictures: /images/edits, multipart)
  *   format "openai-chat"  : POST {base}/chat/completions, pictures come back inside the message
+ *   format "openai-responses": POST {base}/responses with the image_generation tool (for sites that turned
+ *                           /chat/completions off); pictures come back as image_generation_call results or inside the message
  */
 import { sniffImage, dataUrlToBuffer } from "./png.mjs";
 
 export const AI_FORMATS = [
   { id: "openai-images", name: "OpenAI Images（/images/generations）" },
-  { id: "openai-chat", name: "OpenAI Chat Completions（回复里带图）" }
+  { id: "openai-chat", name: "OpenAI Chat Completions（回复里带图）" },
+  { id: "openai-responses", name: "OpenAI Responses（/responses，回复里带图）" }
 ];
 
 const TIMEOUT_MS = 300000;
 
 function cleanBase(url) {
   return String(url || "").trim().replace(/\/+$/, "")
-    .replace(/\/(chat\/completions|images\/generations|images\/edits|models)$/i, "").replace(/\/+$/, "");
+    .replace(/\/(chat\/completions|responses|images\/generations|images\/edits|models)$/i, "").replace(/\/+$/, "");
 }
 
 const hasVersion = b => /\/v\d+[a-z0-9]*$/i.test(b);
@@ -31,11 +34,12 @@ async function fetchWithV1Fallback(base, path, init) {
   return { res: r, url: first };
 }
 
-function friendly(status, msg) {
+function friendly(status, msg, format = "") {
   const m = String(msg || "");
   if (status === 401 || status === 403) return `密钥不对、过期，或没有这个模型的使用资格（HTTP ${status}：${m}）`;
   if (status === 404) return `地址不对，或这个服务没有这个接口（HTTP 404：${m}）。接口地址一般以 /v1 结尾`;
   if (status === 429) return `请求太频繁或额度用完了（HTTP 429：${m}）`;
+  if (format !== "openai-responses" && /\/responses\b|responses\s*api/i.test(m)) return `这个站只支持 Responses：把「接口格式」换成 OpenAI Responses（${m}）`;
   if (/not supported on the chat completions|not a chat model/i.test(m)) return `这个模型不能走 Chat Completions，把「接口格式」改成 OpenAI Images 试试（${m}）`;
   if (/images\/generations|not supported.*image|does not support image/i.test(m)) return `这个模型不能走 Images 接口，把「接口格式」改成 OpenAI Chat Completions 试试（${m}）`;
   return `HTTP ${status}：${m}`;
@@ -170,6 +174,8 @@ export async function generateImages({ service, model, prompt, n = 1, size = "",
     return { images, endpoint: url };
   }
 
+  if (service.format === "openai-responses") return perPicture(n, () => responsesOne({ base, auth, model, prompt, size, refImages, merged, timeout }));
+
   // openai-chat: one request per picture
   const content = [{ type: "text", text: prompt }, ...refImages.map(u => ({ type: "image_url", image_url: { url: u } }))];
   const one = async () => {
@@ -182,6 +188,11 @@ export async function generateImages({ service, model, prompt, n = 1, size = "",
     const r = await imagesFromChatMessage(j?.choices?.[0]?.message);
     return { ...r, url };
   };
+  return perPicture(n, one);
+}
+
+// run one(): n times in parallel, keep the pictures that came back
+async function perPicture(n, one) {
   const results = await Promise.allSettled(Array.from({ length: Math.max(1, n) }, one));
   const images = [], errors = [];
   let endpoint = "", text = "";
@@ -191,4 +202,68 @@ export async function generateImages({ service, model, prompt, n = 1, size = "",
   }
   if (!images.length) throw new Error(errors[0] || (text ? `模型只回了文字，没有图：${text.slice(0, 300)}` : "服务没返回图片"));
   return { images, endpoint, text, errors };
+}
+
+// ─── openai-responses ───
+// image options that belong inside the image_generation tool (the rest of "额外参数" goes on the request itself)
+const TOOL_KEYS = ["quality", "background", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images"];
+
+async function responsesOne({ base, auth, model, prompt, size, refImages, merged, timeout }) {
+  const content = [{ type: "input_text", text: prompt }, ...refImages.map(u => ({ type: "input_image", image_url: u }))];
+  const tool = { type: "image_generation", ...(size ? { size } : {}) };
+  const top = {};
+  for (const [k, v] of Object.entries(merged)) (TOOL_KEYS.includes(k) ? tool : top)[k] = v;
+  const opt = { tool: !("tools" in top), stream: false, store: true };
+  for (let tries = 0; ; tries++) {
+    const body = { model, input: [{ type: "message", role: "user", content }], stream: opt.stream, ...(opt.store ? { store: false } : {}), ...(opt.tool ? { tools: [tool] } : {}), ...top };
+    const { res, url } = await fetchWithV1Fallback(base, "/responses", () => ({
+      method: "POST", headers: { ...auth, "Content-Type": "application/json", Accept: opt.stream ? "text/event-stream" : "application/json" }, body: JSON.stringify(body), signal: timeout()
+    }));
+    if (!res.ok) {
+      const msg = await readError(res);
+      // a few relay quirks: "must stream", no tools, no store field → change that one thing and ask again
+      if (res.status === 400 && tries < 3) {
+        if (/\bstream/i.test(msg) && !opt.stream) { opt.stream = true; continue; }
+        if (/\btools?\b|image_generation/i.test(msg) && opt.tool) { opt.tool = false; continue; }
+        if (/\bstore\b/i.test(msg) && opt.store) { opt.store = false; continue; }
+      }
+      throw new Error(friendly(res.status, msg, "openai-responses"));
+    }
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    const text = await res.text();
+    const resp = !ct.includes("event-stream") && text.trim().startsWith("{") ? JSON.parse(text) : responseFromSse(text);
+    if (resp?.status === "failed" || (resp?.error && !resp?.output)) throw new Error(`模型返回失败：${resp?.error?.message || JSON.stringify(resp.error).slice(0, 300)}`);
+    return { ...(await imagesFromResponse(resp)), url };
+  }
+}
+
+// a Responses SSE stream → the final response object (falls back to the items / text seen along the way)
+function responseFromSse(text) {
+  let final = null, err = "", deltaText = "";
+  const items = [];
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    const data = block.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5).replace(/^ /, "")).join("\n");
+    if (!data || data === "[DONE]") continue;
+    let ev;
+    try { ev = JSON.parse(data); } catch { continue; }
+    if (ev?.response && /^response\.(completed|incomplete|done|failed)$/.test(ev.type)) final = ev.response;
+    else if (ev?.type === "response.output_item.done" && ev.item) items.push(ev.item);
+    else if (ev?.type === "response.output_text.delta") deltaText += ev.delta || "";
+    else if (ev?.type === "error") err = ev.message || ev.error?.message || "出错了";
+  }
+  if (!final && err) throw new Error(`模型返回失败：${err}`);
+  const resp = final || {};
+  if (!resp.output?.length && items.length) resp.output = items;
+  if (!resp.output?.length && deltaText) resp.output = [{ type: "message", content: [{ type: "output_text", text: deltaText }] }];
+  return resp;
+}
+
+async function imagesFromResponse(resp) {
+  const images = [], parts = [];
+  for (const item of resp?.output || []) {
+    if (item?.type === "image_generation_call" && typeof item.result === "string" && item.result) images.push(toImage(Buffer.from(item.result, "base64")));
+    else if (item?.type === "message") parts.push(...(item.content || [])); // output_text (links / data urls) and output_image parts
+  }
+  const r = await imagesFromChatMessage({ content: parts });
+  return { images: [...images, ...r.images], text: r.text };
 }

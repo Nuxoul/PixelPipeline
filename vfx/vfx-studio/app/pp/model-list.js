@@ -2,6 +2,7 @@
  * PixelPipeline: "获取模型列表" for the upstream AI 通道配置 dialog (not part of upstream anormal-vfx-pix).
  * Adds a button + searchable list under the OpenAI / Anthropic "Model" inputs, tags non-text models,
  * and adds a plain-language hint when a connection test fails because the model can't chat.
+ * When the site only takes /responses, offers a one-click switch of 接口类型 to Responses (then tests again).
  */
 
 const KIND_RULES = [
@@ -127,11 +128,30 @@ function enhanceProbe(root) {
   const hint = document.createElement("div");
   hint.className = "pp-model-warn hidden";
   probe.after(hint);
+  // site turned /chat/completions off and only takes /responses → one click to switch the 接口类型 and test again
+  const sw = document.createElement("div");
+  sw.className = "pp-model-warn pp-api-switch hidden";
+  sw.innerHTML = `<button type="button" class="tbtn sm primary" title="这个站只支持 Responses：把接口类型换成 Responses">换成 Responses 再测一次</button>`;
+  hint.after(sw);
+  sw.querySelector("button").addEventListener("click", () => {
+    const sel = root.querySelector("#aic-oai-api");
+    if (!sel) return;
+    sel.value = "responses";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    sw.classList.add("hidden");
+    root.querySelector("#aic-btn-test")?.click();
+  });
   const check = () => {
     const text = probe.textContent || "";
     const failed = !probe.classList.contains("hidden") && /失败|error|HTTP 4\d\d/i.test(text);
+    const sel = root.querySelector("#aic-oai-api");
+    const wantsResponses = failed && sel && sel.value !== "responses" && !root.querySelector("#aic-pane-openai")?.classList.contains("hidden")
+      && /\/responses\b|responses\s*api/i.test(text);
+    sw.classList.toggle("hidden", !wantsResponses);
     let msg = "";
-    if (failed && /not supported on the chat completions|not a chat model|unsupported.*(chat|endpoint)|does not support chat|不支持.*(对话|chat)/i.test(text)) {
+    if (wantsResponses) {
+      msg = "";
+    } else if (failed && /not supported on the chat completions|not a chat model|unsupported.*(chat|endpoint)|does not support chat|不支持.*(对话|chat)/i.test(text)) {
       msg = "这个模型不能用来聊天，所以写不了特效代码（多半是出图 / 语音 / 向量模型）。点「获取模型列表」换一个文字聊天模型。";
     } else if (failed && /HTTP 401|unauthori|invalid.*key|无效.*(令牌|密钥|key)/i.test(text)) {
       msg = "密钥不对或过期了。";

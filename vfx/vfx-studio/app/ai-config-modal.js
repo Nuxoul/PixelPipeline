@@ -2,7 +2,7 @@
  * Unified AI Channel Configuration & Connectivity Probe Modal.
  * Supports:
  *   1. Local CLI (auto-detects claude / codex / gemini with executable paths)
- *   2. OpenAI-Compatible API (POST /chat/completions · Bearer · SSE + auto-continuation)
+ *   2. OpenAI-Compatible API (POST /chat/completions or /responses · Bearer · SSE + auto-continuation)
  *   3. Anthropic-Compatible API (POST /v1/messages · x-api-key · SSE + auto-continuation)
  * Includes one-click live connectivity testing for unsaved form drafts.
  */
@@ -62,7 +62,7 @@ export function formatAiButtonBadge(cfg) {
   return {
     ready,
     text: ready ? `AI · OpenAI` : "AI · 未填 Key",
-    title: ready ? `OpenAI 兼容: ${shortModel} (${cfg.baseUrl})` : "请点击填写 OpenAI 兼容 API Key"
+    title: ready ? `OpenAI 兼容${cfg.openaiApi === "responses" ? " · Responses" : ""}: ${shortModel} (${cfg.baseUrl})` : "请点击填写 OpenAI 兼容 API Key"
   };
 }
 
@@ -137,13 +137,20 @@ export class AiConfigModal {
           <section class="aic-pane hidden" id="aic-pane-openai">
             <div class="aic-sec-head">
               <span class="aic-sec-title">快捷端点预设</span>
-              <span class="aic-proto-badge">POST /chat/completions · SSE</span>
+              <span class="aic-proto-badge" id="aic-oai-proto">POST /chat/completions · SSE</span>
             </div>
             <div class="aic-presets" id="aic-openai-presets"></div>
 
             <div class="aic-field">
               <label class="aic-lbl" for="aic-oai-url">Base URL</label>
               <input id="aic-oai-url" class="aic-inp" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" />
+            </div>
+            <div class="aic-field">
+              <label class="aic-lbl" for="aic-oai-api">接口类型</label>
+              <select id="aic-oai-api" class="sb-select aic-select">
+                <option value="chat">Chat Completions（/chat/completions）</option>
+                <option value="responses">Responses（/responses）</option>
+              </select>
             </div>
             <div class="aic-field">
               <label class="aic-lbl" for="aic-oai-key">API Key</label>
@@ -156,7 +163,7 @@ export class AiConfigModal {
               <label class="aic-lbl" for="aic-oai-model">Model</label>
               <input id="aic-oai-model" class="aic-inp" type="text" placeholder="gpt-4o-mini / deepseek-chat / gemini-2.5-pro" autocomplete="off" />
             </div>
-            <div class="aic-note">支持任意 OpenAI 兼容接口（自动补全 /chat/completions、SSE 流式保活与截断自动续写）。</div>
+            <div class="aic-note" id="aic-oai-note">支持任意 OpenAI 兼容接口（自动补全 /chat/completions、SSE 流式保活与截断自动续写）。</div>
           </section>
 
           <!-- Pane 3: Anthropic Compatible API -->
@@ -268,6 +275,11 @@ export class AiConfigModal {
       });
     });
 
+    this.el.querySelector("#aic-oai-api").addEventListener("change", () => {
+      this._syncOpenAiApi();
+      this._clearProbe();
+    });
+
     this.el.querySelector("#aic-btn-rescan").addEventListener("click", () => this.refreshConfig(true));
     this.el.querySelector("#aic-btn-test").addEventListener("click", () => this._runConnectivityTest());
     this.el.querySelector("#aic-btn-save").addEventListener("click", () => this._save());
@@ -287,6 +299,15 @@ export class AiConfigModal {
     this.el.querySelector("#aic-pane-cli").classList.toggle("hidden", this.provider !== "cli");
     this.el.querySelector("#aic-pane-openai").classList.toggle("hidden", this.provider !== "openai");
     this.el.querySelector("#aic-pane-anthropic").classList.toggle("hidden", this.provider !== "anthropic");
+  }
+
+  // PixelPipeline: 接口类型 Chat Completions / Responses
+  _syncOpenAiApi() {
+    const responses = this.el.querySelector("#aic-oai-api").value === "responses";
+    const ep = responses ? "/responses" : "/chat/completions";
+    this.el.querySelector("#aic-oai-proto").textContent = `POST ${ep} · SSE`;
+    this.el.querySelector("#aic-oai-note").textContent =
+      `支持任意 OpenAI 兼容接口（自动补全 ${ep}、SSE 流式保活与截断自动续写）。${responses ? "站点关了 /chat/completions、只收 /responses 时选这个（例如给 Codex CLI 用的中转）。" : ""}`;
   }
 
   _renderCliCards(detectedClis = []) {
@@ -334,6 +355,7 @@ export class AiConfigModal {
       cliModel: this.el.querySelector("#aic-cli-model").value,
       codexHttpProvider: this.el.querySelector("#aic-codex-http-provider").value.trim(),
       baseUrl: this.el.querySelector("#aic-oai-url").value.trim(),
+      openaiApi: this.el.querySelector("#aic-oai-api").value === "responses" ? "responses" : "chat",
       model: this.el.querySelector("#aic-oai-model").value.trim(),
       anthropicBaseUrl: this.el.querySelector("#aic-ant-url").value.trim(),
       anthropicModel: this.el.querySelector("#aic-ant-model").value.trim(),
@@ -356,6 +378,8 @@ export class AiConfigModal {
     this.el.querySelector("#aic-cli-model").value = cfg.cliModel || "sonnet";
     this.el.querySelector("#aic-codex-http-provider").value = cfg.codexHttpProvider || "";
     this.el.querySelector("#aic-oai-url").value = cfg.baseUrl || "https://api.openai.com/v1";
+    this.el.querySelector("#aic-oai-api").value = cfg.openaiApi === "responses" ? "responses" : "chat";
+    this._syncOpenAiApi();
     this.el.querySelector("#aic-oai-key").value = "";
     this.el.querySelector("#aic-oai-key").placeholder = cfg.hasApiKey ? "已保存密钥（留空保持不变）" : "sk-...";
     this.el.querySelector("#aic-oai-model").value = cfg.model || "gpt-4o-mini";

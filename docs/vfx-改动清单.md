@@ -12,7 +12,8 @@
 | `vfx-studio/sdk/cli/engine-export.mjs` | 命令行批量导出 |
 | `vfx-studio/pp-routes.mjs` | 服务端接口 `/api/pp/export/engine`、`/api/pp/open-folder`、`/api/pp/models`（取模型列表；表单没填密钥时，只在地址和已保存的是同一个网站时才用已保存的密钥） |
 | `vfx-studio/app/pp/engine-export-modal.js` | 「导出到引擎」窗口 |
-| `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话。靠 DOM id 挂上去，没改 `ai-config-modal.js` |
+| `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话；站点只收 /responses 时出一个「换成 Responses 再测一次」按钮。靠 DOM id 挂上去 |
+| `vfx-studio/ai/pp-responses.mjs` | OpenAI 兼容通道的「接口类型 = Responses」：把 generator 拼好的 Chat Completions 请求改成 `POST /responses`（系统提示 → `instructions`，消息 → `input`，`max_tokens` → `max_output_tokens`，带 `store:false`），回来的 SSE / JSON 再改回 Chat Completions 的样子，所以上游的流式保活、思考接力、截断续写、400 参数自动调整原样能用；站点 400 时的几种自动调整（不收 max_output_tokens / reasoning / store / instructions） |
 | `vfx-studio/app/pp/pp.css` | 窗口样式 |
 
 ## 改了的上游文件（合并时注意）
@@ -20,6 +21,8 @@
 | 文件 | 改了什么 |
 |---|---|
 | `vfx-studio/server.mjs` | 1. 引入 `pp-routes.mjs`；2. `handleApi` 开头把 `/api/pp/` 交给 `handlePixelPipelineApi`；3. 删了 `/api/export/mc3d`，保存文件前先 `dropRemovedMcParts()`（见下面「删掉的上游功能」） |
+| `vfx-studio/ai/generator.mjs` | 1. 引入 `pp-responses.mjs`；2. `CONFIG_PATH` 可用环境变量 `VFX_AI_CONFIG` 换成别的文件（测试用，不碰真配置）；3. 配置多一个字段 `openaiApi`（`chat` 默认 / `responses`），老配置没有这个字段读出来是 `chat`；4. `singleOpenAiChatTurn` 里 `openaiApi === "responses"` 时换地址、换请求体、换回复读法（各一行）；400 时多一行 Responses 的参数调整；Chat 路径的报错里提到 /responses 时补一句「去接口类型选 Responses」；5. `testAiConnection` 显示的地址按接口类型 |
+| `vfx-studio/app/ai-config-modal.js` | OpenAI 兼容页加「接口类型」下拉（Chat Completions / Responses，存进 `openaiApi`），上面的 `POST …· SSE` 和下面的说明跟着变；顶上按钮的悬停说明带上 Responses |
 | `vfx-studio/app/index.html` | 1. 引入 `pp/pp.css`；2. 右侧导出区加「导出到引擎」按钮 `#sp-btn-engine`；3. 引入 `pp/engine-export-modal.js`、`pp/model-list.js` |
 
 页面读当前特效用的是上游 `main.js` 末尾已有的 `window.__vfxStudio.tabs`，`main.js` 没改。

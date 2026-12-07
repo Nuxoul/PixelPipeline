@@ -54,7 +54,7 @@ export function createStore(dataDir) {
         id,
         name: String(s.name || "未命名服务").slice(0, 80),
         baseUrl: String(s.baseUrl || "").trim(),
-        format: ["openai-images", "openai-chat"].includes(s.format) ? s.format : "openai-images",
+        format: ["openai-images", "openai-chat", "openai-responses"].includes(s.format) ? s.format : "openai-images",
         apiKey: key,
         models: Array.isArray(s.models) ? [...new Set(s.models.map(String).filter(Boolean))].slice(0, 200) : [],
         extra: s.extra && typeof s.extra === "object" && !Array.isArray(s.extra) ? s.extra : {}

@@ -73,7 +73,7 @@ export async function render(el, { query } = {}) {
           h("b", { class: "grow" }, s.name),
           s.hasKey ? h("span", { class: "tag ok" }, "已配密钥") : h("span", { class: "tag accent" }, "没填密钥")),
         h("div", { class: "muted mono small" }, s.baseUrl),
-        h("div", { class: "muted small" }, `${s.format === "openai-chat" ? "Chat Completions" : "Images"} · ${s.models.length} 个模型`)));
+        h("div", { class: "muted small" }, `${s.format === "openai-chat" ? "Chat Completions" : s.format === "openai-responses" ? "Responses" : "Images"} · ${s.models.length} 个模型`)));
     }
   }
 
@@ -187,7 +187,7 @@ export async function render(el, { query } = {}) {
       advanced,
       h("div", { class: "callout", style: { marginTop: "12px" } },
         icon("info", 14),
-        h("span", {}, "Images：gpt-image、dall-e 这类走 /images/generations（带参考图时走 /images/edits）。Chat Completions：在聊天回复里带图的模型（比如一些 Gemini 出图模型的中转）。不确定就两个都试试。")),
+        h("span", {}, "Images：gpt-image、dall-e 这类走 /images/generations（带参考图时走 /images/edits）。Chat Completions：在聊天回复里带图的模型（比如一些 Gemini 出图模型的中转）。Responses：站点关了 /chat/completions、只收 /responses 时用（带 image_generation 工具出图）。不确定就都试试。")),
       h("div", { class: "models-two" },
         h("div", { class: "models-pane" },
           h("div", { class: "row center" }, h("b", {}, "该服务的模型"), h("span", { class: "grow" }), fetchBtn),
