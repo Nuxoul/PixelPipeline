@@ -11,7 +11,8 @@ export default {
   description: "翻涌对流焰舌与卷曲暗烟涡洞，前沿白热核心，消散时冷却断焰",
   darkRim: true,
   audio: { material: "flame" },
-  timeline: (life, revealFrac) => standardTimeline(life, revealFrac, { headPow: 2.2, hold: 0.12, thinOut: 0.42 }),
+  // PixelPipeline: hold 0.12 -> 0.22 so the full arc stays on screen ~1-2 frames after the peak before it erodes
+  timeline: (life, revealFrac) => standardTimeline(life, revealFrac, { headPow: 2.2, hold: 0.22, thinOut: 0.42 }),
   sample({ s, v, rel, life, erode, seed }) {
     // Domain-warped convective turbulence flowing backward along the slash
     const warp = (fbm2(s * 8 - life * 5.2, v * 4.5, seed) - 0.5) * 0.36;

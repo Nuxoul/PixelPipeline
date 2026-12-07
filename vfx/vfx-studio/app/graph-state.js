@@ -89,6 +89,10 @@ export function compileFile(fileObj, registry) {
   const byId = new Map(graph.nodes.map(n => [n.id, n]));
   const layers = [];
   const fps = fileObj.playback?.fps || 24;
+  // PixelPipeline: playback.frames is only a MINIMUM — every layer below can lengthen the clip
+  // (ribbon: frameEnd + 3, projectile: frameEnd + 4, beam: end + 2, body: frameStart + max(12, durationSec * fps)),
+  // and sdk/cli/vfx.mjs compiles the same way. Built-in templates store the resulting length in playback.frames
+  // so the file, the Studio timeline and every render/export agree (aoe_gravity / aoe_nuclear said 20 but played 38-40).
   let frameCount = fileObj.playback?.frames || 20;
 
   for (const n of graph.nodes) {

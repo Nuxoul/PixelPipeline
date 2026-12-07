@@ -11,7 +11,7 @@
   "pipeline": "pixel",
   "playback": {
     "mode": "oneshot",
-    "frames": 20,
+    "frames": 18,
     "fps": 24
   },
   "anchor": {
@@ -25,12 +25,12 @@
   "graph": {
     "nodes": [
       {
-        "id": "n_el",
-        "type": "element",
+        "id": "n_pal",
+        "type": "palette",
         "x": 60,
         "y": 90,
         "data": {
-          "assetId": "void"
+          "assetId": "elem_void"
         }
       },
       {
@@ -39,7 +39,11 @@
         "x": 60,
         "y": 230,
         "data": {
-          "assetId": "cross_flare"
+          "assetId": "cross_flare",
+          "params": {
+            "flareLen": 18,
+            "count": 1
+          }
         }
       },
       {
@@ -48,20 +52,20 @@
         "x": 350,
         "y": 120,
         "data": {
-          "assetId": "black_hole",
+          "assetId": "gather_charge",
           "frameStart": 0,
-          "offsetX": 0,
-          "offsetY": 0,
-          "scale": 0.9
+          "offsetX": 6,
+          "offsetY": 10,
+          "scale": 1
         }
       }
     ],
     "wires": [
       {
         "id": "w1",
-        "from": "n_el",
+        "from": "n_pal",
         "to": "n_body",
-        "port": "element"
+        "port": "palette"
       },
       {
         "id": "w2",
@@ -76,12 +80,12 @@
     "actor": "swordsman",
     "target": "dummy",
     "zoom": 2,
-    "triggerFrame": 9
+    "triggerFrame": 13
   },
   "meta": {
     "source": "template",
     "prompt": null,
     "createdAt": "2026-11-30T08:58:36.723Z",
-    "updatedAt": "2026-11-30T08:58:36.723Z"
+    "updatedAt": "2026-12-07T00:00:00.000Z"
   }
 }

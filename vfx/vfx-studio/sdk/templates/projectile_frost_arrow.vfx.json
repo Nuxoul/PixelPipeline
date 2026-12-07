@@ -6,7 +6,7 @@
   "subtype": "箭",
   "elements": ["ice"],
   "pipeline": "pixel",
-  "playback": { "mode": "travel", "frames": 20, "fps": 24 },
+  "playback": { "mode": "travel", "frames": 19, "fps": 24 },
   "anchor": { "type": "caster_to_target", "offset": [0, 0], "scale": 1 },
   "graph": {
     "nodes": [
@@ -29,20 +29,37 @@
           "arcHeight": 0,
           "waveAmp": 0,
           "waveCycles": 2,
-          "frameStart": 1,
-          "frameEnd": 11,
-          "headRadius": 6.5,
-          "trailLen": 0.56,
+          "frameStart": 0,
+          "frameEnd": 7,
+          "headRadius": 4.5,
+          "trailLen": 0.5,
           "seed": 223
+        }
+      },
+      {
+        "id": "n_body_hit",
+        "type": "body",
+        "x": 360,
+        "y": 470,
+        "bypass": false,
+        "data": {
+          "assetId": "impact_star",
+          "frameStart": 7,
+          "offsetX": 40,
+          "offsetY": 0,
+          "scale": 0.8,
+          "seed": 227
         }
       }
     ],
     "wires": [
       { "id": "w_1", "from": "n_tex_1", "to": "n_proj_1", "port": "texture" },
       { "id": "w_2", "from": "n_el_1", "to": "n_proj_1", "port": "element" },
-      { "id": "w_3", "from": "n_pal_1", "to": "n_proj_1", "port": "palette" }
+      { "id": "w_3", "from": "n_pal_1", "to": "n_proj_1", "port": "palette" },
+      { "id": "w_4", "from": "n_pal_1", "to": "n_body_hit", "port": "palette" },
+      { "id": "w_5", "from": "n_el_1", "to": "n_body_hit", "port": "element" }
     ]
   },
-  "stage": { "scene": "plains", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 11 },
-  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+  "stage": { "scene": "plains", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 7 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-07T00:00:00.000Z" }
 }

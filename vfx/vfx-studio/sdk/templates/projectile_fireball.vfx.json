@@ -6,7 +6,7 @@
   "subtype": "法球",
   "elements": ["fire"],
   "pipeline": "pixel",
-  "playback": { "mode": "travel", "frames": 24, "fps": 24 },
+  "playback": { "mode": "travel", "frames": 23, "fps": 24 },
   "anchor": { "type": "caster_to_target", "offset": [0, 0], "scale": 1 },
   "graph": {
     "nodes": [
@@ -26,13 +26,13 @@
           "easing": "accel",
           "start": [18, 66],
           "end": [98, 64],
-          "arcHeight": 16,
+          "arcHeight": 12,
           "waveAmp": 0,
           "waveCycles": 2,
-          "frameStart": 1,
-          "frameEnd": 13,
-          "headRadius": 7,
-          "trailLen": 0.48,
+          "frameStart": 0,
+          "frameEnd": 11,
+          "headRadius": 5,
+          "trailLen": 0.42,
           "seed": 211
         }
       },
@@ -43,11 +43,11 @@
         "y": 490,
         "bypass": false,
         "data": {
-          "assetId": "hit_burst",
-          "frameStart": 13,
+          "assetId": "flame_burst",
+          "frameStart": 11,
           "offsetX": 34,
           "offsetY": 0,
-          "scale": 0.85,
+          "scale": 1,
           "seed": 217
         }
       }
@@ -60,6 +60,6 @@
       { "id": "w_5", "from": "n_el_1", "to": "n_body_hit", "port": "element" }
     ]
   },
-  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 13 },
-  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 11 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-07T00:00:00.000Z" }
 }

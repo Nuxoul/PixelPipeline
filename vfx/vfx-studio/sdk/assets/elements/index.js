@@ -6,6 +6,31 @@ import { fbm2 } from "../../core/math.js";
 
 const pick = (pts, rng) => pts[(rng() * pts.length) | 0];
 
+// PixelPipeline: decorations take the front/back zone of the shape pixel they grow from, so a slash or
+// disk that is partly behind the character (zone 1) does not get its flames / shards drawn in front of it.
+const zoneAt = (surf, x, y) => { const i = surf.index(x, y); return i >= 0 && surf.level[i] ? surf.zone[i] : surf.activeZone; };
+// Zone of the nearest lit pixel for every pixel (two-pass sweep); null when nothing is behind the character.
+function nearestZoneMap(surf) {
+  const { w, h, level, zone } = surf;
+  let any = false;
+  for (let i = 0; i < w * h; i++) if (level[i] && zone[i]) { any = true; break; }
+  if (!any) return null;
+  const d = new Float32Array(w * h), z = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) { d[i] = level[i] ? 0 : 1e4; z[i] = level[i] ? zone[i] : 0; }
+  const relax = (i, j, c) => { if (d[j] + c < d[i]) { d[i] = d[j] + c; z[i] = z[j]; } };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (x > 0) relax(i, i - 1, 1);
+    if (y > 0) { relax(i, i - w, 1); if (x > 0) relax(i, i - w - 1, 1.414); if (x < w - 1) relax(i, i - w + 1, 1.414); }
+  }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+    const i = y * w + x;
+    if (x < w - 1) relax(i, i + 1, 1);
+    if (y < h - 1) { relax(i, i + w, 1); if (x < w - 1) relax(i, i + w + 1, 1.414); if (x > 0) relax(i, i + w - 1, 1.414); }
+  }
+  return z;
+}
+
 export const fire = {
   id: "fire", type: "element", name: "火", audioKit: "fire",
   description: "像素流火 · 顺势平流翻涌的连绵焰浪、负空间火洞与剥离火片",
@@ -23,10 +48,13 @@ export const fire = {
       const idx = surf.index(pts[i][0], pts[i][1]);
       if (idx >= 0) { avgFx += surf.flowX[idx]; avgFy += surf.flowY[idx]; }
     }
-    const fl = Math.hypot(avgFx, avgFy);
+    // PixelPipeline: judge the MEAN flow (was the sum, so any shape counted as "moving"); a burst whose
+    // flows cancel out now gets buoyant upward flames instead of flames streaming down
+    const fl = Math.hypot(avgFx, avgFy) / Math.max(1, pts.length);
     // Flame streams opposite to weapon velocity + upward heat buoyancy
-    let streamX = fl > 0.2 ? -(avgFx / fl) * 0.85 : 0;
-    let streamY = fl > 0.2 ? -(avgFy / fl) * 0.85 - 0.55 : -1.0;
+    const al = Math.hypot(avgFx, avgFy) || 1;
+    let streamX = fl > 0.2 ? -(avgFx / al) * 0.85 : 0;
+    let streamY = fl > 0.2 ? -(avgFy / al) * 0.85 - 0.55 : -1.0;
     const sl = Math.hypot(streamX, streamY) || 1;
     streamX /= sl; streamY /= sl;
 
@@ -34,6 +62,7 @@ export const fire = {
     const tShiftX = -streamX * f * 0.52;
     const tShiftY = -streamY * f * 0.52;
     const maxBand = 10;
+    const nearZone = nearestZoneMap(surf); // PixelPipeline
 
     for (let y = 1; y < h - 1; y++) {
       const row = y * w;
@@ -70,7 +99,7 @@ export const fire = {
         else if (heat > 0.16) lv = 2;
         else lv = 1;
 
-        surf.putBehind(x, y, lv);
+        surf.putBehind(x, y, lv, nearZone ? nearZone[i] : surf.activeZone);
       }
     }
 
@@ -83,10 +112,11 @@ export const fire = {
       const ex = bx + streamX * dist - streamY * jitter;
       const ey = by + streamY * dist + streamX * jitter;
       const hot = dist < 12;
-      surf.put(ex, ey, hot ? 6 : 5, streamX, streamY);
+      const zn = zoneAt(surf, bx, by); // PixelPipeline
+      surf.put(ex, ey, hot ? 6 : 5, streamX, streamY, -1, zn);
       if (k % 2 === 0) {
-        surf.putBehind(ex - streamX, ey - streamY, hot ? 4 : 3);
-        surf.putBehind(ex - streamX * 2, ey - streamY * 2, 2);
+        surf.putBehind(ex - streamX, ey - streamY, hot ? 4 : 3, zn);
+        surf.putBehind(ex - streamX * 2, ey - streamY * 2, 2, zn);
       }
       if (hot && k % 3 === 0) surf.addLight(ex, ey, 4.5, 0.28);
     }
@@ -102,8 +132,10 @@ export const ice = {
     if (!pts.length) return;
     const f = ctx.frame || 0;
     const n = Math.min(14, Math.max(5, Math.ceil(pts.length * 0.10)));
+    const zone0 = surf.activeZone; // PixelPipeline: decorations follow the zone of their source pixel
     for (let k = 0; k < n; k++) {
       const [x, y] = pick(pts, ctx.rng);
+      surf.activeZone = zoneAt(surf, x, y);
       // Outward crystal growth vector biased away from center
       const rx = x - surf.cx, ry = y - surf.cy;
       const rl = Math.hypot(rx, ry) || 1;
@@ -131,6 +163,7 @@ export const ice = {
         surf.addLight(gx, gy, 4.5, 0.32);
       }
     }
+    surf.activeZone = zone0;
   }
 };
 
@@ -142,8 +175,10 @@ export const thunder = {
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
     const n = Math.min(11, Math.max(4, Math.ceil(pts.length * 0.085)));
+    const zone0 = surf.activeZone; // PixelPipeline: decorations follow the zone of their source pixel
     for (let k = 0; k < n; k++) {
       const [x, y] = pick(pts, ctx.rng);
+      surf.activeZone = zoneAt(surf, x, y);
       const rx = x - surf.cx, ry = y - surf.cy;
       const rl = Math.hypot(rx, ry) || 1;
       const dx = rx / rl, dy = ry / rl;
@@ -169,6 +204,7 @@ export const thunder = {
         surf.addLight(m1x, m1y, 5.5, 0.42);
       }
     }
+    surf.activeZone = zone0;
   }
 };
 
@@ -180,8 +216,10 @@ export const venom = {
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
     const n = Math.min(14, Math.ceil(pts.length * 0.10));
+    const zone0 = surf.activeZone; // PixelPipeline: decorations follow the zone of their source pixel
     for (let k = 0; k < n; k++) {
       const [x, y] = pick(pts, ctx.rng);
+      surf.activeZone = zoneAt(surf, x, y);
       const drop = 3 + ((ctx.rng() * 8) | 0);
       surf.line(x, y, x, y + drop - 2, 2);
       surf.disk(x, y + drop, 1.4, 4, 0, 1);
@@ -196,6 +234,7 @@ export const venom = {
         surf.put(bx - 1, by - 1, 6);
       }
     }
+    surf.activeZone = zone0;
   }
 };
 
@@ -207,8 +246,10 @@ export const voidElement = {
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
     const n = Math.min(14, Math.max(5, Math.ceil(pts.length * 0.10)));
+    const zone0 = surf.activeZone; // PixelPipeline: decorations follow the zone of their source pixel
     for (let k = 0; k < n; k++) {
       const [x, y] = pick(pts, ctx.rng);
+      surf.activeZone = zoneAt(surf, x, y);
       const rx = x - surf.cx, ry = y - surf.cy;
       const rl = Math.hypot(rx, ry) || 1;
       const dist = 3 + ctx.rng() * 9;
@@ -230,6 +271,7 @@ export const voidElement = {
         surf.put(sx + tx * 3, sy + ty * 3, 6);
       }
     }
+    surf.activeZone = zone0;
   }
 };
 
@@ -242,8 +284,10 @@ export const holy = {
     if (!pts.length) return;
     const f = ctx.frame || 0;
     const n = Math.min(14, Math.max(5, Math.ceil(pts.length * 0.09)));
+    const zone0 = surf.activeZone; // PixelPipeline: decorations follow the zone of their source pixel
     for (let k = 0; k < n; k++) {
       const [x, y0] = pick(pts, ctx.rng);
+      surf.activeZone = zoneAt(surf, x, y0);
       const lift = 3 + ((ctx.rng() * 9) | 0);
       const y = y0 - lift;
       const gx = x + Math.round(Math.sin(f * 0.4 + k) * 2);
@@ -259,6 +303,7 @@ export const holy = {
         if (k % 2 === 0) surf.addLight(gx, y, 3.5, 0.24);
       }
     }
+    surf.activeZone = zone0;
   }
 };
 

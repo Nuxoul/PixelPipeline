@@ -15,8 +15,12 @@ export default {
     const count = Math.min(Math.round(p.count), pts.length);
     const len = Math.round(p.flareLen * 0.35 * (0.7 + ctx.impact * 0.6));
     const step = Math.max(1, Math.floor(pts.length / count));
+    const zone0 = surf.activeZone;
     for (let k = 0; k < count; k++) {
       const [cx, cy] = pts[(k * step + ctx.frame * 3) % pts.length];
+      // PixelPipeline: a flare from a hot pixel behind the character stays behind it
+      const ci = surf.index(cx, cy);
+      surf.activeZone = ci >= 0 ? surf.zone[ci] : zone0;
       const L = k === 0 ? len : Math.round(len * 0.62);
       // Wide anamorphic horizontal flare with soft outer shoulder
       for (let d = 1; d <= L; d++) {
@@ -50,5 +54,6 @@ export default {
       surf.put(cx, cy, 6);
       surf.addLight(cx, cy, L * 0.58, 0.56);
     }
+    surf.activeZone = zone0;
   }
 };

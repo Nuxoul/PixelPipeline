@@ -14,7 +14,8 @@ export default {
   description: "锐利锯齿白刃前沿 + 流速刻槽体块 + 暗影收边与尾部噪声撕裂",
   darkRim: true,
   audio: { material: "steel" },
-  timeline: (life, revealFrac) => standardTimeline(life, revealFrac, { headPow: 2.8, hold: 0.08, thinOut: 0.52 }),
+  // PixelPipeline: hold 0.08 -> 0.22 so the full arc stays on screen ~1-2 frames after the peak before it erodes
+  timeline: (life, revealFrac) => standardTimeline(life, revealFrac, { headPow: 2.8, hold: 0.22, thinOut: 0.52 }),
   sample({ s, v, rel, life, erode, seed }) {
     // Organic trailing edge tear & wind-whipped tail wisps
     const trailNoise = fbm2(s * 18 - life * 3.2, v * 4.5, seed);

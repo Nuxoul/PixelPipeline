@@ -4,7 +4,7 @@
  * guaranteeing mathematically seamless frame-(N-1) -> frame-0 transitions.
  * Supports front/back depth sorting (`zone: 0` front, `zone: 1` behind body).
  */
-import { clamp, mulberry32 } from "./math.js";
+import { clamp, lerp, mulberry32, smoothstep } from "./math.js";
 import { ArcCurve } from "./bezier.js";
 
 export const EMITTER_DEFAULTS = {
@@ -183,6 +183,70 @@ function renderRise(surf, cfg, phase) {
   }
 }
 
+// PixelPipeline: "rise" used to stamp round bubbles, which read as bubbles, not fire. With a fire element
+// (or no element) it now draws flame tongues: pointed teardrops that grow, sway, rise a little and pinch
+// off into an ember, spread over a body-shaped area. Poison / other elements keep the old bubbles.
+// `radius` = horizontal spread, `squash` = vertical spread (1.0 ≈ a standing character), `size` = tongue width.
+function drawFlameTongue(surf, bx, by, w, h, sway, hot, zone) {
+  const H = Math.max(3, Math.round(h));
+  for (let j = 0; j <= H; j++) {
+    const u = j / H; // 0 = base, 1 = tip
+    const half = w * (u < 0.28 ? lerp(0.6, 1, u / 0.28) : Math.pow(1 - (u - 0.28) / 0.72, 0.85));
+    if (half < 0.35 && u < 0.98) continue;
+    const xc = bx + sway * u * u;
+    const y = by - j;
+    const span = Math.max(0, Math.ceil(half));
+    for (let i = -span; i <= span; i++) {
+      const d = Math.abs(i) / Math.max(0.6, half);
+      if (d > 1.05) continue;
+      let lv;
+      if (d < 0.42 && u < 0.55) lv = hot ? 6 : 5;
+      else if (d < 0.72 && u < 0.8) lv = 4;
+      else lv = u > 0.85 ? 3 : (d < 0.9 ? 3 : 2);
+      if (zone) lv = Math.max(2, lv - 1);
+      surf.put(xc + i, y, lv, 0, 0, -1, zone);
+    }
+  }
+}
+
+function renderFlames(surf, cfg, phase) {
+  const [cx, cy] = cfg.center;
+  const rx = clamp(cfg.radius, 6, 52);
+  const yHalf = rx * 1.7 * clamp(cfg.squash, 0.4, 1.4);
+  const cycles = Math.max(1, Math.round(cfg.cycles));
+  const count = clamp(Math.round(cfg.count), 4, 48);
+  const sz = clamp(cfg.size, 1, 6);
+  const rng = mulberry32(cfg.seed);
+
+  for (let k = 0; k < count; k++) {
+    const p0 = rng();
+    const xb = rng() * 2 - 1;
+    const yb = rng() * 2 - 1;
+    const sizeMul = 0.7 + rng() * 0.6;
+    const behind = rng() < 0.45 ? 1 : 0;
+    const swayPh = rng();
+
+    const p = fract(p0 + phase * cycles);
+    const grow = smoothstep(0, 0.22, p) * (1 - smoothstep(0.6, 0.92, p));
+    // body-shaped spread: narrower near the head and the feet
+    const bx = cx + xb * rx * (1 - 0.35 * yb * yb);
+    const by = cy + yb * yHalf - p * yHalf * 0.4;
+    const sway = Math.sin((p * 2 + swayPh) * Math.PI * 2) * sz * 0.9;
+    if (grow > 0.12) {
+      const h = sz * 3.6 * sizeMul * (0.4 + 0.75 * grow);
+      const w = sz * 0.95 * sizeMul * (0.45 + 0.6 * grow);
+      drawFlameTongue(surf, bx, by, w, h, sway, grow > 0.7 && !behind, behind);
+      if (!behind && grow > 0.6) surf.addLight(bx, by - h * 0.4, w * 2.6, 0.3 * grow);
+    }
+    // pinched-off ember drifting up at the end of the tongue's life
+    if (p > 0.62 && p < 0.97) {
+      const e = (p - 0.62) / 0.35;
+      const h = sz * 3.6 * sizeMul;
+      surf.put(bx + sway, by - h * (0.6 + 0.3 * e) - e * yHalf * 0.35, e < 0.6 ? 5 : 4, 0, 0, -1, behind);
+    }
+  }
+}
+
 function renderFrost(surf, cfg, phase) {
   const [cx, cy] = cfg.center;
   const rx = clamp(cfg.radius, 8, 52);
@@ -271,7 +335,8 @@ export function renderEmitterFrame(surf, layer, frame, frameCount, motionCurve =
 
   switch (cfg.pattern) {
     case "shield": renderShield(surf, cfg, phase); break;
-    case "rise": renderRise(surf, cfg, phase); break;
+    // PixelPipeline: fire / no element -> flame tongues; poison & others keep the rising bubbles
+    case "rise": (!layer.elementId || layer.elementId === "fire" ? renderFlames : renderRise)(surf, cfg, phase); break;
     case "frost": renderFrost(surf, cfg, phase); break;
     case "heal": renderHeal(surf, cfg, phase); break;
     case "orbit":

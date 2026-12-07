@@ -17,8 +17,12 @@ export default {
     const bias = el ? el.motion.rise * 2.5 : 0;
     const n = Math.min(Math.round(p.bolts), Math.floor(pts.length / 4));
     const reach = p.reach * 0.72;
+    const zone0 = surf.activeZone;
     for (let b = 0; b < n; b++) {
       const a = pts[(rng() * pts.length) | 0];
+      // PixelPipeline: an arc jumping off a pixel that is behind the character stays behind it
+      const ai = surf.index(a[0], a[1]);
+      surf.activeZone = ai >= 0 ? surf.zone[ai] : zone0;
       let best = null, bestDiff = Infinity;
       for (let k = 0; k < 14; k++) {
         const c = pts[(rng() * pts.length) | 0];
@@ -50,5 +54,6 @@ export default {
       }
       if (el) el.decorate(surf, [[Math.round(m1x), Math.round(m1y)]], ctx);
     }
+    surf.activeZone = zone0;
   }
 };

@@ -10,7 +10,7 @@
   "pipeline": "pixel",
   "playback": {
     "mode": "oneshot",
-    "frames": 20,
+    "frames": 12,
     "fps": 24
   },
   "anchor": {
@@ -24,49 +24,34 @@
   "graph": {
     "nodes": [
       {
-        "id": "n_el",
-        "type": "element",
-        "x": 60,
-        "y": 90,
-        "data": {
-          "assetId": "thunder"
-        }
-      },
-      {
-        "id": "n_tr",
-        "type": "trait",
-        "x": 60,
-        "y": 230,
-        "data": {
-          "assetId": "edge_crackle"
-        }
-      },
-      {
         "id": "n_body",
         "type": "body",
         "x": 350,
         "y": 120,
         "data": {
-          "assetId": "hit_burst",
+          "assetId": "thunder_spark",
           "frameStart": 0,
           "offsetX": 0,
           "offsetY": 0,
-          "scale": 1.05
+          "scale": 1
+        }
+      },
+      {
+        "id": "n_pal",
+        "type": "palette",
+        "x": 60,
+        "y": 90,
+        "data": {
+          "assetId": "azure"
         }
       }
     ],
     "wires": [
       {
-        "id": "w1",
-        "from": "n_el",
+        "id": "w3",
+        "from": "n_pal",
         "to": "n_body",
-        "port": "element"
-      },
-      {
-        "id": "w2",
-        "from": "n_tr",
-        "to": "n_body",
-        "port": "trait"
+        "port": "palette"
       }
     ]
   },
@@ -75,12 +60,12 @@
     "actor": "swordsman",
     "target": "dummy",
     "zoom": 2,
-    "triggerFrame": 4
+    "triggerFrame": 0
   },
   "meta": {
     "source": "template",
     "prompt": null,
     "createdAt": "2026-11-30T08:58:36.723Z",
-    "updatedAt": "2026-11-30T08:58:36.723Z"
+    "updatedAt": "2026-12-07T00:00:00.000Z"
   }
 }

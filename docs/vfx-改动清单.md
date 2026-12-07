@@ -69,3 +69,18 @@
 | `vfx-studio/app/pp/ref-figure.js`、`ref-figure.css`（新） | 预览里的参考人物（默认 54px，16–160 可调，带标尺，设置存 localStorage `pp.refFigure.v1`） |
 | `vfx-studio/app/stage-panel.js` | 预览设置加「参考人物 [显示] [身高]」；所有预览模式都画参考人物（受击 / 地面 / 环绕 / 弹道里代替木桩）；只画在预览画面上，导出不经过 |
 | `vfx-studio/ai/sandbox-worker.mjs` | AI 写完特效后的自检加四条，不过就把原因发回 AI 重写：太大（> 108px）、空的时刻 > 40%、最暗一级 > 55%、孤立单点 > 15% |
+
+### 内置模板：大小、节奏、形状
+
+参照 54px 高的人物：大小约 1～1.5 倍、没有空帧、最亮那一下停 1～2 帧。详细的每个模板改前 / 改后见 `out/vfxfix/tpl-notes.md`（不进 git，要点抄在这里）。
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/sdk/templates/*.vfx.json`（13 个；寒霜光环、圣光护盾没动） | 缩小、去空帧；月牙从脑后过头顶落到身前、过头顶那段在人物身后；烈焰斩改成绕身体的横扫；冲刺改成身后速度线；受击改成不对称星芒；雷击改成头顶劈下的闪电（azure 色板）；聚能改成往里收的光环 + 核心；黑洞盘面会转、远半边在身后；核爆改成 1 秒的亮火球；冰箭、奥术弹加了命中；灼烧改成贴身火舌。`playback.frames` 都写成实际帧数（它只是下限，编译时会按图层拉长，原来 20 是过时的） |
+| `vfx-studio/sdk/assets/bodies/pp-bodies.js`（新） | 6 个新主体：刀光火花 `slash_sparks`、疾冲速度线 `dash_streaks`、星爆受击 `impact_star`、落雷电火花 `thunder_spark`、火球爆燃 `flame_burst`、聚能蓄力 `gather_charge` |
+| `vfx-studio/sdk/assets/bodies/index.js` | 注册 `PP_BODIES`；`black_hole`、`nuclear_plume` 重做（id、名字、音色不变，时长 1.0s） |
+| `vfx-studio/sdk/core/emitter.js` | `rise` 图案接火元素或不接元素时画尖头火舌（`renderFlames()` / `drawFlameTongue()`），接别的元素还是原来的气泡 |
+| `vfx-studio/sdk/assets/elements/index.js` | 元素装饰跟着它长出来的像素走前后层（原来一律在身前）；火元素「在动」改用平均流向，爆炸类火焰不再往下淌 |
+| `vfx-studio/sdk/assets/traits/edge_crackle.js`、`cross_flare.js` | 电弧 / 星芒跟着起点像素走前后层 |
+| `vfx-studio/sdk/assets/textures/crescent_blade.js`、`flame_ribbon.js` | 峰值后多停 1～2 帧（hold 0.08 / 0.12 → 0.22） |
+| `vfx-studio/app/graph-state.js` | 只加注释：`playback.frames` 是下限 |

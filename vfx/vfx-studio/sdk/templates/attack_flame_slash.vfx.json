@@ -10,7 +10,7 @@
   "pipeline": "pixel",
   "playback": {
     "mode": "oneshot",
-    "frames": 20,
+    "frames": 13,
     "fps": 24
   },
   "anchor": {
@@ -63,61 +63,86 @@
         "data": {
           "name": "烈焰斩击轨迹",
           "seed": 101,
-          "frameStart": 5,
-          "frameEnd": 15,
-          "peakFrame": 10,
+          "frameStart": 0,
+          "frameEnd": 10,
+          "peakFrame": 4,
           "zSplit": {
-            "enabled": false,
-            "at": 0.42,
+            "enabled": true,
+            "at": 0.58,
             "backFirst": true
           },
           "geometry": {
             "mode": "center",
             "center": [
               [
-                108,
-                108
+                34.4,
+                67.7
               ],
               [
-                104,
-                24
+                85.3,
+                65.3
               ],
               [
-                24,
-                16
+                111.1,
+                100.9
               ],
               [
-                16,
-                86
+                51.3,
+                91
               ]
             ],
             "inner": [
               [
-                113,
-                112
+                38,
+                73.4
               ],
               [
-                94,
-                34
+                76.4,
+                74.9
               ],
               [
-                12,
-                20
+                97.8,
+                92.8
               ],
               [
-                10,
-                82
+                52,
+                85.1
               ]
             ],
             "width": {
               "start": 0.08,
-              "peak": 15,
+              "peak": 12,
               "end": 0.12,
-              "peakAt": 0.56
+              "peakAt": 0.55
             },
             "bias": 0.25,
             "flip": true
           }
+        }
+      },
+      {
+        "id": "n_pal_spark",
+        "type": "palette",
+        "x": 60,
+        "y": 470,
+        "bypass": false,
+        "data": {
+          "assetId": "elem_fire"
+        }
+      },
+      {
+        "id": "n_spark",
+        "type": "body",
+        "x": 350,
+        "y": 470,
+        "bypass": false,
+        "data": {
+          "assetId": "slash_sparks",
+          "frameStart": 1,
+          "offsetX": 22,
+          "offsetY": 21,
+          "scale": 1,
+          "seed": 137
         }
       }
     ],
@@ -139,6 +164,12 @@
         "from": "n_tr",
         "to": "n_curve",
         "port": "trait"
+      },
+      {
+        "id": "w4",
+        "from": "n_pal_spark",
+        "to": "n_spark",
+        "port": "palette"
       }
     ]
   },
@@ -147,12 +178,12 @@
     "actor": "swordsman",
     "target": "dummy",
     "zoom": 2,
-    "triggerFrame": 9
+    "triggerFrame": 4
   },
   "meta": {
     "source": "template",
     "prompt": null,
     "createdAt": "2026-11-30T08:59:41.037Z",
-    "updatedAt": "2026-11-30T08:59:41.037Z"
+    "updatedAt": "2026-12-07T00:00:00.000Z"
   }
 }

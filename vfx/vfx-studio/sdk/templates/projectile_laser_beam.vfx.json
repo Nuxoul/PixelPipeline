@@ -6,11 +6,11 @@
   "subtype": "激光",
   "elements": ["holy"],
   "pipeline": "pixel",
-  "playback": { "mode": "travel", "frames": 22, "fps": 24 },
+  "playback": { "mode": "travel", "frames": 20, "fps": 24 },
   "anchor": { "type": "caster_to_target", "offset": [0, 0], "scale": 1 },
   "graph": {
     "nodes": [
-      { "id": "n_tr_1", "type": "trait", "x": 60, "y": 40, "data": { "assetId": "shock_rings", "params": {} } },
+      { "id": "n_tr_1", "type": "trait", "x": 60, "y": 40, "data": { "assetId": "shock_rings", "params": { "power": 0.8, "rings": 2 } } },
       { "id": "n_el_1", "type": "element", "x": 60, "y": 270, "data": { "assetId": "holy" } },
       { "id": "n_pal_1", "type": "palette", "x": 60, "y": 400, "data": { "assetId": "aurum" } },
       {
@@ -23,8 +23,8 @@
           "name": "圣光裁决光束",
           "start": [14, 64],
           "end": [104, 64],
-          "width": 16,
-          "frameStart": 1,
+          "width": 12,
+          "frameStart": 0,
           "chargeFrames": 4,
           "holdFrames": 9,
           "fadeFrames": 5,
@@ -41,6 +41,6 @@
       { "id": "w_3", "from": "n_pal_1", "to": "n_beam_1", "port": "palette" }
     ]
   },
-  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 5 },
-  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 4 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-07T00:00:00.000Z" }
 }

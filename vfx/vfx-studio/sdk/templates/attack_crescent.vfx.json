@@ -11,7 +11,7 @@
   "pipeline": "pixel",
   "playback": {
     "mode": "oneshot",
-    "frames": 20,
+    "frames": 12,
     "fps": 24
   },
   "anchor": {
@@ -52,7 +52,10 @@
         "bypass": false,
         "data": {
           "assetId": "cross_flare",
-          "params": {}
+          "params": {
+            "flareLen": 20,
+            "count": 2
+          }
         }
       },
       {
@@ -64,61 +67,76 @@
         "data": {
           "name": "月牙弧光曲线",
           "seed": 101,
-          "frameStart": 5,
-          "frameEnd": 15,
-          "peakFrame": 10,
+          "frameStart": 0,
+          "frameEnd": 9,
+          "peakFrame": 3,
           "zSplit": {
-            "enabled": false,
-            "at": 0.42,
+            "enabled": true,
+            "at": 0.45,
             "backFirst": true
           },
           "geometry": {
             "mode": "center",
             "center": [
               [
-                108,
-                108
+                28,
+                64
               ],
               [
-                104,
-                24
+                50.8,
+                24.5
               ],
               [
-                24,
-                16
+                107.5,
+                68
               ],
               [
-                16,
-                86
+                75.2,
+                100.2
               ]
             ],
             "inner": [
               [
-                113,
-                112
+                34.9,
+                68
               ],
               [
-                94,
-                34
+                51.7,
+                39
               ],
               [
-                12,
-                20
+                93.2,
+                70.9
               ],
               [
-                10,
-                82
+                69.6,
+                94.6
               ]
             ],
             "width": {
               "start": 0.08,
-              "peak": 15,
+              "peak": 12,
               "end": 0.12,
-              "peakAt": 0.56
+              "peakAt": 0.6
             },
             "bias": 0.25,
             "flip": true
           }
+        }
+      },
+      {
+        "id": "n_spark",
+        "type": "body",
+        "x": 350,
+        "y": 470,
+        "bypass": false,
+        "data": {
+          "assetId": "slash_sparks",
+          "frameStart": 0,
+          "offsetX": 22,
+          "offsetY": 14,
+          "scale": 1,
+          "seed": 131
         }
       }
     ],
@@ -140,6 +158,12 @@
         "from": "n_tr",
         "to": "n_curve",
         "port": "trait"
+      },
+      {
+        "id": "w4",
+        "from": "n_pal",
+        "to": "n_spark",
+        "port": "palette"
       }
     ]
   },
@@ -148,12 +172,12 @@
     "actor": "swordsman",
     "target": "dummy",
     "zoom": 2,
-    "triggerFrame": 9
+    "triggerFrame": 3
   },
   "meta": {
     "source": "template",
     "prompt": null,
     "createdAt": "2026-11-30T08:59:41.036Z",
-    "updatedAt": "2026-11-30T08:59:41.036Z"
+    "updatedAt": "2026-12-07T00:00:00.000Z"
   }
 }

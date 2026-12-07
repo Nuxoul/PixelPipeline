@@ -11,7 +11,7 @@
   "pipeline": "pixel",
   "playback": {
     "mode": "oneshot",
-    "frames": 20,
+    "frames": 12,
     "fps": 24
   },
   "anchor": {
@@ -39,7 +39,11 @@
         "x": 60,
         "y": 230,
         "data": {
-          "assetId": "cross_flare"
+          "assetId": "cross_flare",
+          "params": {
+            "flareLen": 16,
+            "count": 1
+          }
         }
       },
       {
@@ -48,7 +52,7 @@
         "x": 350,
         "y": 120,
         "data": {
-          "assetId": "hit_burst",
+          "assetId": "impact_star",
           "frameStart": 0,
           "offsetX": 0,
           "offsetY": 0,
@@ -76,12 +80,12 @@
     "actor": "swordsman",
     "target": "dummy",
     "zoom": 2,
-    "triggerFrame": 4
+    "triggerFrame": 0
   },
   "meta": {
     "source": "template",
     "prompt": null,
     "createdAt": "2026-11-30T08:58:36.723Z",
-    "updatedAt": "2026-11-30T08:58:36.723Z"
+    "updatedAt": "2026-12-07T00:00:00.000Z"
   }
 }
