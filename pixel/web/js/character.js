@@ -475,7 +475,7 @@ async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows
 }
 
 // one walking step: its own request, edited from the standing direction picture, fitted to it
-async function runStep({ prompt, stand }) {
+async function runStep({ prompt, stand, bob = 1 }) {
   const p = ensurePicked();
   if (!p) throw new Error("没选模型");
   const ac = new AbortController();
@@ -490,7 +490,7 @@ async function runStep({ prompt, stand }) {
     });
     const raw = await loadRgba(r.images[0].url);
     const o = procOpts(stand.by + 1);
-    return { ...C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors }), rawFile: r.images[0].file };
+    return { ...C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors, bob }), rawFile: r.images[0].file };
   } finally {
     S.aborts.delete(ac);
   }
@@ -498,10 +498,11 @@ async function runStep({ prompt, stand }) {
 
 /** one step; drawn wrong (another view / another character) → one more try, the better of the two is kept */
 async function makeStep(d, i, extra, stand) {
-  const prompt = stepPrompt(d, C.stepLegs(d)[i], extra);
-  const r = await runStep({ prompt, stand });
+  const poses = C.stepPoses(d);
+  const prompt = stepPrompt(d, poses[i].legs, extra), bob = C.stepBob(i, poses.length);
+  const r = await runStep({ prompt, stand, bob });
   if (!r.bad || S?.stop) return r;
-  const again = await runStep({ prompt, stand }).catch(err => { if (/abort/i.test(err.message)) throw err; return null; });
+  const again = await runStep({ prompt, stand, bob }).catch(err => { if (/abort/i.test(err.message)) throw err; return null; });
   return again && again.match < r.match ? again : r;
 }
 
@@ -509,9 +510,9 @@ async function makeStep(d, i, extra, stand) {
 async function stepsFromRaws(rawFiles, stand) {
   const o = procOpts(stand.by + 1);
   const steps = [];
-  for (const f of rawFiles) {
+  for (const [i, f] of rawFiles.entries()) {
     const raw = await loadRgba(`/data/raw/${f}`);
-    steps.push(C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors }));
+    steps.push(C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors, bob: C.stepBob(i, rawFiles.length) }));
   }
   return C.stepWalk(steps, stand);
 }
@@ -621,7 +622,7 @@ async function generateStepsCell(a, d, stand, { note } = {}) {
   S.cells[k] = { ...(S.cells[k] || {}), status: "running", error: "" };
   drawAll();
   try {
-    const steps = await Promise.all([0, 1].map(i => makeStep(d, i, extra, stand)));
+    const steps = await Promise.all(C.stepPoses(d).map((_, i) => makeStep(d, i, extra, stand)));
     const w = C.stepWalk(steps, stand);
     S.cells[k] = {
       frames: w.frames, hands: w.frames.map(f => HD.guessHand(f, d)), mode: "steps",
@@ -643,7 +644,8 @@ async function redoStep(a, d, i, note) {
   const k = key(a.id, d), cell = S.cells[k];
   const stand = S.dirs[d]?.frame || (dirSet().length === 1 ? S.concept : null);
   if (!stand) return;
-  if (cell?.mode !== "steps" || !Array.isArray(cell.rawFiles) || cell.rawFiles.length !== 2) { await generateStepsCell(a, d, stand, { note }); return; }
+  // pictures made before this direction needed 4 (side views): all of them anew
+  if (cell?.mode !== "steps" || !Array.isArray(cell.rawFiles) || cell.rawFiles.length !== C.stepPoses(d).length) { await generateStepsCell(a, d, stand, { note }); return; }
   const extra = note !== undefined ? String(note).trim() : (cell.stepNote || "");
   S.cells[k] = { ...cell, status: "running", error: "" };
   drawAll();
@@ -711,7 +713,8 @@ function progress(t) { if (progressEl) progressEl.textContent = t; }
 
 function requestCount() {
   const dirsReq = dirSet().length > 1 ? (S.settings.dirMode === "sheet" ? 1 : genDirs().length) : 0;
-  const cellReq = S.actions.reduce((t, a) => t + ({ steps: 2, breathe: 0 }[C.actionMake(a)] ?? 1), 0) * genDirs().length;
+  const cost = (a, d) => ({ steps: C.stepPoses(d).length, breathe: 0 }[C.actionMake(a)] ?? 1);
+  const cellReq = S.actions.reduce((t, a) => t + genDirs().reduce((u, d) => u + cost(a, d), 0), 0);
   return { dirsReq, cellReq };
 }
 
@@ -1087,7 +1090,7 @@ function drawAll() {
   updateSummaries();
   updateStepper();
   const { dirsReq, cellReq } = requestCount();
-  if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；「站立 + 两步」的动作每个方向 2 次，哪步画错了会自动多画 1 次" : ""}${S.actions.some(a => C.actionMake(a) === "breathe") ? "；「程序做呼吸」不花钱" : ""}）`;
+  if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；走路正面、背面每个方向 2 次，侧面 4 次（迈步和收腿各两张），哪张画错了会自动多画 1 次" : ""}${S.actions.some(a => C.actionMake(a) === "breathe") ? "；「程序做呼吸」不花钱" : ""}）`;
   const cv = viewCanvas();
   const scale = fitScale(cv.w, cv.h, 112, 112);
   previews = [];
@@ -1349,7 +1352,8 @@ function openCell(a, d) {
   // 站立 + 两步: the action decides how a redo is made, the cell how its pictures were made
   const stepsAction = C.isStepsAction(a), breatheAction = C.actionMake(a) === "breathe";
   const srcCell = src ? S.cells[key(a.id, src)] : cell;
-  const stepRaws = srcCell?.mode === "steps" && Array.isArray(srcCell.rawFiles) && srcCell.rawFiles.length === 2 ? srcCell.rawFiles : null;
+  const stepRaws = srcCell?.mode === "steps" && Array.isArray(srcCell.rawFiles) && [2, 4].includes(srcCell.rawFiles.length) ? srcCell.rawFiles : null;
+  const poseCount = C.stepPoses(src || d).length;
   const noteTa = withValue(h("textarea", { class: "inp mono", rows: 3, placeholder: "例如：big steps, the cape flutters behind（英文，两步都会加上）" }), srcCell?.stepNote || "");
   const replaceFrames = (frames, warnings) => {
     const fr = src ? frames.map(C.mirrorFrame) : frames;
@@ -1361,8 +1365,8 @@ function openCell(a, d) {
   };
   const rawBox = stepRaws
     ? h("div", { class: "char-cell-box" },
-        h("div", { class: "muted small" }, "模型画的两步（点击看大图）；站立那两帧就是方向图"),
-        h("div", { class: "row" }, stepRaws.map(f => h("a", { href: `/data/raw/${f}`, target: "_blank", style: { flex: "1" } }, h("img", { src: `/data/raw/${f}`, class: "char-raw" })))))
+        h("div", { class: "muted small" }, stepRaws.length === 4 ? "模型画的迈步、收腿各两张（点击看大图）" : "模型画的两步（点击看大图）；站立那两帧就是方向图"),
+        h("div", { class: "row", style: { flexWrap: "wrap" } }, stepRaws.map(f => h("a", { href: `/data/raw/${f}`, target: "_blank", style: { flex: "1 1 45%" } }, h("img", { src: `/data/raw/${f}`, class: "char-raw" })))))
     : rawFile ? h("div", { class: "char-cell-box" },
         h("div", { class: "muted small" }, "模型给的原图（点击看大图）"),
         h("a", { href: `/data/raw/${rawFile}`, target: "_blank" }, h("img", { src: `/data/raw/${rawFile}`, class: "char-raw" }))) : null;
@@ -1376,7 +1380,7 @@ function openCell(a, d) {
         } }, icon("refresh", 13), "重新做（比如方向图改过以后）"))
     : stepRaws
     ? h("div", { class: "char-cell-box" },
-        h("div", { class: "section-title" }, "重新整理", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "用这两张图重新做一遍（比如方向图改过以后），不花钱")),
+        h("div", { class: "section-title" }, "重新整理", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "用模型画的这几张图重新做一遍（比如方向图改过以后），不花钱")),
         h("button", { class: "btn", onclick: async () => {
           try {
             const r = await stepsFromRaws(stepRaws, S.dirs[src || d]?.frame || S.concept);
@@ -1401,21 +1405,21 @@ function openCell(a, d) {
           } }, icon("crop", 13), "重新切")));
   const promptBox = breatheAction ? null : stepsAction
     ? h("div", { class: "char-cell-box" },
-        h("div", { class: "section-title" }, "这一格的额外要求", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "「站立 + 两步」：AI 只画左右两步，每步一次请求；写完点下面的按钮才会用")),
+        h("div", { class: "section-title" }, "这一格的额外要求", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, `「站立 + 两步」：AI 每个姿势画一张，这个方向 ${poseCount} 张；写完点下面的按钮才会用`)),
         noteTa,
         h("div", { class: "row center" },
           h("button", { class: "btn sm", onclick: async () => {
             if (!ensurePicked()) return;
             m.close();
             await generateCell(a, d, { promptOverride: noteTa.value });
-          } }, icon("refresh", 13), "两步都重画（2 次请求）"),
-          ...(stepRaws ? C.STEP_NAMES.map((name, i) => h("button", { class: "btn sm", title: `只重画${name}，另一步留着`, onclick: async () => {
+          } }, icon("refresh", 13), `全部重画（${poseCount} 次请求）`),
+          ...(stepRaws && stepRaws.length === poseCount ? C.stepNames(poseCount).map((name, i) => h("button", { class: "btn sm", title: `只重画${name}，其他的留着`, onclick: async () => {
             if (!ensurePicked()) return;
             m.close();
             await redoStep(a, d, i, noteTa.value);
           } }, `重画${name}（1 次）`)) : []),
           h("button", { class: "btn sm ghost", onclick: () => { noteTa.value = ""; } }, "清空")),
-        h("div", { class: "muted xs" }, "AI 哪一步画错了（转成别的朝向、不像这个人），会自动再画一次；还是不对就先用站立图顶上，格子里会写是哪一步。"))
+        h("div", { class: "muted xs" }, `AI 哪一张画错了（转成别的朝向、不像这个人），会自动再画一次；还是不对就先用站立图顶上，格子里会写是哪一张。${stepRaws && stepRaws.length !== poseCount ? "这一格是以前按两步做的，侧面现在要 4 张：点「全部重画」。" : ""}`))
     : h("div", { class: "char-cell-box" },
         h("div", { class: "section-title" }, "这一格的提示词", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "改完点「按这个重做」才会用")),
         promptTa,

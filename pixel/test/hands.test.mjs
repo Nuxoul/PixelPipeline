@@ -7,21 +7,22 @@ const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (
 const near = (a, b, e = 0.01) => Math.abs(a - b) <= e;
 const apply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 
-// a 20×30 figure: body 8..11, an arm sticking out to the right at rows 12..14 (x up to 16) and to the left (x from 3) at rows 15..16
+// a 20×30 figure: body 8..11, hands at waist height like a big-headed character: an arm sticking out to the right
+// at rows 17..19 (x up to 16) and to the left (x from 3) at rows 20..21
 const W = 20, H = 30, rgba = new Uint8ClampedArray(W * H * 4);
 const put = (x, y) => rgba.set([200, 80, 60, 255], (y * W + x) * 4);
 for (let y = 2; y < 30; y++) for (let x = 8; x < 12; x++) put(x, y);
-for (let y = 12; y < 15; y++) for (let x = 12; x <= 16; x++) put(x, y);
-for (let y = 15; y < 17; y++) for (let x = 3; x < 8; x++) put(x, y);
+for (let y = 17; y < 20; y++) for (let x = 12; x <= 16; x++) put(x, y);
+for (let y = 20; y < 22; y++) for (let x = 3; x < 8; x++) put(x, y);
 const f = frameFromRegion(rgba, W, H);   // cropped to the figure: x − 3, y − 2
 
 {
   const r = guessHand(f, "right");
   const abs = { x: f.ax + 0.5 + r.dx, y: f.by + 1 + r.dy };
-  check(near(abs.x, 12.5) && abs.y >= 10 && abs.y <= 13 && r.angle === 0 && !r.behind, `朝右：手在右边伸出的胳膊尖上（${abs.x}, ${abs.y}）`);
+  check(near(abs.x, 12.5) && abs.y >= 15 && abs.y <= 18 && r.angle === 0 && !r.behind, `朝右：手在右边伸出的胳膊尖上（${abs.x}, ${abs.y}）`);
   const d = guessHand(f, "down");
   const absD = { x: f.ax + 0.5 + d.dx, y: f.by + 1 + d.dy };
-  check(near(absD.x, 1.5) && absD.y >= 13 && absD.y <= 15 && d.angle === 90, `正面：手在画面左边（人物的右手）（${absD.x}, ${absD.y}）`);
+  check(near(absD.x, 1.5) && absD.y >= 18 && absD.y <= 20 && d.angle === 90, `正面：手在画面左边（人物的右手）（${absD.x}, ${absD.y}）`);
   check(guessHand(f, "up").behind === true, "背面：武器默认画在身体后面");
   // left = mirror of right
   const l = guessHand(mirrorFrame(f), "left"), rr = guessHand(f, "right");

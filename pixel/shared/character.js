@@ -584,13 +584,30 @@ const stepSide = (facing, near) => `Keep the view exactly as in the reference, f
   `is stretched FORWARD toward the ${facing} with its heel touching the ground, the ${near ? "FAR" : "NEAR"} leg is stretched BACK with only its toes touching the ground — ` +
   `the legs form a clear upside-down V with a wide gap between the feet. The ${near ? "near" : "far"} arm swings back, the other arm swings forward.` + STEP_CLEAN;
 
-/** the two steps of a direction: what the legs do (English, for the {legs} slot of the step prompt) */
-export function stepLegs(d) {
-  if (d === "down") return [stepFront("RIGHT"), stepFront("LEFT")];
-  if (d === "up") return [stepBack("LEFT"), stepBack("RIGHT")];
+// side views: the leg that swings forward between two steps (without it the walk looks like stepping in place:
+// from the side both steps have the same outline)
+const stepPass = (facing, support) => `Keep the view exactly as in the reference, facing ${facing} — do NOT turn the character toward the viewer. ` +
+  `Walking toward the ${facing}, passing pose: the ${support} leg is straight under the body carrying the weight, its foot flat on the ground; ` +
+  `the ${support === "NEAR" ? "FAR" : "NEAR"} leg is lifted with the knee clearly bent and its foot off the ground, swinging forward past the standing leg. ` +
+  "The body is upright, the arms are close to the body in mid-swing, the cape flows behind as in a walk." + STEP_CLEAN;
+
+/**
+ * The poses AI draws for a walk in direction d, in order: { legs, pass }.
+ * Front / back: two steps (the walk is step, stand, step, stand). Side and diagonal views: step, passing,
+ * step, passing (each its own request).
+ */
+export function stepPoses(d) {
+  if (d === "down") return [{ legs: stepFront("RIGHT"), pass: false }, { legs: stepFront("LEFT"), pass: false }];
+  if (d === "up") return [{ legs: stepBack("LEFT"), pass: false }, { legs: stepBack("RIGHT"), pass: false }];
   const f = STEP_FACING[d] || "RIGHT";
-  return [stepSide(f, true), stepSide(f, false)];
+  return [{ legs: stepSide(f, true), pass: false }, { legs: stepPass(f, "NEAR"), pass: true }, { legs: stepSide(f, false), pass: false }, { legs: stepPass(f, "FAR"), pass: true }];
 }
+/** what the legs do in each pose (English, for the {legs} slot of the step prompt) */
+export const stepLegs = d => stepPoses(d).map(p => p.legs);
+/** the body goes one pixel down on a step, not on a passing pose (4 pictures: step, passing, step, passing) */
+export const stepBob = (i, n) => (n === 4 && i % 2 === 1 ? 0 : 1);
+/** names of the pictures of a walk, for messages and buttons */
+export const stepNames = n => (n === 4 ? ["迈步一", "收腿一", "迈步二", "收腿二"] : ["第一步", "第二步"]);
 
 /** above this a step is drawn wrong (another view, another character): its upper body doesn't match at all */
 export const STEP_BAD = 0.45;
@@ -697,18 +714,20 @@ export function stepCycle(a, b, stand) {
   return [a, cloneFrame(stand), b, cloneFrame(stand)];
 }
 
-export const STEP_NAMES = ["第一步", "第二步"];
-/** the walk from two stepFrame results: a step drawn wrong is replaced by the standing picture (and said so) */
+/**
+ * The walk from the stepFrame results: 2 pictures → step, stand, step, stand; 4 → step, passing, step, passing.
+ * A picture drawn wrong is replaced by the standing picture (and said so).
+ */
 export function stepWalk(steps, stand) {
-  const warnings = [], badNames = [];
+  const warnings = [], badNames = [], names = stepNames(steps.length);
   const fr = steps.map((st, i) => {
     if (!st.bad) { warnings.push(...st.warnings); return st.frame; }
-    badNames.push(STEP_NAMES[i]);
+    badNames.push(names[i]);
     return cloneFrame(stand);
   });
   // first, so the grid (which shows one line) says it
   if (badNames.length) warnings.unshift(`${badNames.join("和")}AI ${badNames.length > 1 ? "都" : ""}画错了（不像方向图，可能转成了别的朝向），先用站立图顶上；点开格子${badNames.map(n => `「重画${n}」`).join("")}`);
-  return { frames: stepCycle(fr[0], fr[1], stand), warnings: [...new Set(warnings)], bad: steps.map(st => Boolean(st.bad)) };
+  return { frames: fr.length === 4 ? fr : stepCycle(fr[0], fr[1], stand), warnings: [...new Set(warnings)], bad: steps.map(st => Boolean(st.bad)) };
 }
 
 /** Colours used by a picture (hex list) — the character's palette. */

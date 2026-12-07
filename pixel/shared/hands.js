@@ -35,7 +35,7 @@ const MIRRORED = { left: "right", down_left: "down_right", up_left: "up_right" }
 const round2 = v => Math.round(v * 100) / 100;
 
 /**
- * A first guess for the hand: the body's outermost point on the weapon side, in the arm band (40–65 % of the
+ * A first guess for the hand: the body's outermost point on the weapon side, in the hand band (30–50 % of the
  * height from the feet). The weapon side is the character's right hand: viewer's left when it faces us,
  * viewer's right from the back and in side views facing right.
  */
@@ -45,7 +45,8 @@ export function guessHand(frame, direction) {
   const H = by + 1;
   const def = HAND_DEFAULTS[direction] || HAND_DEFAULTS.right;
   const toLeft = direction === "down";
-  const y0 = Math.max(0, Math.round(by - H * 0.65)), y1 = Math.max(y0, Math.round(by - H * 0.4));
+  // hands hang at 30–50 % of the height from the feet (chibi characters have big heads: higher up is the face)
+  const y0 = Math.max(0, Math.round(by - H * 0.5)), y1 = Math.max(y0, Math.round(by - H * 0.3));
   let best = null;
   for (let y = y0; y <= y1; y++) {
     let ext = -1;

@@ -123,7 +123,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       const has = fs.existsSync(path.join(dir, rel));
       work.cells[`${a}|${d}`] = { ...cleanMeta(v, ["rawFile", "rows", "mirrored", "warnings", "status", "error", "frameW", "frameH", "count", "cx", "base", "prompt"]), file: has ? rel : null };
       // 站立 + 两步: the two step pictures and this cell's extra words
-      if (v.mode === "steps" && Array.isArray(v.rawFiles) && v.rawFiles.length === 2 && v.rawFiles.every(f => typeof f === "string" && /^[\w.-]+\.(png|jpe?g|webp)$/i.test(f))) {
+      if (v.mode === "steps" && Array.isArray(v.rawFiles) && [2, 4].includes(v.rawFiles.length) && v.rawFiles.every(f => typeof f === "string" && /^[\w.-]+\.(png|jpe?g|webp)$/i.test(f))) {
         Object.assign(work.cells[`${a}|${d}`], { mode: "steps", rawFiles: v.rawFiles.slice() });
       }
       if (typeof v.stepNote === "string" && v.stepNote.trim()) work.cells[`${a}|${d}`].stepNote = v.stepNote.slice(0, 2000);

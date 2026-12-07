@@ -3,7 +3,7 @@ import { gridFor, sizeForGrid, evenHeights, frameFromRegion,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
   directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX,
   stepFrame, stepCycle, stepLegs, isStepsAction, resizeNearest, DIRECTIONS, stepWalk,
-  actionDirection, DEFAULT_ACTIONS, PREVIOUS_ACTION_PROMPTS, actionMake, breatheCycle
+  actionDirection, DEFAULT_ACTIONS, PREVIOUS_ACTION_PROMPTS, actionMake, breatheCycle, stepPoses, stepBob, stepNames
 } from "../shared/character.js";
 
 let fails = 0;
@@ -273,6 +273,18 @@ check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 f
     && DEFAULT_ACTIONS.find(a => a.id === "idle").make === "breathe", "做法：移动默认两步，待机默认程序做呼吸，其他一次出整条，可以改");
   const side = actionDirection("right"), front = actionDirection("down");
   check(/stays in profile/.test(side) && !/do not turn the character sideways/.test(side) && /do not turn the character sideways/.test(front), "侧面不再说「不许转侧身」（和侧面自己打架），改成保持侧身");
+}
+
+// 11. side views: step, passing, step, passing (from the side both steps have the same outline)
+{
+  const ps = stepPoses("right"), pf = stepPoses("down"), pu = stepPoses("up_right");
+  check(ps.length === 4 && ps.map(p => p.pass).join() === "false,true,false,true" && /passing pose/.test(ps[1].legs) && /NEAR leg is straight/.test(ps[1].legs) && /FAR leg is straight/.test(ps[3].legs)
+    && pf.length === 2 && pu.length === 4, "侧面和斜方向 4 张（迈步、收腿、迈步、收腿），正面背面 2 张");
+  check(stepBob(1, 4) === 0 && stepBob(0, 4) === 1 && stepBob(1, 2) === 1 && stepNames(4)[1] === "收腿一", "迈步身体往下 1 像素，收腿不往下");
+  const mk = c => { const f = { rgba: new Uint8ClampedArray(4 * 4 * 4).fill(c), w: 4, h: 4, ax: 2, by: 3 }; return { frame: f, warnings: [], bad: false }; };
+  const stand = mk(9).frame, four = [mk(1), mk(2), { ...mk(3), bad: true }, mk(4)];
+  const w4 = stepWalk(four, stand);
+  check(w4.frames.length === 4 && w4.frames[0] === four[0].frame && w4.frames[1] === four[1].frame && w4.frames[2].rgba[0] === 9 && /^迈步二AI 画错了/.test(w4.warnings[0]), "4 张的走路按顺序排，画错的那张用站立图顶上并说是「迈步二」");
 }
 
 console.log(fails ? `${fails} 项没过` : "全部通过");
