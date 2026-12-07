@@ -276,13 +276,6 @@ export class ProjectFS {
     });
   }
 
-  async exportMc3d(fileObj, { namespace = "pixvfx", outSubdir = null } = {}) {
-    return this._json("/api/export/mc3d", {
-      method: "POST",
-      body: JSON.stringify({ file: fileObj, namespace, outSubdir })
-    });
-  }
-
   /**
    * Schedule a debounced write (1000ms) for `relPath`.
    */

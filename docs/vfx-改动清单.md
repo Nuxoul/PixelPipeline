@@ -13,13 +13,21 @@
 | `vfx-studio/pp-routes.mjs` | 服务端接口 `/api/pp/export/engine`、`/api/pp/open-folder`、`/api/pp/models`（取模型列表；表单没填密钥时，只在地址和已保存的是同一个网站时才用已保存的密钥） |
 | `vfx-studio/app/pp/engine-export-modal.js` | 「导出到引擎」窗口 |
 | `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话。靠 DOM id 挂上去，没改 `ai-config-modal.js` |
-| `vfx-studio/app/pp/pp.css` | 窗口样式；隐藏我的世界相关按钮 |
+| `vfx-studio/app/pp/pp.css` | 窗口样式 |
 
 ## 改了的上游文件（合并时注意）
 
 | 文件 | 改了什么 |
 |---|---|
-| `vfx-studio/server.mjs` | 1. 引入 `pp-routes.mjs`；2. 加 `SHOW_MC` 常量，默认不列出 mc3d 模板（设环境变量 `VFX_SHOW_MC=1` 就重新列出来）；3. `handleApi` 开头把 `/api/pp/` 交给 `handlePixelPipelineApi` |
+| `vfx-studio/server.mjs` | 1. 引入 `pp-routes.mjs`；2. `handleApi` 开头把 `/api/pp/` 交给 `handlePixelPipelineApi`；3. 删了 `/api/export/mc3d`，保存文件前先 `dropRemovedMcParts()`（见下面「删掉的上游功能」） |
 | `vfx-studio/app/index.html` | 1. 引入 `pp/pp.css`；2. 右侧导出区加「导出到引擎」按钮 `#sp-btn-engine`；3. 引入 `pp/engine-export-modal.js`、`pp/model-list.js` |
 
 页面读当前特效用的是上游 `main.js` 末尾已有的 `window.__vfxStudio.tabs`，`main.js` 没改。
+
+## 删掉的上游功能（2026-12-07）
+
+用户说不需要：**我的世界 3D 着色器（`mc_shader`）和 MC 后处理（`mc_postfx`）**，连同只为它们存在的 `3D MC` 预览和 `vfx.mjs mc3d` 导出一起删了。2D 翻转书导出 `vfx.mjs mc`（`docs/minecraft-bridge.md` 一～六节）保留。以后 `git subtree pull` 时这些文件会冲突，按「删掉」处理。
+
+- 整个删掉：`sdk/mc3d/`（6 个文件）、`sdk/assets/mc-shaders/`、`sdk/assets/mc-postfx/`、`app/stage-3d.js`、`sdk/core/noise-baker.js`（只有 3D 用）、`sdk/templates/mc3d_*.vfx.json`（3 个）、`docs/assets/mc3d_*.gif` 和 `studio_mc3d_preview.png`。
+- 改了：`sdk/core/categories.js`（去掉两种节点和 `mc3d` 管线，加 `REMOVED_NODE_TYPES`）、`sdk/core/vfx-file.js`（去掉 3 个 mc3d 预设；加 `dropRemovedMcParts()`：去掉旧文件里的这两种节点、连到它们的线、`mc3d` 改成 `pixel`、去掉 3D 预览设置；检查文件时这两种节点只算提醒不算错）、`sdk/assets/registry.js`、`sdk/schema/vfx-file.schema.json`、`sdk/cli/vfx.mjs`（去掉 `mc3d` 命令和 `list` 里的两项）、`app/main.js`（打开文件时去掉旧节点并提示）、`app/stage-panel.js`、`app/index.html`、`app/styles.css`、`app/graph-canvas.js`、`app/graph-state.js`、`app/file-tree.js`、`app/project-fs.js`、`docs/minecraft-bridge.md`（删第七节）、`README.md`。
+- 我们自己的 `pp/engine-export-modal.js`、`sdk/export/node-export.mjs`、`sdk/cli/engine-export.mjs` 原来遇到 `mc3d` 文件就拒绝 / 跳过，也去掉了（旧文件按 2D 部分导出）。

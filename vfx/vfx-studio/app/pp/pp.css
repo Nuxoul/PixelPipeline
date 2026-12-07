@@ -1,9 +1,5 @@
 /* PixelPipeline additions to VFX Studio (not part of upstream anormal-vfx-pix) */
 
-/* Minecraft parts are hidden in PixelPipeline (set VFX_SHOW_MC=1 on the server to list mc3d templates again) */
-#sp-view-3d,
-#sp-btn-mc3d { display: none !important; }
-
 .pp-modal-mask {
   position: fixed; inset: 0; z-index: 9000;
   background: rgba(0, 0, 0, 0.45);

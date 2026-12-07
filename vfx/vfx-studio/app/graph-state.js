@@ -56,18 +56,13 @@ function collectLayerInputs(graph, byId, targetId) {
   let paletteId = null;
   let elementId = null;
   let elementPaletteId = null;
-  let shaderId = null;
-  let shaderParams = null;
   const traits = [];
   for (const w of incoming) {
     const src = byId.get(w.from);
     if (!src || src.bypass) continue;
     if (w.port === "texture" && src.type === "texture") textureId = src.data?.assetId || "crescent_blade";
     else if (w.port === "palette" && src.type === "palette") paletteId = src.data?.assetId || null;
-    else if (w.port === "shader" && src.type === "mc_shader") {
-      shaderId = src.data?.assetId || null;
-      shaderParams = { ...(src.data?.params || {}) };
-    } else if (w.port === "element" && src.type === "element") {
+    else if (w.port === "element" && src.type === "element") {
       elementId = src.data?.assetId || null;
       elementPaletteId = resolveElementPalette(graph, byId, src.id);
     } else if (w.port === "trait" && src.type === "trait") {
@@ -83,7 +78,7 @@ function collectLayerInputs(graph, byId, targetId) {
       });
     }
   }
-  return { textureId, paletteId, elementId, elementPaletteId, shaderId, shaderParams, traits };
+  return { textureId, paletteId, elementId, elementPaletteId, traits };
 }
 
 /**
@@ -437,11 +432,6 @@ export class GraphStore {
       const params = {};
       if (def?.params) for (const [k, s] of Object.entries(def.params)) params[k] = s.value;
       node.data = { assetId, params };
-    } else if (type === "mc_shader" || type === "mc_postfx") {
-      const def = registry?.get(type, assetId);
-      const params = {};
-      if (def?.params) for (const [k, s] of Object.entries(def.params)) params[k] = s.value;
-      node.data = { assetId, params };
     } else if (type === "texture" || type === "element" || type === "palette") {
       node.data = { assetId };
     }
@@ -582,9 +572,8 @@ export class GraphStore {
     components.sort((a, b) => b.length - a.length);
 
     const ROLE_ORDER = {
-      palette: 0, texture: 0, element: 1, trait: 2, mc_shader: 2,
-      custom_shape: 3, ribbon: 3, curve: 3, body: 4, projectile: 5, beam: 6, emitter: 7,
-      mc_postfx: 8
+      palette: 0, texture: 0, element: 1, trait: 2,
+      custom_shape: 3, ribbon: 3, curve: 3, body: 4, projectile: 5, beam: 6, emitter: 7
     };
     const COL_GAP = 92;
     const ROW_GAP = 26;

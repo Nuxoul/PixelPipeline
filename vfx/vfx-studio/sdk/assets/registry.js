@@ -22,10 +22,8 @@ import shockRings from "./traits/shock_rings.js";
 
 import elements from "./elements/index.js";
 import palettes from "./palettes/index.js";
-import mcShaders from "./mc-shaders/index.js";
-import mcPostFx from "./mc-postfx/index.js";
 
-export const ASSET_TYPES = ["texture", "body", "trait", "element", "palette", "mc_shader", "mc_postfx"];
+export const ASSET_TYPES = ["texture", "body", "trait", "element", "palette"];
 
 const prepareAsset = a => {
   const base = { ...a };
@@ -38,9 +36,7 @@ export const BUILTIN = {
   body: bodies.map(prepareAsset),
   trait: [afterimage, edgeCrackle, fbmErosion, glitchTear, impactFrame, crossFlare, shockRings].map(prepareAsset),
   element: elements.map(prepareAsset),
-  palette: palettes.map(prepareAsset),
-  mc_shader: mcShaders.map(prepareAsset),
-  mc_postfx: mcPostFx.map(prepareAsset)
+  palette: palettes.map(prepareAsset)
 };
 
 export function createRegistry(customPalettes = [], extraAssets = []) {

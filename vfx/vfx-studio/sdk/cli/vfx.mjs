@@ -8,7 +8,6 @@
  *   node vfx.mjs validate [file.vfx.json | --all]           — Verify SDK audio-visual parity & .vfx.json files
  *   node vfx.mjs render <file.vfx.json|proj.json> <outDir>  — Headless render to lossless PNG sheets + 16-bit WAV + meta.json
  *   node vfx.mjs mc <file.vfx.json|dir> <outDir>            — Export 2D flipbook particles to MC RP
- *   node vfx.mjs mc3d <file.vfx.json|dir> <outDir> [--ns]   — Export 3D Mesh + ES100 GLSL + 5-Pass PostProcess RP+BP
  *   node vfx.mjs preview [port]                             — Launch built-in zero-dependency live visual+audio preview server
  */
 import fs from "node:fs";
@@ -25,7 +24,6 @@ import { getElementKit } from "../audio/element_kits.js";
 import { clamp } from "../core/math.js";
 import { runDoctor } from "./doctor.mjs";
 import { encodePngRgba as encodePng, encodeWavPcm16 as encodeWav } from "../core/media-encode.js";
-import { exportVfxToMc3d } from "../mc3d/exporter.js";
 
 // ── Minecraft / NetEase 桥接工具函数 ────────────────────────────────────────────
 
@@ -440,9 +438,7 @@ if (cmd === "doctor" || cmd === "setup") {
     bodies: reg.list("body").map(x => ({ id: x.id, name: x.name, archetype: x.archetype, durationSec: x.durationSec })),
     traits: reg.list("trait").map(x => ({ id: x.id, name: x.name, stage: x.stage })),
     elements: reg.list("element").map(x => ({ id: x.id, name: x.name, motion: x.motion })),
-    palettes: reg.list("palette").map(x => ({ id: x.id, name: x.name })),
-    mcShaders: reg.list("mc_shader").map(x => ({ id: x.id, name: x.name, shaderKind: x.shaderKind, blendMode: x.blendMode })),
-    mcPostFx: reg.list("mc_postfx").map(x => ({ id: x.id, name: x.name, stage: x.stage }))
+    palettes: reg.list("palette").map(x => ({ id: x.id, name: x.name }))
   }, null, 2));
 } else if (cmd === "validate") {
   const issues = [];
@@ -596,43 +592,6 @@ if (cmd === "doctor" || cmd === "setup") {
     spawnHint: results.map(x => `/particle ${x.particleId}`)
   }, null, 2));
   if (failed.length) process.exit(1);
-} else if (cmd === "mc3d") {
-  if (!arg1 || !arg2) {
-    console.error("Usage: node vfx.mjs mc3d <file.vfx.json|dir> <outDir> [--ns pixvfx] [--no-manifest]");
-    process.exit(1);
-  }
-  const { flags } = parseCliFlags(process.argv.slice(4));
-  const ns = String(flags.ns || "pixvfx").replace(/[^A-Za-z0-9_]/g, "_");
-  const srcAbs = path.resolve(arg1);
-  const files = fs.statSync(srcAbs).isDirectory() ? collectVfxFiles(srcAbs) : [srcAbs];
-  if (!files.length) {
-    console.error(`No .vfx.json found under ${srcAbs}`);
-    process.exit(1);
-  }
-  const fileObjs = files.map(fp => JSON.parse(fs.readFileSync(fp, "utf8")));
-  const res = exportVfxToMc3d(fileObjs, reg, {
-    outDir: path.resolve(arg2),
-    namespace: ns,
-    includeManifests: !flags["no-manifest"]
-  });
-  console.log(JSON.stringify({
-    ok: res.ok,
-    outDir: res.outDir,
-    namespace: res.namespace,
-    pkgName: res.pkgName,
-    effectCount: res.effects.length,
-    manifestPath: res.manifestPath,
-    validation: res.validation,
-    effects: res.effects.map(e => ({
-      slug: e.slug,
-      entityId: e.entityId,
-      shaderKind: e.shaderKind,
-      meshMode: e.meshMode,
-      postName: e.postName,
-      soundName: e.soundName
-    }))
-  }, null, 2));
-  if (!res.ok) process.exit(1);
 } else if (cmd === "preview") {
   const port = Math.max(1024, parseInt(arg1, 10) || 4190);
   const MIME = {
@@ -664,5 +623,5 @@ if (cmd === "doctor" || cmd === "setup") {
     console.log(`VFX SDK Previewer running at: http://127.0.0.1:${port}/preview/viewer.html`);
   });
 } else {
-  console.log("VFX Studio SDK CLI — commands: doctor [--fix] | setup | list | validate [file.vfx.json|--all] | render <file.vfx.json|proj.json> <outDir> | mc <file.vfx.json|dir> <outDir> [--pack RP] | mc3d <file.vfx.json|dir> <outDir> [--ns pixvfx] | preview [port]");
+  console.log("VFX Studio SDK CLI — commands: doctor [--fix] | setup | list | validate [file.vfx.json|--all] | render <file.vfx.json|proj.json> <outDir> | mc <file.vfx.json|dir> <outDir> [--pack RP] | preview [port]");
 }

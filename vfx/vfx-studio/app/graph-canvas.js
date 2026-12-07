@@ -13,8 +13,7 @@ const PORT_COLORS = {
   texture: "#a8b3cf",
   palette: "#c4a7e7",
   element: "#e09f67",
-  trait: "#6ca6f8",
-  shader: "#e5b567"
+  trait: "#6ca6f8"
 };
 const STAGE_LABELS = { trail: "轨迹", surface: "表面", deform: "形变", overlay: "叠加" };
 const texPreviewCache = new Map();
@@ -433,11 +432,6 @@ export class GraphCanvas {
               <span>动态修饰 (${trCount})</span>
               <span style="color:var(--p-vfx)">输出至预览</span>
             </div>
-            <div class="gn-ports-row">
-              <div class="port-dot diamond left ${hasPort("shader") ? "wired" : ""}" data-port="shader" data-dir="in" style="color:${PORT_COLORS.shader}"></div>
-              <span>MC 3D 着色器</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("shader") ? "已挂载" : "自动"}</span>
-            </div>
           </div>
           <div class="sk-mini-dots">${dotsHtml || `<span class="mono-sm" style="color:var(--text-dim)">尚未绘制曲线</span>`}</div>
           <div class="curve-actions" style="margin-top:6px;">
@@ -478,11 +472,6 @@ export class GraphCanvas {
               <div class="port-dot left ${trCount ? "wired" : ""}" data-port="trait" data-dir="in" style="color:${PORT_COLORS.trait}"></div>
               <span>动态修饰 (${trCount})</span>
               <span style="color:var(--p-vfx)">输出至预览</span>
-            </div>
-            <div class="gn-ports-row">
-              <div class="port-dot diamond left ${hasPort("shader") ? "wired" : ""}" data-port="shader" data-dir="in" style="color:${PORT_COLORS.shader}"></div>
-              <span>MC 3D 着色器</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("shader") ? "已挂载" : "自动"}</span>
             </div>
           </div>
           <div class="field-row" style="margin-bottom:6px;">
@@ -534,11 +523,6 @@ export class GraphCanvas {
               <div class="port-dot left ${trCount ? "wired" : ""}" data-port="trait" data-dir="in" style="color:${PORT_COLORS.trait}"></div>
               <span>动态修饰 (${trCount})</span>
               <span style="color:var(--p-vfx)">输出至预览</span>
-            </div>
-            <div class="gn-ports-row">
-              <div class="port-dot diamond left ${hasPort("shader") ? "wired" : ""}" data-port="shader" data-dir="in" style="color:${PORT_COLORS.shader}"></div>
-              <span>MC 3D 着色器</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("shader") ? "已挂载" : "自动"}</span>
             </div>
           </div>
           <canvas class="mini-body-canvas" width="128" height="128"></canvas>
@@ -606,11 +590,6 @@ export class GraphCanvas {
               <div class="port-dot left ${trCount ? "wired" : ""}" data-port="trait" data-dir="in" style="color:${PORT_COLORS.trait}"></div>
               <span>动态修饰 (${trCount})</span>
               <span style="color:var(--p-vfx)">输出至预览</span>
-            </div>
-            <div class="gn-ports-row">
-              <div class="port-dot diamond left ${hasPort("shader") ? "wired" : ""}" data-port="shader" data-dir="in" style="color:${PORT_COLORS.shader}"></div>
-              <span>MC 3D 着色器</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("shader") ? "已挂载" : "自动"}</span>
             </div>
           </div>
           <div class="field-row">
@@ -704,11 +683,6 @@ export class GraphCanvas {
               <span>动态修饰 (${trCount})</span>
               <span style="color:var(--p-vfx)">输出至预览</span>
             </div>
-            <div class="gn-ports-row">
-              <div class="port-dot diamond left ${hasPort("shader") ? "wired" : ""}" data-port="shader" data-dir="in" style="color:${PORT_COLORS.shader}"></div>
-              <span>MC 3D 着色器</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("shader") ? "已挂载" : "自动"}</span>
-            </div>
           </div>
           <div class="field-row">
             <div class="field-top"><span>光束宽度</span><span data-pval="width">${Math.round(d.width ?? 14)}px</span></div>
@@ -769,11 +743,6 @@ export class GraphCanvas {
               <div class="port-dot left ${trCount ? "wired" : ""}" data-port="trait" data-dir="in" style="color:${PORT_COLORS.trait}"></div>
               <span>动态修饰 (${trCount})</span>
               <span style="color:var(--p-vfx)">前后景循环</span>
-            </div>
-            <div class="gn-ports-row">
-              <div class="port-dot diamond left ${hasPort("shader") ? "wired" : ""}" data-port="shader" data-dir="in" style="color:${PORT_COLORS.shader}"></div>
-              <span>MC 3D 着色器</span>
-              <span class="mono-sm" style="color:var(--text-dim)">${hasPort("shader") ? "已挂载" : "自动"}</span>
             </div>
           </div>
           <div class="field-row">
@@ -836,83 +805,6 @@ export class GraphCanvas {
             else pv.textContent = `${Math.round(v)}`;
           }
           this.store.emit("param", node.id);
-        });
-      });
-    } else if (node.type === "mc_shader" || node.type === "mc_postfx") {
-      const isShader = node.type === "mc_shader";
-      const assetId = node.data?.assetId || (isShader ? "mc_energy_mesh" : "mc_bloom");
-      const def = reg.get(node.type, assetId);
-      if (!node.data.params) node.data.params = {};
-      const params = node.data.params;
-      const paramRows = [];
-      if (def?.params) {
-        for (const [k, spec] of Object.entries(def.params)) {
-          const val = params[k] !== undefined ? params[k] : spec.value;
-          if (spec.type === "select") {
-            const optsHtml = (spec.options || []).map(o =>
-              `<option value="${o.value}" ${val === o.value ? "selected" : ""}>${o.label}</option>`
-            ).join("");
-            paramRows.push(`
-              <div class="field-row">
-                <div class="field-top"><span>${spec.label}</span></div>
-                <select class="gn-select" data-mck="${k}">${optsHtml}</select>
-              </div>
-            `);
-          } else {
-            const step = spec.step ?? 0.05;
-            const disp = step >= 1 ? Math.round(val) : Number(val).toFixed(step < 0.1 ? 2 : 1);
-            paramRows.push(`
-              <div class="field-row">
-                <div class="field-top"><span>${spec.label}</span><span data-mcval="${k}">${disp}</span></div>
-                <input type="range" data-mck="${k}" min="${spec.min}" max="${spec.max}" step="${step}" value="${val}" />
-              </div>
-            `);
-          }
-        }
-      }
-      const badgeColor = isShader ? "#e5b567" : "#eb6f92";
-      const kindLabel = isShader ? "MC 3D 着色器" : "MC 后处理";
-      const isShaderWired = isShader && this.store.wires.some(w => w.from === node.id);
-      const outRow = isShader
-        ? `<div class="gn-ports-row">
-             <span class="mono-sm" style="color:var(--text-dim)">${def?.tag || "3D"}</span>
-             <span style="margin-left:auto;color:${badgeColor}">输出至形态</span>
-             <div class="port-dot diamond right ${isShaderWired ? "wired" : ""}" data-port="shader" data-dir="out" style="color:${PORT_COLORS.shader}"></div>
-           </div>`
-        : `<div class="gn-ports-row">
-             <span class="mono-sm" style="color:${badgeColor}">${def?.tag || "后处理"}</span>
-             <span style="margin-left:auto;color:var(--text-dim)">场景级自动生效</span>
-           </div>`;
-
-      el.innerHTML = `
-        <div class="gn-head">
-          <div class="gn-title"><span>${def?.name || assetId}</span><span class="gn-kind" style="color:${badgeColor}">${kindLabel}</span></div>
-          ${acts}
-        </div>
-        <div class="gn-body">
-          <div class="curve-ports-grid" style="padding:2px 0 6px;">${outRow}</div>
-          <div class="gn-desc" style="font-size:10.5px;color:var(--text-dim);margin-bottom:6px;line-height:1.35;">${def?.description || ""}</div>
-          ${paramRows.join("")}
-        </div>
-      `;
-      el.querySelectorAll("select[data-mck]").forEach(sel => {
-        sel.addEventListener("pointerdown", e => e.stopPropagation());
-        sel.addEventListener("change", e => {
-          this.store.pushHistory();
-          params[e.target.dataset.mck] = e.target.value;
-          this.store.emit("mc3d_param", node.id);
-        });
-      });
-      el.querySelectorAll("input[type='range'][data-mck]").forEach(inp => {
-        inp.addEventListener("pointerdown", e => { e.stopPropagation(); this.store.pushHistory(); });
-        inp.addEventListener("input", e => {
-          const k = e.target.dataset.mck;
-          const v = parseFloat(e.target.value);
-          params[k] = v;
-          const step = def?.params?.[k]?.step ?? 0.05;
-          const pv = el.querySelector(`[data-mcval="${k}"]`);
-          if (pv) pv.textContent = step >= 1 ? String(Math.round(v)) : v.toFixed(step < 0.1 ? 2 : 1);
-          this.store.emit("mc3d_param", node.id);
         });
       });
     }

@@ -157,7 +157,6 @@ function renderResult(box, data) {
 async function openDialog() {
   const file = getActiveFile();
   if (!file) { toast("先打开一个特效文件"); return; }
-  if (file.pipeline === "mc3d") { toast("这是我的世界 3D 特效，不支持导出到 2D 引擎"); return; }
   const saved = loadSaved();
   const root = buildDialog(file, saved);
   document.body.appendChild(root);

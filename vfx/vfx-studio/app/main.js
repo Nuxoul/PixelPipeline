@@ -6,7 +6,7 @@ import { renderClip, renderClipFrame } from "../sdk/core/pipeline.js";
 import { bakeClipAudio } from "../sdk/audio/clip-audio.js";
 import { SR } from "../sdk/audio/dsp_core.js";
 import { clamp } from "../sdk/core/math.js";
-import { createVfxFile, migrateFromVfxGraph } from "../sdk/core/vfx-file.js";
+import { createVfxFile, migrateFromVfxGraph, dropRemovedMcParts } from "../sdk/core/vfx-file.js";
 
 import { ProjectFS } from "./project-fs.js";
 import { TabManager } from "./tabs.js";
@@ -176,11 +176,7 @@ function rebakeActiveFile(sync = false) {
   if (!tab) return;
   const store = tab.store;
   const compiled = compileFile(store.file, registry);
-  stagePanel?.refreshMc3dScene(registry, getRuntime("__file_stage__")?.render || null);
-  bakeRuntimeKey("__file_stage__", compiled, {
-    sync,
-    onDone: rt => stagePanel?.refreshMc3dScene(registry, rt?.render || null)
-  });
+  bakeRuntimeKey("__file_stage__", compiled, { sync });
   for (const n of store.nodes) {
     if (n.type === "ribbon" || n.type === "curve") {
       bakeRuntimeKey(n.id, compileStandaloneCurveNode(store.graph, n), { sync });
@@ -209,6 +205,9 @@ const fsClient = new ProjectFS({
 
 const tabs = new TabManager({
   createStore(fileObj) {
+    // PixelPipeline: Minecraft 3D shader / post-process nodes were removed; old files lose them on open
+    const droppedMc = dropRemovedMcParts(fileObj);
+    if (droppedMc) showToast(`已去掉 ${droppedMc} 个我的世界 3D 节点（这个功能已删除，保存后文件里也会去掉）`);
     return new GraphStore(fileObj, (reason) => {
       const tab = tabs.activeTab;
       if (!tab || tab.store.file !== fileObj) return;
@@ -220,9 +219,7 @@ const tabs = new TabManager({
       if (reason === "graph" || reason === "wires") {
         canvas.rebuildNodes();
       }
-      if (reason === "mc3d_param") {
-        stagePanel.refreshMc3dScene(registry, getRuntime("__file_stage__")?.render || null);
-      } else if (reason !== "move") {
+      if (reason !== "move") {
         rebakeActiveFile(reason === "param");
         stagePanel.syncMeta();
       }
@@ -479,7 +476,7 @@ const modal = new CurveEditorModal(null, {
   onLayerChanged: (_pid, full) => {
     const tab = tabs.activeTab;
     if (!tab) return;
-    if (!full && (tab.store.file.pipeline === "pixel" || tab.store.file.pipeline === "mc3d")) {
+    if (!full && tab.store.file.pipeline === "pixel") {
       // Fast single-frame preview during handle drag
       const rt = getRuntime("__file_stage__");
       if (rt?.render) {
@@ -522,7 +519,6 @@ const stagePanel = new StagePanel({
     },
     onPlayAudio: () => auditionCurrentFile(),
     onToast: msg => showToast(msg),
-    onExportMc3d: () => exportCurrentMc3d(),
     onExportPng: () => exportCurrentPng(),
     onExportWav: () => exportCurrentWav(),
     onExportMp4: () => exportCurrentMp4()
@@ -938,23 +934,6 @@ function exportCurrentPng() {
   }, "image/png");
 }
 
-async function exportCurrentMc3d() {
-  const tab = tabs.activeTab;
-  if (!tab) return;
-  const btn = document.getElementById("sp-btn-mc3d");
-  if (btn) { btn.disabled = true; btn.textContent = "导出 MC 3D 中..."; }
-  try {
-    const res = await fsClient.exportMc3d(tab.store.file, { namespace: "pixvfx" });
-    const chk = res.validation?.checks || {};
-    const status = res.ok ? "校验通过" : `校验警告(${res.validation?.errors?.length || 0})`;
-    showToast(`已导出 MC 3D RP+BP → ${res.relOutDir}（${status} · ${chk.glslFilesChecked || 0} 着色器）`);
-  } catch (err) {
-    showToast(`导出 MC 3D 失败：${err.message}`);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "导出 MC 3D (RP+BP)"; }
-  }
-}
-
 function tidyActiveGraph() {
   const s = tabs.activeTab?.store;
   if (!s) return;
@@ -1034,12 +1013,13 @@ fileImp.addEventListener("change", async () => {
   try {
     const raw = JSON.parse(await f.text());
     const vfxObj = raw.format === "vfx-file/1" ? raw : migrateFromVfxGraph(raw);
+    const droppedMc = dropRemovedMcParts(vfxObj); // PixelPipeline: Minecraft 3D nodes were removed
     const safe = (vfxObj.name || "导入特效").replace(/[\\/:*?"<>|]/g, "_");
     const relPath = `${safe}.vfx.json`;
     await fsClient.writeFile(relPath, vfxObj);
     await refreshTree();
     tabs.openTab(relPath, vfxObj);
-    showToast(`已导入至 ${relPath}`);
+    showToast(droppedMc ? `已导入至 ${relPath}（去掉了 ${droppedMc} 个我的世界 3D 节点）` : `已导入至 ${relPath}`);
   } catch (err) {
     showToast(`导入失败：${err.message}`);
   }
@@ -1161,7 +1141,7 @@ function loop(now) {
         rt.acc %= step;
         const nextF = (rt.frame + 1) % rt.render.frameCount;
         rt.frame = nextF;
-        if (key === "__file_stage__" && nextF === 0 && rt.baked && (tabs.activeTab?.store.file.pipeline === "pixel" || tabs.activeTab?.store.file.pipeline === "mc3d")) {
+        if (key === "__file_stage__" && nextF === 0 && rt.baked && tabs.activeTab?.store.file.pipeline === "pixel") {
           playStereoBuffer(rt.baked.wetL, rt.baked.wetR);
         }
       }
@@ -1180,6 +1160,5 @@ requestAnimationFrame(loop);
 
 window.__vfxStudio = {
   fsClient, tabs, sidebar, canvas, stagePanel,
-  get stage3d() { return stagePanel.stage3d; },
   modal, genPopover, aiConfigModal, registry, runtimes
 };

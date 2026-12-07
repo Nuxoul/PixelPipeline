@@ -87,7 +87,6 @@ let failed = 0;
 for (const f of files) {
   try {
     const file = JSON.parse(fs.readFileSync(f, "utf8"));
-    if (file.pipeline === "mc3d") { report.push({ file: path.basename(f), skipped: "mc3d" }); continue; }
     const dest = files.length > 1 ? path.join(outDir, path.basename(f).replace(/\.vfx\.json$|\.json$/, "")) : outDir;
     const exportName = String(flags.name && files.length === 1 ? flags.name : path.basename(f).replace(/\.vfx\.json$|\.json$/, ""));
     const r = runEngineExport({ file, registry, options: { ...options, exportName }, outDir: dest });

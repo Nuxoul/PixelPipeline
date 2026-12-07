@@ -10,11 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { validateVfxFile } from "./sdk/core/vfx-file.js";
+import { validateVfxFile, dropRemovedMcParts } from "./sdk/core/vfx-file.js";
 import { findFfmpegExecutable } from "./sdk/cli/doctor.mjs";
 import { PIPELINE_MODES } from "./sdk/core/categories.js";
 import { createRegistry } from "./sdk/assets/registry.js";
-import { exportVfxToMc3d } from "./sdk/mc3d/exporter.js";
 import { handlePixelPipelineApi } from "./pp-routes.mjs"; // PixelPipeline
 import {
   readAiConfig,
@@ -36,7 +35,6 @@ const PROJECTS_DIR = path.join(DIR, "projects");
 const TEMPLATES_DIR = path.join(DIR, "sdk", "templates");
 const PORT = Number(process.env.PORT || 4180);
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const SHOW_MC = process.env.VFX_SHOW_MC === "1"; // PixelPipeline: Minecraft templates hidden by default
 
 function pathsEqual(a, b) {
   return IS_WIN ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -282,7 +280,6 @@ function listTemplates() {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, fname), "utf8"));
       if (data.pipeline && !PIPELINE_MODES.includes(data.pipeline)) continue;
-      if (data.pipeline === "mc3d" && !SHOW_MC) continue; // PixelPipeline
       out.push({
         id: fname.replace(/\.vfx\.json$/, ""),
         fileName: fname,
@@ -341,6 +338,7 @@ async function handleApi(req, res, urlObj) {
       const { full, rel: cleanRel } = resolveProjectPath(rel, { requireVfxExt: true });
       const body = await readJsonBody(req);
       const fileObj = body?.data && body.data.format ? body.data : body;
+      dropRemovedMcParts(fileObj); // PixelPipeline: Minecraft 3D nodes were removed
       const check = validateVfxFile(fileObj);
       if (!check.ok) {
         return sendJson(res, 400, { ok: false, error: "Validation failed", errors: check.errors });
@@ -602,43 +600,6 @@ async function handleApi(req, res, urlObj) {
       });
       res.end(mp4Buf);
       return;
-    }
-
-    if (pathname === "/api/export/mc3d" && method === "POST") {
-      const body = await readJsonBody(req);
-      const fileObj = body?.file;
-      if (!fileObj || typeof fileObj !== "object") {
-        return sendJson(res, 400, { ok: false, error: "缺少待导出的特效工程数据" });
-      }
-      const ns = String(body?.namespace || "pixvfx").toLowerCase().replace(/[^a-z0-9_]+/g, "_") || "pixvfx";
-      const slug = String(body?.outSubdir || fileObj.id || fileObj.name || "mc3d_vfx")
-        .toLowerCase()
-        .replace(/[^a-z0-9_]+/g, "_")
-        .replace(/^_+|_+$/g, "") || "mc3d_vfx";
-      const exportsRoot = path.resolve(PROJECTS_DIR, "_mc3d_exports");
-      const outDir = path.resolve(exportsRoot, slug);
-      if (!isSubPath(exportsRoot, outDir)) {
-        return sendJson(res, 400, { ok: false, error: "非法导出路径" });
-      }
-      const srvRegistry = await buildServerRegistry();
-      const res3d = exportVfxToMc3d([fileObj], srvRegistry, { outDir, namespace: ns, includeManifests: true });
-      const relOutDir = path.relative(DIR, outDir).replace(/\\/g, "/");
-      return sendJson(res, 200, {
-        ok: res3d.ok,
-        outDir: res3d.outDir,
-        relOutDir,
-        namespace: res3d.namespace,
-        pkgName: res3d.pkgName,
-        effects: res3d.effects.map(e => ({
-          slug: e.slug,
-          entityId: e.entityId,
-          shaderKind: e.shaderKind,
-          meshMode: e.meshMode,
-          postName: e.postName,
-          soundName: e.soundName
-        })),
-        validation: res3d.validation
-      });
     }
 
     if (pathname === "/api/generate/handoff" && method === "POST") {

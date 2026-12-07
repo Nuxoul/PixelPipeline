@@ -1,7 +1,9 @@
 # Anormal VFX Pix — 白模四层可组合像素特效引擎与 AI 锻造工作室
 
 **零外部依赖、纯 ES Module** 的程序化像素游戏特效（Pixel VFX）与同步程序化音效（DSP SFX）创作系统。  
-采用**「色板 → 元素粒子 → 动态修饰 → 形态对象」**正交四层白模架构，内置可视化节点编排器 **VFX Studio**、多曲线/可旋转椭圆分镜画板、AI 文生特效管道、Agent Skill 以及 **Minecraft（NetEase / 基岩版）2D/3D 导出与 WebGL1 实时预览管线**。
+采用**「色板 → 元素粒子 → 动态修饰 → 形态对象」**正交四层白模架构，内置可视化节点编排器 **VFX Studio**、多曲线/可旋转椭圆分镜画板、AI 文生特效管道、Agent Skill 以及 **Minecraft（NetEase / 基岩版）2D 翻转书粒子导出**。
+
+> PixelPipeline 版：上游的我的世界 3D 着色器、5-Pass 深度后处理、`3D MC` 预览和 `vfx.mjs mc3d` 已删除，只保留 2D 翻转书导出（`vfx.mjs mc`）。
 
 ---
 
@@ -11,9 +13,8 @@
   - 在「AI 配置 → 本机 CLI → Codex」中新增可选的 **Codex HTTP/SSE 自定义 provider** 配置项，调用 `codex exec` 时以单次 `-c model_providers.<id>.supports_websockets=false` 覆写为 HTTP/SSE（不修改本机 `~/.codex/config.toml`），解决自定义 WebSocket provider 断流重连导致 35s 连通测试超时的问题，并在超时日志命中流断开时给出针对性排查指引。
 - **打破 AI 生成黑盒（实时详情抽屉、手动出代码、思考草稿接续）**：
   - 文生特效弹窗与多曲线画板支持随时展开 **「详情 ▾」** 实时查看思考过程、生成代码与阶段日志；思考阶段可随时点击 **「立即出代码」** 跳过剩余思考直出代码；中断或失败后自动保留可微调的思考方案并支持 **「基于已思考继续生成」**；自动识别 `~/.claude/settings.json` 中的第三方 Anthropic 兼容端点走流式直连。
-- **Minecraft 2D/3D 桥接与 5-Pass 深度后处理管线（PR #1 · Contributed by [@Moki-fit](https://github.com/Moki-fit)）**：
-  - 新增 `vfx.mjs mc`（2D 翻转书粒子条带图集 + `particle.json` + WAV + `sound_definitions` 增量合并）与 `vfx.mjs mc3d`（参数化 `poly_mesh` + ES100/ES300 GLSL + 5-Pass 深度后处理 + Python 2.7 ModSDK 运行时 + 静态校验器）。
-  - VFX Studio 右侧舞台默认保持 **2D 像素** 预览，支持一键切换（打开 `mc3d` 模板自动切换）至 **3D MC** WebGL1 实时体素场景，内置 6 种 MC 3D 着色器节点、6 种深度后处理节点与 3 套 MC 3D 模板，并在无 WebGL1 环境下自动回退 2D。
+- **Minecraft 2D 桥接（PR #1 · Contributed by [@Moki-fit](https://github.com/Moki-fit)）**：
+  - 新增 `vfx.mjs mc`（2D 翻转书粒子条带图集 + `particle.json` + WAV + `sound_definitions` 增量合并）。
 - **统一 AI 通道配置与流式生成加固**：
   - 顶部常驻「AI 配置」弹窗，支持 **本机 CLI**（自动扫描 `claude` / `codex` / `gemini`）、**OpenAI 兼容 API** 与 **Anthropic 兼容 Messages API**，内置一键「测试连通性」。
   - 全面升级为 SSE 流式传输 + 实时阶段进度显示 + 截断自动续写 + **5 帧沙箱视觉质量门禁** + 全链路一键「取消」。
@@ -32,12 +33,6 @@
 | :---: | :---: | :---: |
 | ![Celestial Sword Array](docs/assets/celestial_sword_array.gif) | ![Heavenly Thunder Dragon](docs/assets/heavenly_thunder_dragon.gif) | ![Singularity Eclipse](docs/assets/singularity_eclipse.gif) |
 
-### Minecraft 3D 网格与 5-Pass 深度后处理（WebGL1 实时渲染 · by [@Moki-fit](https://github.com/Moki-fit)）
-
-| 3D 炽焰斩击 (MC Molten Slash) | 3D 水墨流金月刃 (MC Ink & Gold Crescent) | 3D 六边形晶盾与光束 (MC Hex Aegis & Beam) |
-| :---: | :---: | :---: |
-| ![MC 3D Molten Slash](docs/assets/mc3d_molten_slash.gif) | ![MC 3D Ink Gold Crescent](docs/assets/mc3d_ink_gold_crescent.gif) | ![MC 3D Hex Aegis Beam](docs/assets/mc3d_hex_aegis_beam.gif) |
-
 ### 经典像素特效样例
 
 | 次元斩击 (Dimensional Slash) | 虚空黑洞 (Black Hole) | 仙侠万剑阵 (Xianxia Sword Array) |
@@ -45,10 +40,6 @@
 | ![Dimensional Slash](docs/assets/dimensional_slash.gif) | ![Black Hole](docs/assets/black_hole.gif) | ![Xianxia Sword Array](docs/assets/xianxia_sword_array.gif) |
 
 ### VFX Studio 可视化工作室
-
-**3D MC 着色器与 5-Pass 深度后处理实时编排**（默认 2D 像素视图，支持一键切换 `3D MC` 实时体素舞台并导出完整 RP + BP）：
-
-![VFX Studio 3D MC Preview](docs/assets/studio_mc3d_preview.png)
 
 **三栏节点编排与 2D 实时舞台预览**（支持纯特效 / 角色锚点预览、白模视图、序列帧与透明高清 MP4/PNG/WAV 一键导出）：
 
@@ -82,8 +73,8 @@
    - 所有生成代码均经静态安全扫描 + 独立 Node `worker_threads` **5 帧沙箱视觉质量门禁**实跑验收，通过后零刷新热加载至节点库与画布。
 4. **遥测驱动三层程序化音效 (DSP)**
    - 由视觉渲染帧自动输出 `impact / energy / headX / headY` 遥测曲线，实时烘焙 44.1kHz 立体声 WAV 音效，并在导出透明高清 MP4 时自动封装音画同步轨道。
-5. **Minecraft（NetEase / 基岩版）2D & 3D 导出桥接**
-   - 支持离线导出 2D 翻转书粒子（`vfx.mjs mc`）与 3D 参数化网格 + ES100/ES300 GLSL + 5-Pass 深度后处理 + Python 2.7 ModSDK 运行时（`vfx.mjs mc3d`），并在 Studio 内提供 `3D MC` 实时 WebGL1 预览切换。
+5. **Minecraft（NetEase / 基岩版）2D 导出桥接**
+   - 支持离线导出 2D 翻转书粒子（`vfx.mjs mc`）。
 
 ---
 
@@ -145,7 +136,7 @@ node vfx-studio/sdk/cli/vfx.mjs validate --all
 
 ### 导出到我的世界（NetEase / 基岩版）
 
-支持将任意 `.vfx.json` 离线导出为资源包可直接加载的 **2D 翻转书粒子**（垂直条带图集 + `particles/*.particle.json` + WAV 音效 + `sound_definitions` 增量合并），以及 **3D 参数化网格 + ES100/ES300 GLSL + 5-Pass 深度后处理（RP + BP）**：
+支持将任意 `.vfx.json` 离线导出为资源包可直接加载的 **2D 翻转书粒子**（垂直条带图集 + `particles/*.particle.json` + WAV 音效 + `sound_definitions` 增量合并）：
 
 ```bash
 # 1. 导出单个 2D 翻转书粒子 → 暂存目录
@@ -153,12 +144,9 @@ node vfx-studio/sdk/cli/vfx.mjs mc vfx-studio/sdk/templates/projectile_fireball.
 
 # 2. 批量导出模板（附带逐帧单图 --split，供 Mesh / UI 使用）
 node vfx-studio/sdk/cli/vfx.mjs mc vfx-studio/sdk/templates out/mc --ns pixvfx --frame 64 --split
-
-# 3. 导出单个 3D 特效包（含 RP + BP + 自动 ES100/材质/Python 静态校验）
-node vfx-studio/sdk/cli/vfx.mjs mc3d vfx-studio/sdk/templates/mc3d_molten_slash.vfx.json out/mc3d --ns pixvfx
 ```
 
-完整参数（`--pack`、`--anchor`、`--size`、`--fps`、`--material`、`--max-frame`）与 3D 着色器/后处理架构详见 [vfx-studio/docs/minecraft-bridge.md](vfx-studio/docs/minecraft-bridge.md)。
+完整参数（`--pack`、`--anchor`、`--size`、`--fps`、`--material`、`--max-frame`）详见 [vfx-studio/docs/minecraft-bridge.md](vfx-studio/docs/minecraft-bridge.md)。
 
 更多版本迭代与 Bug 修复记录见 [CHANGELOG.md](CHANGELOG.md)。
 

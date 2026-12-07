@@ -49,7 +49,6 @@ export async function loadStudioRegistry(projectsDir) {
  */
 export function runEngineExport({ file, registry, options = {}, outDir }) {
   if (!file || typeof file !== "object") throw new Error("缺少特效数据");
-  if (file.pipeline === "mc3d") throw new Error("这是我的世界 3D 特效（mc3d），2D 引擎导出不支持");
   const project = compileFile(file, registry);
   if (!project.layers?.length) throw new Error("特效里没有可渲染的图层");
   const render = renderClip(project, registry);

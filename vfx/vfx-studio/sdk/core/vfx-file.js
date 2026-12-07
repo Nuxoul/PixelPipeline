@@ -2,9 +2,7 @@
  * .vfx.json file format helpers: create, validate, and legacy migration.
  * Pure Pixel VFX node-graph contract shared by Studio App, server.mjs, and CLI.
  */
-import { ELEMENT_IDS, PIPELINE_MODES, PIXEL_NODE_TYPES } from "./categories.js";
-import mcShaders from "../assets/mc-shaders/index.js";
-import mcPostFx from "../assets/mc-postfx/index.js";
+import { ELEMENT_IDS, PIPELINE_MODES, PIXEL_NODE_TYPES, REMOVED_NODE_TYPES } from "./categories.js";
 
 export const VFX_FILE_FORMAT = "vfx-file/1";
 
@@ -135,34 +133,6 @@ export function makeDefaultEmitterNode(id = "n_emit_1", x = 340, y = 120, name =
   };
 }
 
-export function makeDefaultMcShaderNode(id = "n_shader_1", assetId = "mc_energy_mesh", x = 140, y = 340) {
-  const def = mcShaders.find(s => s.id === assetId) || mcShaders[0];
-  const params = {};
-  if (def?.params) for (const [k, s] of Object.entries(def.params)) params[k] = s.value;
-  return {
-    id,
-    type: "mc_shader",
-    x,
-    y,
-    bypass: false,
-    data: { assetId: def.id, params }
-  };
-}
-
-export function makeDefaultMcPostFxNode(id = "n_post_1", assetId = "mc_bloom", x = 640, y = 120) {
-  const def = mcPostFx.find(p => p.id === assetId) || mcPostFx[0];
-  const params = {};
-  if (def?.params) for (const [k, s] of Object.entries(def.params)) params[k] = s.value;
-  return {
-    id,
-    type: "mc_postfx",
-    x,
-    y,
-    bypass: false,
-    data: { assetId: def.id, params }
-  };
-}
-
 export function createVfxFile(presetOrOpts = "curve", maybeOpts = {}) {
   const opts = typeof presetOrOpts === "object" && presetOrOpts !== null ? presetOrOpts : maybeOpts;
   const preset = typeof presetOrOpts === "string" ? presetOrOpts : (opts.preset || "curve");
@@ -177,58 +147,6 @@ export function createVfxFile(presetOrOpts = "curve", maybeOpts = {}) {
     defaultGraph = structuredClone(opts.graph);
   } else if (preset === "blank") {
     defaultGraph = { nodes: [], wires: [] };
-  } else if (preset === "mc3d_slash") {
-    defaultPipeline = "mc3d";
-    defaultAnchor = "weapon";
-    defaultGraph = {
-      nodes: [
-        { id: "n_tex_1", type: "texture", x: 70, y: 60, data: { assetId: "flame_ribbon" } },
-        { id: "n_pal_1", type: "palette", x: 70, y: 200, data: { assetId: "elem_fire" } },
-        makeDefaultMcShaderNode("n_sh_1", "mc_energy_mesh", 70, 340),
-        makeDefaultRibbonNode("n_rib_1", 370, 130, "3D 熔火裂空斩"),
-        makeDefaultMcPostFxNode("n_pp_1", "mc_bloom", 690, 60),
-        makeDefaultMcPostFxNode("n_pp_2", "mc_depth_light", 690, 250)
-      ],
-      wires: [
-        { id: "w_1", from: "n_tex_1", to: "n_rib_1", port: "texture" },
-        { id: "w_2", from: "n_pal_1", to: "n_rib_1", port: "palette" },
-        { id: "w_3", from: "n_sh_1", to: "n_rib_1", port: "shader" }
-      ]
-    };
-  } else if (preset === "mc3d_ink") {
-    defaultPipeline = "mc3d";
-    defaultAnchor = "weapon";
-    defaultGraph = {
-      nodes: [
-        { id: "n_tex_1", type: "texture", x: 70, y: 60, data: { assetId: "ink_brush" } },
-        { id: "n_pal_1", type: "palette", x: 70, y: 200, data: { assetId: "ink" } },
-        makeDefaultMcShaderNode("n_sh_1", "mc_ink_gold", 70, 340),
-        makeDefaultRibbonNode("n_rib_1", 370, 130, "3D 墨刃流金"),
-        makeDefaultMcPostFxNode("n_pp_1", "mc_bloom", 690, 80)
-      ],
-      wires: [
-        { id: "w_1", from: "n_tex_1", to: "n_rib_1", port: "texture" },
-        { id: "w_2", from: "n_pal_1", to: "n_rib_1", port: "palette" },
-        { id: "w_3", from: "n_sh_1", to: "n_rib_1", port: "shader" }
-      ]
-    };
-  } else if (preset === "mc3d_beam") {
-    defaultPipeline = "mc3d";
-    defaultAnchor = "caster_to_target";
-    defaultPlayback = "travel";
-    defaultGraph = {
-      nodes: [
-        { id: "n_pal_1", type: "palette", x: 70, y: 120, data: { assetId: "elem_holy" } },
-        makeDefaultMcShaderNode("n_sh_1", "mc_energy_mesh", 70, 270),
-        makeDefaultBeamNode("n_beam_1", 370, 110, "3D 圣辉裁决光束"),
-        makeDefaultMcPostFxNode("n_pp_1", "mc_bloom", 690, 60),
-        makeDefaultMcPostFxNode("n_pp_2", "mc_depth_light", 690, 250)
-      ],
-      wires: [
-        { id: "w_1", from: "n_pal_1", to: "n_beam_1", port: "palette" },
-        { id: "w_2", from: "n_sh_1", to: "n_beam_1", port: "shader" }
-      ]
-    };
   } else if (preset === "projectile") {
     defaultAnchor = "caster_to_target";
     defaultPlayback = "travel";
@@ -340,7 +258,9 @@ export function validateVfxFile(obj, registry = null) {
   if (typeof obj.name !== "string" || !obj.name.trim()) {
     errors.push("name 必须为非空字符串");
   }
-  if (obj.pipeline && !PIPELINE_MODES.includes(obj.pipeline)) {
+  if (obj.pipeline === "mc3d") {
+    warnings.push(`pipeline "mc3d"（我的世界 3D）已删除，打开时按 pixel 处理`);
+  } else if (obj.pipeline && !PIPELINE_MODES.includes(obj.pipeline)) {
     errors.push(`仅支持 ${PIPELINE_MODES.join(" / ")} 管线，当前为 "${obj.pipeline}"`);
   }
   if (!Array.isArray(obj.elements)) {
@@ -371,10 +291,14 @@ export function validateVfxFile(obj, registry = null) {
       }
       if (ids.has(n.id)) errors.push(`重复节点 id: "${n.id}"`);
       ids.add(n.id);
+      if (REMOVED_NODE_TYPES.has(n.type)) {
+        warnings.push(`节点 "${n.id}" 是已删除的我的世界 3D 节点（${n.type}），打开时会去掉`);
+        continue;
+      }
       if (!PIXEL_NODE_TYPES.has(n.type)) {
         errors.push(`节点 "${n.id}" 类型 "${n.type}" 不受支持`);
       }
-      if (registry && ["texture", "body", "trait", "element", "palette", "mc_shader", "mc_postfx"].includes(n.type)) {
+      if (registry && ["texture", "body", "trait", "element", "palette"].includes(n.type)) {
         if (!n.data?.custom && n.data?.assetId && !registry.get(n.type, n.data.assetId)) {
           errors.push(`节点 "${n.id}" 引用了不存在的 ${n.type} 资产: "${n.data.assetId}"`);
         }
@@ -387,6 +311,31 @@ export function validateVfxFile(obj, registry = null) {
     }
   }
   return { ok: errors.length === 0, errors, warnings };
+}
+
+/**
+ * PixelPipeline: the Minecraft 3D shader / post-process nodes were removed from the studio.
+ * Drops those nodes, the wires touching them and the old 3D-preview settings from a file
+ * object (in place). Returns how many nodes were dropped.
+ */
+export function dropRemovedMcParts(obj) {
+  if (!obj || typeof obj !== "object") return 0;
+  let dropped = 0;
+  const graph = obj.graph;
+  if (graph && Array.isArray(graph.nodes)) {
+    const gone = new Set(graph.nodes.filter(n => REMOVED_NODE_TYPES.has(n?.type)).map(n => n.id));
+    dropped = graph.nodes.length;
+    graph.nodes = graph.nodes.filter(n => !REMOVED_NODE_TYPES.has(n?.type));
+    dropped -= graph.nodes.length;
+    if (Array.isArray(graph.wires) && (gone.size || graph.wires.some(w => w?.port === "shader"))) {
+      graph.wires = graph.wires.filter(w => !gone.has(w?.from) && !gone.has(w?.to) && w?.port !== "shader");
+    }
+  }
+  if (obj.pipeline === "mc3d") obj.pipeline = "pixel";
+  if (obj.stage && typeof obj.stage === "object") {
+    for (const k of ["viewMode", "cameraMode", "mcEnv", "debugPass"]) delete obj.stage[k];
+  }
+  return dropped;
 }
 
 /**
