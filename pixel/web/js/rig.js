@@ -29,7 +29,8 @@ const TEMPLATES = [["walk", "走路"], ["idle", "待机（喘气）"], ["swing",
 const JOINT_NAMES = {
   cape: "披风挂的地方", torso: "腰（全身的根）", head: "脖子",
   arm_back_upper: "肩", arm_front_upper: "肩", arm_back_lower: "肘", arm_front_lower: "肘",
-  leg_back_upper: "胯", leg_front_upper: "胯", leg_back_lower: "膝盖", leg_front_lower: "膝盖"
+  leg_back_upper: "胯", leg_front_upper: "胯", leg_back_lower: "膝盖", leg_front_lower: "膝盖",
+  held: "手握着的地方"
 };
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -38,7 +39,8 @@ const BAD_MATCH = 0.5;
 const JOINT_OF = {
   head: "neck", torso: "waist", cape: "cape", grip: "hand_front",
   arm_front_upper: "shoulder_front", arm_front_lower: "elbow_front", arm_back_upper: "shoulder_back", arm_back_lower: "elbow_back",
-  leg_front_upper: "hip_front", leg_front_lower: "knee_front", leg_back_upper: "hip_back", leg_back_lower: "knee_back"
+  leg_front_upper: "hip_front", leg_front_lower: "knee_front", leg_back_upper: "hip_back", leg_back_lower: "knee_back",
+  held: "held"
 };
 const SLICE_INFO = new Map(SL.SLICE_PARTS.map((p, i) => [p.id, { ...p, v: i + 1 }]));
 const TORSO_V = SLICE_INFO.get("torso").v;
@@ -51,7 +53,8 @@ let token = 0;     // a newer render() makes older async work stop
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const partName = id => (id === "weapon" ? "武器" : id === "grip" ? "握点" : SLICE_INFO.get(id)?.name || PART_SPEC[id]?.name || id);
-const jointName = id => JOINT_NAMES[id] || "关节";
+/** (a figure in a long robe has no thighs: its lower legs are the shoes, they turn at the ankle) */
+const jointName = id => (/^leg_.*_lower$/.test(id) && S?.doc && !partList().some(p => p.id === id.replace("_lower", "_upper")) ? "脚踝" : JOINT_NAMES[id] || "关节");
 const round = (v, k = 1) => Math.round(v * k) / k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pct = v => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : "—");
@@ -185,9 +188,28 @@ async function show() {
   const my = token;
   if (!S.data.stand) return showNoStand();
   if (!S.data.rig) return showNoRig();
+  await cutAgain();
+  if (my !== token) return;
   await loadDoc();
   if (my !== token) return;
   showEditor();
+}
+
+/**
+ * The picture was cut, but the page never got as far as saving (an older version could not show figures in long robes): nothing
+ * of his is in it, so when the program cuts better now, that is used. After the first save the cut is his and stays.
+ */
+async function cutAgain() {
+  const s = S, my = token, { rig, slice, stand } = s.data;
+  if (!slice || !rig.slice || Object.keys(rig.anims || {}).length) return;
+  try {
+    const img = await loadRgba(stand.url), f = C.frameFromRegion(img.rgba, img.w, img.h), J = SL.guessJoints(f), now = SL.guessLabels(f, J), had = labelsFrom(slice.labels);
+    if (my !== token || (had.length === now.length && had.every((v, i) => v === now[i]))) return;
+    const r = await post(`/api/rig/${s.id}/slice`, {});
+    if (my !== token || !r.ok) return;
+    s.data = r;
+    toast("这个人物的部件是以前的版本切的，还没用过，已经照新的办法重新切好了", "ok");
+  } catch (err) { console.error(err); }   // the old cut can be opened too
 }
 
 const headRow = (...more) => h("div", { class: "row center" },
@@ -433,9 +455,10 @@ async function loadDoc() {
   };
   // a fresh skeleton starts with the weapon previewed on the character page
   const known = localStorage.getItem(WEAPON_LS);
-  if (!doc.weapon && !Object.keys(rig.anims || {}).length && s.data.weapons.some(w => w.id === known)) doc.weapon = known;
+  // (not when he holds something in the picture already)
+  if (!doc.weapon && !rig.parts.some(p => p.id === "held") && !Object.keys(rig.anims || {}).length && s.data.weapons.some(w => w.id === known)) doc.weapon = known;
   Object.assign(s, {
-    doc, undo: [], redo: [], live: null, cuts: new Map(), lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, pictures: new Map(), derived: new Map(), base: rig,
+    doc, undo: [], redo: [], live: null, cuts: new Map(), lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, broken: new Map(), pictures: new Map(), derived: new Map(), base: rig,
     mode: s.keep?.mode || "pose", act: s.keep?.act && s.data.actions.some(a => a.id === s.keep.act) ? s.keep.act : s.data.actions[0]?.id,
     frame: 0, sel: "arm_front_upper", hover: null, hidden: new Set(), playing: false, legsStay: true, test: 0,
     tool: "brush", brush: 1, fillBy: "part", prevOn: true, prevShown: -1, prevDirty: true, prevFrames: null,
@@ -458,6 +481,23 @@ async function loadDoc() {
 }
 
 /**
+ * A template's animation. One that fails on this figure (it should not) gives the standing figure instead: he can go on working,
+ * and a line over the editor says which actions are affected.
+ */
+function animFor(rig, template, opts) {
+  try {
+    const t = R.animationFor(rig, template, opts);
+    if (t && S.broken.delete(template)) queueMicrotask(syncNews);
+    return t;
+  } catch (err) {
+    console.error(err);
+    if (!S.broken.has(template)) { S.broken.set(template, err.message); queueMicrotask(syncNews); }
+    return { id: template, fps: 8, loop: template === "walk" || template === "idle", frames: [{ x: 0, y: 0, rot: {} }] };
+  }
+}
+function oldAnimFor(rig, template, opts) { try { return oldAnimationFor(rig, template, opts); } catch (err) { console.error(err); return null; } }
+
+/**
  * An action as the document has it. Saved frames that nobody changed by hand are dropped: the action follows its template,
  * also when the template moves differently now (S.news.fresh). Files from before `own` was saved: frames that are exactly
  * what the template, or the old template on the skeleton as it was saved, gives. Frames he made are never touched; when
@@ -465,9 +505,9 @@ async function loadDoc() {
  */
 function loadAnim(a, rig) {
   const saved = rig.anims?.[a.id], template = saved ? saved.template || null : a.template || null, opts = { weapon: weaponNow() || undefined };
-  const t = template ? R.animationFor(rigNow(), template, opts) : null, frames = saved?.frames?.length ? saved.frames : null;
+  const t = template ? animFor(rigNow(), template, opts) : null, frames = saved?.frames?.length ? saved.frames : null;
   const cut = Boolean(rig.slice), v = saved?.v || 1, behind = Boolean(t && frames && cut && v < R.TEMPLATE_VERSION);
-  const before = behind ? oldAnimationFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, opts) : null;
+  const before = behind ? oldAnimFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, opts) : null;
   const untouched = !frames || S.keep?.untouched?.includes(a.id) || (t && (saved.own === false || samePoses(frames, t.frames) || (before && saved.own === undefined && samePoses(frames, before.frames))));
   if (behind && !samePoses(frames, t.frames)) S.news[untouched ? "fresh" : "mine"].push(a.id);
   // the speed goes with the motion, unless he set his own
@@ -486,7 +526,8 @@ function samePoses(a, b) {
   return a.length === b.length && a.every((p, i) => {
     const q = b[i];
     return near(p.x, q.x) && near(p.y, q.y) && Boolean(p.weaponBehind) === Boolean(q.weaponBehind) &&
-      map(p.rot, q.rot, near) && map(p.shift || {}, q.shift || {}, (u, v) => near(u?.x, v?.x) && near(u?.y, v?.y));
+      map(p.rot, q.rot, near) && map(p.shift || {}, q.shift || {}, (u, v) => near(u?.x, v?.x) && near(u?.y, v?.y)) &&
+      map(p.bend || {}, q.bend || {}, (u, v) => near(u?.x, v?.x) && near(u?.fold, v?.fold));
   });
 }
 
@@ -570,6 +611,9 @@ function restDiff() {
 const partList = () => (S.doc.slice ? rigNow().parts : S.doc.parts);
 const gripNow = () => (S.doc.slice ? rigNow().grip : S.doc.grip);
 
+/** drawing order of a cut part: his, else the program's (a thing in the hand moves with the hand it is given to, unless he put it elsewhere) */
+const zNow = (d, p) => (p.id === "held" && (d.z.held === 1.5 || d.z.held === 8.4) ? p.z : d.z[p.id] ?? p.z);
+
 /** the document as a rig.js rig (rebuilt only when parts / grip / order changed) */
 function rigNow() {
   const d = S.doc, key = d.slice ? `${sliceKey()}|${JSON.stringify(d.z)}|${d.weaponZ}` : JSON.stringify([d.parts, d.grip, d.weaponZ]);
@@ -579,7 +623,7 @@ function rigNow() {
     S.rigRev++;
     S.rig = {
       version: 1, view: "right", slice: cut ? true : null, height: cut ? cut.height : S.base.height, weaponZ: d.weaponZ, grip: cut ? cut.grip || null : d.grip,
-      parts: cut ? cut.parts.map(p => ({ ...p, parent: p.parent || null, z: d.z[p.id] ?? p.z })) : d.parts.map(p => ({ ...p, ...S.pics.get(p.id) }))
+      parts: cut ? cut.parts.map(p => ({ ...p, parent: p.parent || null, z: zNow(d, p) })) : d.parts.map(p => ({ ...p, ...S.pics.get(p.id) }))
     };
     S.rest = R.restInfo(S.rig);
     S.reach = new Map();
@@ -608,7 +652,7 @@ const snapOpts = () => ({ snap: true, aim: weaponNow()?.aim ?? -45 });
  * Standing (the first frame of 待机): new frames start from it. With a cut the body is exactly the standing picture,
  * so the weapon isn't given: 待机 with a weapon bends the near arm.
  */
-const standPose = () => clone(R.animationFor(rigNow(), "idle", { weapon: (!S.doc.slice && weaponNow()) || undefined }).frames[0]);
+const standPose = () => clone(animFor(rigNow(), "idle", { weapon: (!S.doc.slice && weaponNow()) || undefined }).frames[0]);
 
 /** the frames of an action: its own, or the template's (made again when joints / weapon changed) */
 function framesOf(act = S.act) {
@@ -618,7 +662,7 @@ function framesOf(act = S.act) {
   const key = `${S.rigRev}|${S.doc.weapon}|${a.template}`;
   const have = S.derived.get(act);
   if (have?.key === key) return have.frames;
-  const t = a.template && R.animationFor(S.rig, a.template, { weapon: weaponNow() || undefined });
+  const t = a.template && animFor(S.rig, a.template, { weapon: weaponNow() || undefined });
   const frames = t ? t.frames : [standPose()];
   S.derived.set(act, { key, frames });
   return frames;
@@ -1054,10 +1098,15 @@ const actionNames = ids => ids.map(k => `「${S.data.actions.find(a => a.id === 
 /** a line over the editor: the templates move differently now / what is baked is older than the skeleton */
 function syncNews() {
   if (!U) return;
-  const { fresh, mine, stale } = S.news, show = fresh.length || mine.length || stale.length;
+  const { fresh, mine, stale } = S.news, bad = S.data.actions.filter(a => S.broken.has(S.doc.anims[a.id]?.template) && !S.doc.anims[a.id].frames).map(a => a.id), show = fresh.length || mine.length || stale.length || bad.length;
   U.news.classList.toggle("hidden", !show);
   if (!show) { U.news.replaceChildren(); return; }
   const btn = (act, cls, text, onclick) => h("button", { class: `btn sm ${cls}`, "data-act": act, onclick }, text);
+  if (bad.length) {
+    U.news.replaceChildren(h("div", { class: "callout warn rig-notice", "data-notice": "broken" }, icon("warn", 15),
+      h("span", { class: "grow" }, h("b", {}, `${actionNames(bad)}的动作模板在这个人物上出错了`), "，先用站着的样子代替。别的都能照常用；可以自己摆姿势，或者到「分部件」里看看是不是哪块分错了。")));
+    return;
+  }
   U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": fresh.length || mine.length ? "templates" : "stale" }, icon("info", 15),
     h("span", { class: "grow" },
       fresh.length || mine.length ? h("b", {}, "动作模板更新了。") : null,
@@ -1078,7 +1127,7 @@ async function redoMine() {
   setPlaying(false);
   edit(d => {
     for (const k of ids) {
-      const { v: _, ...a } = d.anims[k], t = R.animationFor(rigNow(), a.template, { weapon: weaponNow() || undefined });
+      const { v: _, ...a } = d.anims[k], t = animFor(rigNow(), a.template, { weapon: weaponNow() || undefined });
       d.anims[k] = { ...a, frames: null, fps: t.fps, loop: t.loop };
     }
   });
@@ -1266,6 +1315,9 @@ function posePanel() {
       : h("div", { class: "rig-pair", title: "这个部件连着的地方挪几像素（比如喘气时肩膀往下）" }, h("span", { class: "muted small" }, "挪位置"),
           numberRow("x", () => getShift(id).x, v => setShift(id, "x", v), { min: -200, max: 200, field: "shift-x" }),
           numberRow("y", () => getShift(id).y, v => setShift(id, "y", v), { min: -200, max: 200, field: "shift-y" })),
+    id === "skirt" || id === "cape" ? h("div", { class: "rig-pair", title: "上沿不动，下摆往前（正数）或往后（负数）摆几像素；收窄：下摆拢起来几像素（比如躺下的时候）" }, h("span", { class: "muted small" }, "下摆"),
+      numberRow("摆", () => getBend(id).x, v => setBend(id, "x", v), { min: -100, max: 100, field: "bend-x" }),
+      numberRow("收窄", () => getBend(id).fold, v => setBend(id, "fold", v), { min: 0, max: 100, field: "bend-fold" })) : null,
     h("div", {}, actBtn("reset-part", "这个部件摆回站立的样子", "角度和位置都归零", resetPart)));
 
   const body = group("整个身体",
@@ -1687,7 +1739,7 @@ function setRot(id, v) {
   const put = (k, a) => { const n = round(wrap(a), 1000); if (n) p.rot[k] = n; else delete p.rot[k]; };
   put(id, v);
   // bending the upper body: the legs keep their direction
-  if (id === rootId() && S.legsStay) for (const q of partList()) if (q.parent === id && /^leg_/.test(q.id)) put(q.id, (p.rot[q.id] || 0) - (v - old));
+  if (id === rootId() && S.legsStay) for (const q of partList()) if (q.parent === id && (/^leg_/.test(q.id) || (q.id === "skirt" && R.isRobe(rigNow())))) put(q.id, (p.rot[q.id] || 0) - (v - old));
 }
 function setShift(id, axis, v) {
   const p = ownPose(), s = { x: 0, y: 0, ...(p.shift?.[id] || {}), [axis]: v };
@@ -1695,9 +1747,15 @@ function setShift(id, axis, v) {
   if (!s.x && !s.y) delete p.shift[id];
   if (!Object.keys(p.shift).length) delete p.shift;
 }
+const getBend = id => ({ x: poseNow().bend?.[id]?.x || 0, fold: poseNow().bend?.[id]?.fold || 0 });
+function setBend(id, k, v) {
+  const p = ownPose(), b = { ...getBend(id), [k]: v }, { [id]: _, ...rest } = p.bend || {};
+  if (b.x || b.fold) rest[id] = b;
+  if (Object.keys(rest).length) p.bend = rest; else delete p.bend;
+}
 const resetPart = () => edit(() => {
   setRot(S.sel, 0);
-  if (S.sel !== "weapon") { setShift(S.sel, "x", 0); setShift(S.sel, "y", 0); }
+  if (S.sel !== "weapon") { setShift(S.sel, "x", 0); setShift(S.sel, "y", 0); setBend(S.sel, "x", 0); setBend(S.sel, "fold", 0); }
 });
 const resetFrame = () => edit(() => { ownFrames()[S.frame] = standPose(); });
 const groundFrame = () => edit(() => { const f = ownFrames(); f[S.frame] = R.groundPose(rigNow(), f[S.frame]); });
@@ -1755,7 +1813,7 @@ async function openTemplate() {
   if (v !== "go" || S !== s) return;
   setPlaying(false);
   edit(d => {
-    const tpl = sel.value || null, t = tpl && R.animationFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
+    const tpl = sel.value || null, t = tpl && animFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
     const { v: _, ...old } = d.anims[act];
     d.anims[act] = { ...old, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) };
   });

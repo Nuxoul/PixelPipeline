@@ -5,6 +5,7 @@ import { frameFromRegion } from "../shared/character.js";
 import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation, handFor, bakeAnimation } from "../shared/rig.js";
 import { oldAnimationFor } from "../shared/rig-old.js";
 import { standingPicture } from "./parts-figure.mjs";
+import { chibi, side } from "./slice-figures.mjs";
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };
@@ -12,51 +13,6 @@ function rng(seed) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) 
 const L = Object.fromEntries(SLICE_PARTS.map((p, i) => [p.id, i + 1]));
 const t0 = Date.now();
 
-// ─── figures: outlined shapes painted back to front, each belongs to a part ───
-const INK = [34, 26, 32];
-function figure(w, h, shapes) {
-  const rgba = new Uint8ClampedArray(w * h * 4), truth = new Uint8Array(w * h);
-  for (const [id, color, inside] of shapes) {
-    const at = (x, y) => inside(x + 0.5, y + 0.5);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y)) {
-      const rim = !(at(x - 1, y) && at(x + 1, y) && at(x, y - 1) && at(x, y + 1));
-      rgba.set([...(rim ? INK : color), 255], (y * w + x) * 4);
-      truth[y * w + x] = L[id];
-    }
-  }
-  const f = frameFromRegion(rgba, w, h);
-  let x0 = w, y0 = h;
-  for (let i = 0; i < w * h; i++) if (truth[i]) { x0 = Math.min(x0, i % w); y0 = Math.min(y0, Math.floor(i / w)); }
-  const t = new Uint8Array(f.w * f.h);
-  for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) t[y * f.w + x] = truth[(y + y0) * w + x + x0];
-  return { f, truth: t, x0, y0 };
-}
-const ball = (cx, cy, rx, ry = rx) => (x, y) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1;
-const box = (x0, y0, x1, y1) => (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
-const bar = (ax, ay, bx, by, r) => (x, y) => {
-  const vx = bx - ax, vy = by - ay, k = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)));
-  return Math.hypot(x - ax - k * vx, y - ay - k * vy) <= r;
-};
-const any = (...s) => (x, y) => s.some(f => f(x, y));
-const SKIN = [232, 190, 150], HAIR = [214, 150, 70], STEEL = [200, 198, 205], DIM = [130, 126, 140], BLUE = [60, 80, 160], NAVY = [44, 52, 110], GOLD = [220, 170, 70], PALE = [240, 236, 225];
-// big head, short limbs, legs apart, pauldron, tabard, cape (like his knight)
-const chibi = figure(52, 70, [
-  ["cape", NAVY, (x, y) => y > 26 && y < 59 && x > 21 - (y - 26) * 0.5 && x < 30],
-  ["arm_back_lower", DIM, bar(39, 37, 40, 43, 3)], ["arm_back_upper", DIM, bar(37, 28, 38.5, 34, 3)],
-  ["leg_back_lower", DIM, any(bar(36, 56, 36, 64, 3.2), box(33, 62, 43, 67))], ["leg_back_upper", STEEL, bar(31, 44, 36, 54, 4)],
-  ["leg_front_lower", STEEL, any(bar(23, 57, 22, 64, 3.2), box(19, 62, 28, 67))], ["leg_front_upper", PALE, bar(28, 43, 23, 54, 4.2)],
-  ["torso", STEEL, (x, y) => y > 24 && y < 41 && x > 22 && x < 37],
-  ["skirt", BLUE, (x, y) => y > 40 && y < 56 && x > 29 && x < 36],
-  ["head", HAIR, ball(29, 13, 12, 12)], ["head", SKIN, ball(34, 16, 6, 6)],
-  ["arm_front_lower", PALE, bar(19, 38, 19, 44, 4)], ["arm_front_upper", GOLD, ball(21, 29, 6, 5)]
-]);
-// straight from the side: one leg and one arm cover the other
-const side = figure(40, 70, [
-  ["cape", NAVY, (x, y) => y > 26 && y < 60 && x > 14 - (y - 26) * 0.15 && x < 20],
-  ["leg_front_lower", GOLD, any(bar(20, 54, 20, 63, 3.2), box(16.5, 61, 27, 66))], ["leg_front_upper", PALE, bar(20, 42, 20, 51, 4)],
-  ["torso", STEEL, (x, y) => y > 23 && y < 42 && x > 14 && x < 26], ["head", HAIR, ball(20, 13, 9, 10)],
-  ["arm_front_lower", PALE, bar(19, 37, 19.5, 42, 3)], ["arm_front_upper", GOLD, bar(18.5, 27, 18.5, 31, 4)]
-]);
 const flat = (() => { const s = standingPicture(); return frameFromRegion(s.rgba, s.w, s.h); })();   // no outlines at all
 
 const V1_SUM = 169140616;   // the same number came out of the code of version 1 (6e3efff)
@@ -86,8 +42,8 @@ function strays(lab, w, h) {
 }
 
 // ─── names ───
-check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS.at(-1).id === "skirt" && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆，每个有中文名、颜色、先后");
-check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 13, "颜色不重样；13 个关节点");
+check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS.length === 13 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西（存着的编号不变），每个有中文名、颜色、先后");
+check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 14, "颜色不重样；14 个关节点");
 
 // ─── the guess ───
 for (const [name, g, want, least] of [
@@ -241,7 +197,7 @@ check(/描边/.test(rigFromLabels(flat, guessLabels(flat, guessJoints(flat)), gu
   for (let k = 0; k < 12; k++) {
     const w = lab.slice();
     for (let q = 0; q < 6; q++) { const cx = r() * f.w, cy = r() * f.h, rad = 2 + r() * 9, v = 1 + Math.floor(r() * SLICE_PARTS.length); for (let i = 0; i < w.length; i++) if (Math.hypot(i % f.w - cx, Math.floor(i / f.w) - cy) < rad) w[i] = v; }
-    const j = Object.fromEntries(Object.entries(J).map(([id, p]) => [id, r() < 0.2 ? null : { x: p.x + Math.round(r() * 12 - 6), y: p.y + r() * 9 - 4 }]));
+    const j = Object.fromEntries(Object.entries(J).map(([id, p]) => [id, !p || r() < 0.2 ? null : { x: p.x + Math.round(r() * 12 - 6), y: p.y + r() * 9 - 4 }]));
     worst = Math.max(worst, restDiff(rigFromLabels(f, w, j).rig, f));
   }
   check(worst === 0, "怎么乱涂、关节点怎么乱拖，站着还是站立图");

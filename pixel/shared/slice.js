@@ -17,6 +17,13 @@
  * How the guess works: the picture is split along its dark outlines into patches; the neck, the feet and the near
  * arm are looked for in the picture, the other joints are placed between them; whole patches then go to the part
  * whose bone they lie on (cape and skirt by colour and place), and outlines go to the part in front.
+ *
+ * Two things are looked for before that, and a figure that has neither is cut as if they didn't exist:
+ *   heldThing   a staff, sword, banner … drawn in a hand: what comes off the figure when that hand is taken away, and its
+ *               other end on the far side of the hand. It is one part (`held`) hanging on that hand, and the rest of the
+ *               figure is measured as if it weren't there (a staff beside the head is not a wide head).
+ *   robeOf      a robe / gown / coat down to the shoes. It is one part (`skirt`) hanging from the waist, there are no
+ *               thighs (hip_* = null), the lower legs are just the shoes (knee_* = the ankle, under the hem).
  */
 import { PART_SPEC, FRONT_OF } from "./parts.js";
 import { rotateSprite, placeSprite } from "./rig.js";
@@ -32,14 +39,18 @@ const Z = {
   cape: 0, arm_back_upper: 1, arm_back_lower: 2, leg_back_lower: 3, leg_back_upper: 3.5,
   leg_front_lower: 4, leg_front_upper: 4.5, skirt: 4.8, torso: 5, head: 8, arm_front_upper: 9, arm_front_lower: 10
 };
+/** the thing in the hand is drawn behind the fingers that hold it: far hand, near hand (then in front of the body) */
+const HELD_Z = { back: 1.5, front: 8.4 };
 const COLORS = {
   cape: "#5b7cff", arm_back_upper: "#1f9e89", arm_back_lower: "#7fe0c8", leg_back_upper: "#7a4fd0", leg_back_lower: "#c9a6ff",
   torso: "#e0524a", leg_front_upper: "#2f9e44", leg_front_lower: "#b2f2bb", head: "#ffd43b",
-  arm_front_upper: "#f76707", arm_front_lower: "#ffc078", skirt: "#f06595"
+  arm_front_upper: "#f76707", arm_front_lower: "#ffc078", skirt: "#f06595", held: "#15aabf"
 };
 export const SLICE_PARTS = Object.freeze([
   ...Object.entries(PART_SPEC).map(([id, s]) => ({ id, name: s.name, color: COLORS[id], parent: s.parent, z: Z[id] })),
-  { id: "skirt", name: "裙摆", color: COLORS.skirt, parent: "torso", z: Z.skirt }
+  // (labels are stored as numbers: new parts only at the end)
+  { id: "skirt", name: "裙摆", color: COLORS.skirt, parent: "torso", z: Z.skirt },
+  { id: "held", name: "手里的东西", color: COLORS.held, parent: "arm_back_lower", z: HELD_Z.back }
 ].map(Object.freeze));
 /** joints in the order the editor shows them: name, and the part that turns there (hand_front = where the weapon is held) */
 export const SLICE_JOINTS = Object.freeze([
@@ -47,7 +58,8 @@ export const SLICE_JOINTS = Object.freeze([
   ["shoulder_front", "近侧肩", "arm_front_upper"], ["elbow_front", "近侧肘", "arm_front_lower"], ["hand_front", "近侧手", null],
   ["shoulder_back", "远侧肩", "arm_back_upper"], ["elbow_back", "远侧肘", "arm_back_lower"], ["hand_back", "远侧手", null],
   ["hip_front", "近侧胯", "leg_front_upper"], ["knee_front", "近侧膝", "leg_front_lower"],
-  ["hip_back", "远侧胯", "leg_back_upper"], ["knee_back", "远侧膝", "leg_back_lower"], ["cape", "披风", "cape"]
+  ["hip_back", "远侧胯", "leg_back_upper"], ["knee_back", "远侧膝", "leg_back_lower"], ["cape", "披风", "cape"],
+  ["held", "手里的东西握的地方", "held"]
 ].map(([id, name, part]) => Object.freeze({ id, name, part })));
 
 const L = Object.fromEntries(SLICE_PARTS.map((p, i) => [p.id, i + 1]));          // id → label
@@ -193,8 +205,8 @@ function runs(P, y) {
 // ─── joints ────────────────────────────────────────────────────────────────────
 
 /** everything measured on the picture for the guess (shared by guessJoints and guessLabels) */
-function measure(frame) {
-  const P = look(frame), { w, H, y0, y1 } = P;
+function measure(P) {
+  const { w, H, y0, y1 } = P;
   if (P.x1 < 0) return null;
   const pat = patches(P);
 
@@ -268,10 +280,124 @@ function measure(frame) {
   return { P, pat, row, t, B, neckX, neckY, ground, feet, ankles, shoulder, elbow, hand, sh, fa };
 }
 
+/** areas of `on` pixels that touch: [[pixel, …], …] */
+function areas(P, on) {
+  const done = new Uint8Array(P.n), out = [];
+  for (let s = 0; s < P.n; s++) {
+    if (!on(s) || done[s]) continue;
+    const px = [s];
+    done[s] = 1;
+    for (let a = 0; a < px.length; a++) for (const j of beside(P, px[a])) if (!done[j] && on(j)) { done[j] = 1; px.push(j); }
+    out.push(px);
+  }
+  return out;
+}
+/** the 4 neighbours of a pixel inside the picture */
+const beside = (P, i) => { const x = i % P.w; return [x > 0 ? i - 1 : -1, x < P.w - 1 ? i + 1 : -1, i - P.w, i + P.w].filter(j => j >= 0 && j < P.n); };
+
+/** the long axis of some pixels: their middle and the direction */
+function axisOf(P, px) {
+  const pts = px.map(i => [i % P.w + 0.5, ((i / P.w) | 0) + 0.5]), n = pts.length, mx = pts.reduce((s, q) => s + q[0], 0) / n, my = pts.reduce((s, q) => s + q[1], 0) / n;
+  let xx = 0, yy = 0, xy = 0;
+  for (const [x, y] of pts) { xx += (x - mx) ** 2; yy += (y - my) ** 2; xy += (x - mx) * (y - my); }
+  const a = Math.atan2(2 * xy, xx - yy) / 2;
+  return { pts, mx, my, ux: Math.cos(a), uy: Math.sin(a) };
+}
+
+/**
+ * A long thing held in a hand, drawn in the picture itself: take a hand-sized patch away and something thin and long comes
+ * off the figure; what lies in line with it on the other side of the hand belongs to it too (the lower half of a staff,
+ * against the robe). → { px: pixels, grip: { x, y }, side: "front" | "back" } or null.
+ */
+function heldThing(M) {
+  const { P, pat, t } = M, { w, H, n, op, dark, rgba } = P;
+  let best = null;
+  if (!P.hasLines) return null;
+  for (const p of pat.list) {
+    if (p.n < 0.0012 * H * H || p.n > 0.02 * H * H || t(p.cy) < 0.02 || t(p.cy) > 0.65 || p.y1 - p.y0 > 0.2 * H || p.x1 - p.x0 > 0.2 * H) continue;
+    const zone = new Set(p.px);
+    for (const i of p.px) for (const j of around(P, i, 1)) if (op[j]) zone.add(j);
+    const parts = areas(P, i => op[i] && !zone.has(i)).sort((a, b) => b.length - a.length), off = [];
+    for (const px of parts.slice(1)) {
+      let far = 0, ground = false;
+      for (const i of px) { far = Math.max(far, Math.hypot(i % w + 0.5 - p.cx, ((i / w) | 0) + 0.5 - p.cy)); if (((i / w) | 0) >= P.y1 - 1) ground = true; }
+      // (a leg comes off too when the thigh is taken away: it stands on the ground and is all there is below)
+      if (far >= 0.25 * H && px.length >= 0.004 * H * H && px.length <= 0.2 * H * far && !(ground && t(p.cy) > 0.4)) off.push({ px, far });
+    }
+    for (const o of off) if (!best || o.far > best.far) best = { p, zone, far: o.far, off: off.map(q => q.px).flat() };
+  }
+  if (!best) return null;
+  const { p, zone } = best, mine = new Set(best.off), hand = new Set(p.px);
+  const mx = best.off.reduce((s, i) => s + i % w + 0.5, 0) / best.off.length, my = best.off.reduce((s, i) => s + ((i / w) | 0) + 0.5, 0) / best.off.length;
+  const l = Math.hypot(p.cx - mx, p.cy - my) || 1, ux = (p.cx - mx) / l, uy = (p.cy - my) / l;
+  const along = i => (i % w + 0.5 - p.cx) * ux + (((i / w) | 0) + 0.5 - p.cy) * uy, across = i => (i % w + 0.5 - p.cx) * -uy + (((i / w) | 0) + 0.5 - p.cy) * ux;
+  // colours of the part that sticks out
+  const cols = [...new Set(best.off.filter(i => !dark[i]).map(i => P.key[i]))].map(k => [(k >> 16) & 255, (k >> 8) & 255, k & 255]);
+  const known = i => cols.some(c => Math.hypot(c[0] - rgba[i * 4], c[1] - rgba[i * 4 + 1], c[2] - rgba[i * 4 + 2]) < 40);
+  const line = [];
+  for (const q of pat.list) {
+    if (q === p || q.px.some(i => mine.has(i))) continue;
+    const s = q.px.map(along), a = Math.min(...s), b = Math.max(...s), off = q.px.reduce((v, i) => v + Math.abs(across(i)), 0) / q.n;
+    if (a < 0 || q.n > 3.2 * (b - a + 1) + 2 || q.px.filter(known).length < 0.6 * q.n) continue;
+    if (q.px.filter(i => Math.abs(across(i)) <= 0.05 * H + 1 + 0.06 * along(i)).length >= 0.85 * q.n) line.push({ q, a, b, off });
+  }
+  const taken = [];
+  for (const e of line.sort((a, b) => a.off - b.off)) if (!taken.some(o => Math.min(e.b, o.b) - Math.max(e.a, o.a) > 0.3 * Math.min(e.b - e.a, o.b - o.a))) taken.push(e);
+  let end = 0.04 * H;
+  for (const e of taken.sort((a, b) => a.a - b.a)) if (e.a - end <= 0.1 * H) { end = Math.max(end, e.b); for (const i of e.q.px) mine.add(i); }
+  // between the hand and the thing: what has the hand's colour is hand
+  const skin = i => p.px.some(j => Math.hypot(rgba[i * 4] - rgba[j * 4], rgba[i * 4 + 1] - rgba[j * 4 + 1], rgba[i * 4 + 2] - rgba[j * 4 + 2]) < 45);
+  for (const i of zone) if (!dark[i] && !hand.has(i) && pat.list[pat.id[i]]?.n < 0.004 * H * H && !skin(i) && around(P, i, 1).some(j => mine.has(j))) mine.add(i);
+  // which hand: the near one when it is the forearm that was found, else the far one
+  const side = Math.hypot(p.cx - M.hand.x, p.cy - M.hand.y) < 0.12 * H && p.cx < M.neckX + 0.1 * H ? "front" : "back";
+  // its outline: what isn't the outline of something else too (in front of the body it keeps that as well)
+  const body = i => op[i] && !dark[i] && !mine.has(i), rim = [];
+  for (const i of mine) if (!dark[i]) for (const j of around(P, i, 1)) if (op[j] && dark[j] && !mine.has(j) && (side === "front" ? !beside(P, j).some(k => hand.has(k)) : !beside(P, j).some(body))) rim.push(j);
+  for (const j of rim) mine.add(j);
+  // the grip: the point of its axis in the middle of the hand
+  const { mx: ax, my: ay, ux: vx, uy: vy } = axisOf(P, [...mine]), k = (p.cx - ax) * vx + (p.cy - ay) * vy, q = { x: ax + k * vx, y: ay + k * vy };
+  return { px: [...mine], grip: Math.hypot(q.x - p.cx, q.y - p.cy) < 0.08 * H ? q : { x: p.cx, y: p.cy }, side };
+}
+
+/**
+ * Cloth down to the shoes: one wide closed shape from the hips to just above the ground, and no boot or trouser leg standing
+ * on the ground. → { hem: its lowest row } or null.
+ */
+function robeOf(M) {
+  const { P, t, ground } = M, { H } = P;
+  const span = y => { const r = runs(P, y), w = r.length ? r.at(-1)[1] - r[0][0] + 1 : 0; return { w, full: r.reduce((s, q) => s + q[1] - q[0] + 1, 0) / Math.max(1, w) }; };
+  let least = Infinity, low = 0;
+  for (let y = Math.ceil(M.row(0.68)); y <= M.row(0.86); y++) {
+    const s = span(y);
+    if (s.full < 0.9 || s.w < 0.3 * H) return null;
+    least = Math.min(least, s.w); low = s.w;
+  }
+  if (!low) return null;
+  let hem = P.y1;
+  while (hem > M.row(0.86) && (span(hem).full < 0.9 || span(hem).w < 0.75 * low)) hem--;
+  if (P.y1 - hem > 0.1 * H) return null;
+  if (M.pat.list.some(p => p.y1 >= ground - 3 && p.y0 <= hem - 0.05 * H && p.y1 > hem && p.x1 - p.x0 < 0.25 * H)) return null;
+  return { hem };
+}
+
 const seen = new WeakMap();
+function measureAll(frame) {
+  const full = look(frame);
+  let M = full.x1 < 0 ? null : measure(full);
+  if (!M) return null;
+  const held = heldThing(M);
+  if (held) {
+    const rgba = frame.rgba.slice();
+    for (const i of held.px) rgba[i * 4 + 3] = 0;
+    M = measure(look({ ...frame, rgba }));
+    M.held = held;
+  }
+  M.robe = robeOf(M);
+  return M;
+}
 const measured = frame => {
   let m = seen.get(frame.rgba);
-  if (!m || m.w !== frame.w || m.h !== frame.h) { m = { w: frame.w, h: frame.h, m: measure(frame) }; seen.set(frame.rgba, m); }
+  if (!m || m.w !== frame.w || m.h !== frame.h) { m = { w: frame.w, h: frame.h, m: measureAll(frame) }; seen.set(frame.rgba, m); }
   return m.m;
 };
 
@@ -298,18 +424,36 @@ export function guessJoints(frame) {
   };
   const split = ankles.length > 1 ? (an.x + af.x) / 2 : null;
   const far = farPatches(M, waistX);
+  if (M.robe) far.shoulder = null;   // (a collar, not a shoulder)
   const sb = far.shoulder || { x: neckX + 0.06 * H, y: row(0.1) };
   const hb = far.hand || { x: sb.x + 0.01 * H, y: row(0.47) };
   const eb = { x: (sb.x + hb.x) / 2, y: row(0.28) };
   const cape = capePatches(M).length > 0;
+  const own = M.held && { [`hand_${M.held.side}`]: pt(M.held.grip.x, M.held.grip.y) };
+  const robe = M.robe && robeFeet(M);
   return {
     neck: pt(neckX, neckY), waist: pt(waistX, waistY),
     shoulder_front: pt(shoulder.x, shoulder.y), elbow_front: pt(elbow.x, elbow.y), hand_front: pt(hand.x, hand.y),
     shoulder_back: pt(sb.x, sb.y), elbow_back: pt(eb.x, eb.y), hand_back: pt(hb.x, hb.y),
     hip_front: pt(along(an, 0.2), row(0.43)), knee_front: pt(kneeX(an, -1, split ?? P.w), row(0.72)),
     hip_back: pt(along(af, 0.2), row(0.43)), knee_back: pt(kneeX(af, split ?? -1, P.w), row(0.72)),
-    cape: cape ? pt((neckX + shoulder.x) / 2, row(0.06)) : null
+    cape: cape ? pt((neckX + shoulder.x) / 2, row(0.06)) : null,
+    held: M.held ? pt(M.held.grip.x, M.held.grip.y) : null,
+    ...own, ...robe
   };
+}
+
+/** the ankles under the hem of a robe (a second shoe that can't be seen is behind the first; no shoe at all: no feet) */
+function robeFeet(M) {
+  const { P, robe, ground } = M, occ = new Uint8Array(P.w), out = { hip_front: null, hip_back: null, knee_front: null, knee_back: null };
+  for (let y = robe.hem + 1; y < ground; y++) for (let x = 0; x < P.w; x++) if (P.op[y * P.w + x] && (y === P.y1 || !P.dark[y * P.w + x])) occ[x] = 1;
+  const feet = [];
+  for (let x = 0, s = -1; x <= P.w; x++) if (x < P.w && occ[x]) { if (s < 0) s = x; } else if (s >= 0) { if (x - s >= Math.max(2, 0.05 * P.H)) feet.push([s, x - 1]); s = -1; }
+  if (!feet.length) return out;
+  const two = feet.sort((a, b) => b[1] - b[0] - a[1] + a[0]).slice(0, 2).sort((a, b) => a[0] - b[0]);
+  // over the heel: the toes point forward
+  const ankle = ([a, b]) => pt(a + Math.min(b - a + 1, 0.12 * P.H) / 2, robe.hem - 0.03 * P.H);
+  return { ...out, knee_front: ankle(two[0]), knee_back: ankle(two.at(-1)) };
 }
 
 /** patches on the front rim: the far shoulder and the far hand */
@@ -404,6 +548,8 @@ export function guessLabels(frame, joints) {
   // one foot only: the far leg hides behind the near one
   const oneLeg = M.feet.length < 2 || (J.hip_back && J.hip_front && J.knee_back && J.knee_front && Math.hypot(J.knee_back.x - J.knee_front.x, J.knee_back.y - J.knee_front.y) < 0.05 * H);
   if (oneLeg) bs = bs.filter(b => b.l !== L.leg_back_upper && b.l !== L.leg_back_lower);
+  // a robe hides the arm on the far side: only what is found as its hand and sleeve is arm
+  if (M.robe) bs = bs.filter(b => ![L.arm_back_upper, L.arm_back_lower, L.leg_front_lower, L.leg_back_lower].includes(b.l));
   const cost = (b, i) => segDist(i % w + 0.5, ((i / w) | 0) + 0.5, b.a, b.b) / b.r;
   const nearest = (i, only) => {
     let best = 0, bc = Infinity;
@@ -420,10 +566,13 @@ export function guessLabels(frame, joints) {
   if (M.sh && hits(M.sh, J.shoulder_front)) for (const p of M.sh.list) give(of(p), L.arm_front_upper);
   if (M.fa && hits(M.fa, J.hand_front) && J.elbow_front) for (const p of M.fa.list) give(of(p), L.arm_front_lower);
   const far = farPatches(M, J.waist ? J.waist.x : M.neckX);
-  if (J.shoulder_back) for (const p of far.sh) if (!of(p).l) give(of(p), L.arm_back_upper);
+  if (J.shoulder_back && !M.robe) for (const p of far.sh) if (!of(p).l) give(of(p), L.arm_back_upper);
+  if (M.robe) sleeveOf(M, far.ha);
   if (J.elbow_back) for (const p of far.ha) if (!of(p).l) give(of(p), L.arm_back_lower);
 
   if (J.waist) for (const p of skirtPatches(M, capePatches(M))) if (!of(p).l) give(of(p), L.skirt);
+
+  if (M.robe) robeLabels(M, J, list, give, out);
 
   // the other patches: whole when most of it lies on one bone, else pixel by pixel
   for (const p of list) {
@@ -464,10 +613,72 @@ export function guessLabels(frame, joints) {
     todo = todo.filter(p => !p.l);
   }
   for (const p of todo) give(p, vote(p, i => nearest(i)));
+  if (M.robe) farSleeve(P, out);
   // outlines: to the part in front; thick dark areas: to the nearest bone among the parts around
   outlines(P, out, nearest, (i, l) => { const b = bs.filter(q => q.l === l); return b.length ? Math.min(...b.map(q => cost(q, i))) : 1; });
   tidy(P, out, Math.max(5, Math.round(0.0015 * H * H)));
+  if (M.robe) {
+    // the outline between the body and the far sleeve is the body's: the sleeve moves, the body is in front of it
+    const sleeve = i => out[i] === L.arm_back_lower;
+    for (let y = 0; y < P.h; y++) for (let x = 0, cloth = !Array.from({ length: w }, (_, k) => y * w + k).some(i => sleeve(i) && !P.dark[i]); x < w; x++) {
+      const i = y * w + x;
+      if (!sleeve(i)) continue;
+      if (!P.dark[i]) { cloth = true; continue; }
+      const next = around(P, i, 1), l = next.filter(j => out[j] && !sleeve(j)).map(j => out[j]);
+      if (l.length && (!next.some(j => sleeve(j) && !P.dark[j]) || (!cloth && x > 0 && out[i - 1] && !sleeve(i - 1)))) out[i] = out[i - 1] && !sleeve(i - 1) ? out[i - 1] : l[0];
+    }
+    // the soles: the outline below the shoes is theirs, not the hem's
+    const feet = ["front", "back"].filter(s => J[`knee_${s}`]).map(s => ({ l: L[`leg_${s}_lower`], x: J[`knee_${s}`].x + 0.03 * H }));
+    const short = i => { let a = i, b = i; while (a % w > 0 && out[a - 1] === L.skirt) a--; while (b % w < w - 1 && out[b + 1] === L.skirt) b++; return b - a < 2; };
+    if (feet.length) for (let i = (M.robe.hem + 1) * w; i < Math.min(n, (M.robe.hem + 2) * w); i++) if (P.dark[i] && out[i] === L.skirt && ((i + w < n && P.op[i + w] && !feet.some(f => out[i + 1] === f.l || out[i - 1] === f.l)) || short(i))) out[i] = feet.reduce((a, b) => (Math.abs(b.x - i % w) < Math.abs(a.x - i % w) ? b : a)).l;
+    if (feet.length) for (let i = (M.robe.hem + 2) * w; i < n; i++) if (out[i] === L.skirt) out[i] = feet.reduce((a, b) => (Math.abs(b.x - i % w) < Math.abs(a.x - i % w) ? b : a)).l;
+  }
+  if (M.held) for (const i of M.held.px) out[i] = L.held;
   return out;
+}
+
+/** the rest of a wide sleeve hanging from the far hand (patches next to the ones found, on the same height) */
+function sleeveOf(M, ha) {
+  const { H } = M.P, waistX = M.neckX + 0.02 * H;
+  for (let more = ha.length > 0; more;) {
+    more = false;
+    const x0 = Math.min(...ha.map(p => p.x0)), y0 = Math.min(...ha.map(p => p.y0)), y1 = Math.max(...ha.map(p => p.y1));
+    for (const p of M.pat.list) if (!ha.includes(p) && p.core && p.n < 0.03 * H * H && p.y0 >= y0 - 2 && p.y1 <= y1 + 1 && p.x0 > waistX + 0.1 * H && p.x1 >= x0 - 3 && p.x1 - p.x0 < 0.16 * H) { ha.push(p); more = true; }
+  }
+}
+
+/** the far sleeve is striped cloth: what lies in a row between two pixels of it belongs to it */
+function farSleeve(P, out) {
+  for (let y = 0; y < P.h; y++) {
+    let a = P.w, b = -1;
+    for (let x = 0; x < P.w; x++) if (out[y * P.w + x] === L.arm_back_lower) { a = Math.min(a, x); b = Math.max(b, x); }
+    for (let x = a + 1; x < b; x++) if (P.op[y * P.w + x]) out[y * P.w + x] = L.arm_back_lower;
+  }
+  // and bits beside it that only hang on it, not on the robe
+  const b = { x0: P.w, y0: P.h, y1: -1 }, arm = i => out[i] === L.arm_back_lower && !P.dark[i];
+  for (let i = 0; i < P.n; i++) if (arm(i)) { b.x0 = Math.min(b.x0, i % P.w); b.y0 = Math.min(b.y0, (i / P.w) | 0); b.y1 = Math.max(b.y1, (i / P.w) | 0); }
+  for (let more = true; more;) {
+    more = false;
+    for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x < P.w; x++) {
+      const i = y * P.w + x;
+      if (!P.op[i] || P.dark[i] || arm(i) || (out[i] && out[i] !== L.skirt && out[i] !== L.torso)) continue;
+      if (beside(P, i).some(arm) && !(x > 0 && P.op[i - 1] && !P.dark[i - 1] && !arm(i - 1) && x === b.x0)) { out[i] = L.arm_back_lower; more = true; }
+    }
+  }
+}
+
+/** a robe: everything below the waist that isn't an arm is the robe, what looks out under the hem is a shoe */
+function robeLabels(M, J, list, give, out) {
+  const { P, robe, t } = M, waist = Math.floor(J.waist ? J.waist.y : M.row(0.36));
+  const shoes = ["front", "back"].filter(s => J[`knee_${s}`]).map(s => ({ l: L[`leg_${s}_lower`], x: J[`knee_${s}`].x + 0.03 * P.H }));
+  for (const p of list) {
+    // a beard hangs from the face over the chest
+    if (!p.l && J.neck && p.y1 < waist && p.cx > J.neck.x && p.px.filter(i => ((i / P.w) | 0) < J.neck.y).length > 0.2 * p.n) { give(p, L.head); continue; }
+    if (p.l && p.l !== L.skirt) continue;
+    if (p.y0 > robe.hem) { if (shoes.length) give(p, shoes.reduce((a, b) => (Math.abs(b.x - p.cx) < Math.abs(a.x - p.cx) ? b : a)).l); else give(p, L.skirt); continue; }
+    if (p.y0 >= waist - 1 || (p.cy > waist && p.y0 > waist - 0.06 * P.H)) give(p, L.skirt);
+    else if (p.y1 > waist + 0.05 * P.H && t(p.cy) > 0.2) { for (const i of p.px) out[i] = ((i / P.w) | 0) > waist ? L.skirt : L.torso; p.l = -1; }
+  }
 }
 
 const around = (P, i, r) => {
@@ -658,6 +869,8 @@ export function rigFromLabels(frame, labels, joints) {
   };
   const masks = {}, has = id => count[L[id]] > 0;
   for (const p of SLICE_PARTS) if (has(p.id)) masks[p.id] = vis(p.id);
+  // cloth to the ground, no thighs: a robe
+  const robe = Boolean(masks.skirt && !masks.leg_front_upper && !masks.leg_back_upper && boxOf(masks.skirt).y1 >= P.y1 - 0.15 * H);
 
   // joints of parts that have pixels but no joint: the middle of the top edge (torso: lower middle, head: bottom)
   const top = (m, k = 0.1) => {
@@ -673,6 +886,24 @@ export function rigFromLabels(frame, labels, joints) {
     else if (masks[p.id]) joint[p.id] = top(masks[p.id], p.id === "torso" ? 0.85 : p.id === "head" ? 0.97 : 0.1);
   }
   if (!joint.torso) joint.torso = pt((P.x0 + P.x1 + 1) / 2, P.y0 + 0.55 * H);
+  if (robe) joint.skirt = { ...joint.torso };   // a robe hangs from the waist
+  // the thing in the hand: where the joint says, else where it comes closest to a hand; it goes with that hand
+  let side = "back";
+  const zs = ZL.slice();
+  if (masks.held) {
+    const hands = { back: J.hand_back, front: J.hand_front }, near = q => {
+      let d = Infinity;
+      for (let i = 0; i < n; i++) if (masks.held[i]) d = Math.min(d, Math.hypot(i % w + 0.5 - q.x, ((i / w) | 0) + 0.5 - q.y));
+      return d;
+    };
+    const free = ["back", "front"].filter(s => hands[s] && (pickArm(s) || J[`elbow_${s}`]));
+    const off = s => (J.held ? Math.hypot(hands[s].x - J.held.x, hands[s].y - J.held.y) : near(hands[s]));
+    if (free.length) side = free.reduce((a, b) => (off(b) < off(a) ? b : a));
+    if (!J.held && hands[side]) joint.held = { x: +hands[side].x, y: +hands[side].y };
+    zs[L.held] = HELD_Z[side];
+  }
+  function pickArm(s) { return masks[`arm_${s}_lower`] || masks[`arm_${s}_upper`]; }
+  const zOf = id => zs[L[id]];
   const ground = P.y1 + 1;
   const endOf = id => {
     const next = { arm_front_upper: "arm_front_lower", arm_back_upper: "arm_back_lower", leg_front_upper: "leg_front_lower", leg_back_upper: "leg_back_lower" }[id];
@@ -711,20 +942,33 @@ export function rigFromLabels(frame, labels, joints) {
     const hull = hullOf(pts);
     shape.cape = (x, y) => inHull(hull, x, y);
   }
-  if (masks.skirt) {
+  if (robe) {
+    // the whole bell: behind the near sleeve, and up under the belt
+    const up = 0.06 * H, a = joint.torso, pts = [[a.x - 0.1 * H, a.y - up], [a.x + 0.08 * H, a.y - up]];
+    for (let i = 0; i < n; i++) if (masks.skirt[i]) pts.push([i % w + 0.5, ((i / w) | 0) + 0.5]);
+    const hull = hullOf(pts);
+    shape.skirt = (x, y) => y >= a.y - up && inHull(hull, x, y);
+  } else if (masks.skirt) {
     const s = boxOf(masks.skirt), j = joint.skirt, up = 0.06 * H;
     shape.skirt = (x, y) => (x >= s.x0 && x <= s.x1 + 1 && y >= s.y0 - up && y <= j.y + 2) || false;
   }
-  if (masks.head) { const b = boxOf(masks.head); shape.head = (x, y) => y <= b.y1 + 1 && Math.hypot(x - joint.head.x, y - joint.head.y) <= 0.08 * H; }
+  if (masks.head && !robe) { const b = boxOf(masks.head); shape.head = (x, y) => y <= b.y1 + 1 && Math.hypot(x - joint.head.x, y - joint.head.y) <= 0.08 * H; }
+
+  if (masks.held) shape.held = heldShape(P, masks.held);
+  // the far hand sticks out of a robe: its sleeve goes on a bit behind the robe
+  if (robe && masks.arm_back_lower) {
+    const m = masks.arm_back_lower, reach = Math.round(0.12 * H);
+    shape.arm_back_lower = (x, y) => { const i = Math.floor(y) * w + Math.floor(x); for (let k = 1; k <= reach && Math.floor(x) + k < w; k++) if (m[i + k] && !P.dark[i + k]) return true; return false; };
+  }
 
   const dark = darker(P, 0.72), pics = {};
   const picture = (m, id, like = null) => {
-    const z = SLICE_PARTS[L[id] - 1].z, add = new Uint8Array(n), f = shape[id];
+    const z = zOf(id), add = new Uint8Array(n), f = shape[id];
     if (like) for (let i = 0; i < n; i++) add[i] = !m[i] && like[i] ? 1 : 0;
-    else if (f) for (let i = 0; i < n; i++) if (lab[i] && !m[i] && ZL[lab[i]] > z && f(i % w + 0.5, ((i / w) | 0) + 0.5)) add[i] = 1;
+    else if (f) for (let i = 0; i < n; i++) if (lab[i] && !m[i] && zs[lab[i]] > z && f(i % w + 0.5, ((i / w) | 0) + 0.5)) add[i] = 1;
     keepJoined(P, m, add);
     const a = joint[id], b = endOf(id), l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const flow = id === "torso" || id === "head" ? [1, 0] : id === "cape" || id === "skirt" ? [0, 1] : [(b.x - a.x) / l, (b.y - a.y) / l];
+    const flow = id === "held" ? shape.held.along : id === "torso" || id === "head" ? [1, 0] : id === "cape" || id === "skirt" ? [0, 1] : [(b.x - a.x) / l, (b.y - a.y) / l];
     const col = like || fillColors(P, m, add, flow, id === "cape" ? 0.12 : id === "torso" ? 0.05 : 0.03, id === "torso" ? dark : null), out = new Uint32Array(n);
     for (let i = 0; i < n; i++) if (m[i]) out[i] = P.key[i]; else if (add[i]) out[i] = col[i] || P.line;
     // the rim of the invented area
@@ -746,7 +990,7 @@ export function rigFromLabels(frame, labels, joints) {
     const r = rotateSprite(px, cw, ch, turned, { x: joint[f].x - b.x0, y: joint[f].y - b.y0 }), o = placeSprite(r, joint[id]);
     for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
       const s = (y * r.w + x) * 4, X = o.x + x, Y = o.y + y, i = Y * w + X;
-      if (r.rgba[s + 3] < 128 || X < 0 || Y < 0 || X >= w || Y >= h || !lab[i] || ZL[lab[i]] <= ZL[L[id]]) continue;
+      if (r.rgba[s + 3] < 128 || X < 0 || Y < 0 || X >= w || Y >= h || !lab[i] || zs[lab[i]] <= zOf(id)) continue;
       const k = ((r.rgba[s] << 16) | (r.rgba[s + 1] << 8) | r.rgba[s + 2]) + 0x1000000;
       out[i] = k === P.line ? k : dark(k);
     }
@@ -779,10 +1023,10 @@ export function rigFromLabels(frame, labels, joints) {
       if (k) rgba.set([(k >> 16) & 255, (k >> 8) & 255, k & 255, 255], (y * pw + x) * 4);
     }
     // no upper arm painted: the forearm hangs on the body
-    let parent = p.parent;
+    let parent = p.id === "held" ? `arm_${side}_lower` : p.parent;
     while (parent && !(parent in corner)) parent = PART_SPEC[parent].parent;
     const j = joint[p.id], o = parent ? corner[parent] : { x0: 0, y0: 0 };
-    return { id: p.id, rgba, w: pw, h: ph, pivot: { x: j.x - c.x0, y: j.y - c.y0 }, parent, at: { x: j.x - o.x0, y: j.y - o.y0 }, z: p.z };
+    return { id: p.id, rgba, w: pw, h: ph, pivot: { x: j.x - c.x0, y: j.y - c.y0 }, parent, at: { x: j.x - o.x0, y: j.y - o.y0 }, z: zOf(p.id) };
   });
   const hp = ["arm_front_lower", "arm_front_upper"].find(id => pics[id]), hand = hp && (J.hand_front || endOf(hp));
   const rig = {
@@ -790,9 +1034,36 @@ export function rigFromLabels(frame, labels, joints) {
     grip: hp ? { part: hp, x: hand.x - corner[hp].x0, y: hand.y - corner[hp].y0 } : null
   };
   const NAME = Object.fromEntries(SLICE_PARTS.map(p => [p.id, p.name]));
-  for (const id of ["head", "arm_front_upper", "arm_front_lower", "leg_front_upper", "leg_front_lower"]) if (!pics[id]) warnings.push(`没有${NAME[id]}`);
+  for (const id of ["head", "arm_front_upper", "arm_front_lower", ...(robe ? [] : ["leg_front_upper", "leg_front_lower"])]) if (!pics[id]) warnings.push(`没有${NAME[id]}`);
   if (!P.hasLines) warnings.push("这张图没有深色描边，自动分的部件边界多半不准，自己看一下、涂一下");
   return { rig, report: { match: restMatch(P, rig), warnings } };
+}
+
+/**
+ * What of a thing in the hand the fingers and the body hide: the piece between its visible ends, as wide as it is next to
+ * the gap, and the outline it shares with what is in front of it. (.along: its direction)
+ */
+function heldShape(P, m) {
+  const { w, n } = P, on = [];
+  for (let i = 0; i < n; i++) if (m[i]) on.push(i);
+  const { pts: px, mx, my, ux, uy } = axisOf(P, on), rows = new Map();
+  for (const [x, y] of px) {
+    const s = Math.round((x - mx) * ux + (y - my) * uy), o = (y - my) * ux - (x - mx) * uy, e = rows.get(s);
+    rows.set(s, e ? [Math.min(e[0], o), Math.max(e[1], o)] : [o, o]);
+  }
+  const keys = [...rows.keys()].sort((p, q) => p - q), f = (x, y) => {
+    const i = Math.floor(y) * w + Math.floor(x);
+    if (P.dark[i] && beside(P, i).some(j => m[j] && !P.dark[j])) return true;
+    const s = Math.round((x - mx) * ux + (y - my) * uy), o = (y - my) * ux - (x - mx) * uy;
+    if (rows.has(s)) return false;
+    const u = keys.findLast(k => k < s), v = keys.find(k => k > s);
+    if (u === undefined || v === undefined) return false;
+    // (a slanted thing: both edges go on in a straight line)
+    const p = rows.get(u), q = rows.get(v), k = (s - u) / (v - u), mid = ((p[0] + p[1]) * (1 - k) + (q[0] + q[1]) * k) / 2, r = Math.min(p[1] - p[0], q[1] - q[0]) / 2;
+    return Math.abs(o - mid) <= Math.max(r, 1) + 0.3;
+  };
+  f.along = [ux, uy];
+  return f;
 }
 
 /** keep only invented pixels that hang together with the visible ones */

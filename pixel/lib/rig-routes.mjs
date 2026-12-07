@@ -198,7 +198,7 @@ function rigView(ctx, id) {
 
 const point = (v, d) => ({ x: r3(num(v?.x, -4096, 4096, d.x)), y: r3(num(v?.y, -4096, 4096, d.y)) });
 
-/** one pose (rig-spec.md): x, y, rot {}, shift {}, weaponBehind */
+/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, weaponBehind */
 export function cleanPose(p) {
   const o = { x: r3(num(p?.x, -4096, 4096, 0)), y: r3(num(p?.y, -4096, 4096, 0)), rot: {} };
   if (p?.rot && typeof p.rot === "object") {
@@ -208,6 +208,15 @@ export function cleanPose(p) {
     const s = {};
     for (const [k, v] of Object.entries(p.shift)) if (PART_ID.test(k) && v && typeof v === "object") s[k] = point(v, { x: 0, y: 0 });
     if (Object.keys(s).length) o.shift = s;
+  }
+  // hanging cloth: lower edge moved sideways / pulled together (pixels)
+  if (p?.bend && typeof p.bend === "object") {
+    const b = {};
+    for (const [k, v] of Object.entries(p.bend)) if (PART_ID.test(k) && v && typeof v === "object") {
+      const x = r3(num(v.x, -MAX_PART, MAX_PART, 0)), fold = r3(num(v.fold, 0, MAX_PART, 0));
+      if (x || fold) b[k] = fold || (v.fold !== undefined && x) ? { x, fold } : { x };
+    }
+    if (Object.keys(b).length) o.bend = b;
   }
   if (p?.weaponBehind) o.weaponBehind = true;
   return o;
@@ -460,7 +469,8 @@ function bake(ctx, id, dir, b) {
     let poses = an?.frames?.length ? an.frames : null;
     let fps = an?.fps, loop = an?.loop;
     if (!poses && tpl && TEMPLATES.has(tpl)) {
-      const t = R.animationFor(rig, tpl, { weapon: weapon || undefined });
+      let t;
+      try { t = R.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
       poses = t.frames; fps ??= t.fps; loop ??= t.loop;
     }
     if (!poses?.length) { skipped.push(act); continue; }
