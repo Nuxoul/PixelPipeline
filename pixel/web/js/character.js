@@ -119,7 +119,7 @@ function migrateSettings(stored, defaults) {
 }
 function migrateActions(list) {
   return list.map(a => {
-    const id = OLD_ACTION_PROMPTS[a.prompt];
+    const id = OLD_ACTION_PROMPTS[a.prompt] || (C.PREVIOUS_ACTION_PROMPTS[a.id]?.includes(a.prompt) ? a.id : null);
     const def = id && C.DEFAULT_ACTIONS.find(x => x.id === id);
     let out = def ? { ...a, prompt: def.prompt } : a;
     // 12-07: walking is made from the standing picture + two steps; one cycle keeps the old duration
@@ -402,13 +402,13 @@ function directionsPrompt() {
   return withStyle(C.buildPrompt(S.prompts.directions, {
     count: list.length,
     list: list.map((d, i) => `${i + 1}) ${C.DIRECTIONS[d].prompt}`).join(", "),
-    bg: bgPrompt(), note: S.settings.note, height: S.concept.by + 1
+    bg: bgPrompt(), note: [C.NO_EXTRA_ITEMS, S.settings.note].filter(Boolean).join(" "), height: S.concept.by + 1
   }));
 }
 
 // one direction on its own (dirMode "each")
 function directionPrompt(d) {
-  return withStyle(C.buildPrompt(S.prompts.direction, { view: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note, height: S.concept.by + 1 }));
+  return withStyle(C.buildPrompt(S.prompts.direction, { view: `${C.DIRECTIONS[d].prompt}. ${C.NO_EXTRA_ITEMS}`, bg: bgPrompt(), note: S.settings.note, height: S.concept.by + 1 }));
 }
 
 const gridOf = a => C.gridFor(a.frames, S.settings.layout);
@@ -416,12 +416,12 @@ const gridOf = a => C.gridFor(a.frames, S.settings.layout);
 /** prompt of one walking step (legs = one of C.stepLegs(d)); extra = this cell's own additions */
 function stepPrompt(d, legs, extra = "") {
   const ref = S.dirs[mirrorSource(d) || d]?.frame || S.concept;
-  return withStyle(C.buildPrompt(S.prompts.step || C.DEFAULT_PROMPTS.step, { view: C.DIRECTIONS[d].prompt, legs, bg: bgPrompt(), note: [S.settings.note, extra].filter(s => s?.trim()).join(" "), height: ref.by + 1 }));
+  return withStyle(C.buildPrompt(S.prompts.step || C.DEFAULT_PROMPTS.step, { view: `${C.DIRECTIONS[d].prompt}. ${C.NO_EXTRA_ITEMS}`, legs, bg: bgPrompt(), note: [S.settings.note, extra].filter(s => s?.trim()).join(" "), height: ref.by + 1 }));
 }
 
 function stripPrompt(a, d) {
   const ref = S.dirs[mirrorSource(d) || d]?.frame || S.concept;
-  return withStyle(C.buildPrompt(S.prompts.strip, { count: a.frames, layout: C.layoutWords(gridOf(a)), action: a.prompt, direction: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note, height: ref.by + 1 }));
+  return withStyle(C.buildPrompt(S.prompts.strip, { count: a.frames, layout: C.layoutWords(gridOf(a)), action: a.prompt, direction: C.actionDirection(d), bg: bgPrompt(), note: S.settings.note, height: ref.by + 1 }));
 }
 
 function ensurePicked() {
