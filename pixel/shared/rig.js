@@ -1,0 +1,658 @@
+/**
+ * 2D skeleton (rig) — side-view characters made of parts hung on joints. A pose is the angle of every joint;
+ * the tool bakes clean pixel frames in two layers (behind the weapon / in front of it) so a held weapon sits
+ * between the body and the holding hand. Data format: rig-spec.md. Pure functions on RGBA arrays
+ * (browser + Node, no node: modules).
+ *
+ *   forwardKinematics(rig, pose)             world position of every joint (pivot) + world rotation of every part
+ *   partToWorld(rig, fk, id, x, y)           a point in a part's own pixels → world
+ *   rotateSprite(rgba, w, h, angle, pivot)   pixel-art rotation (Scale2x ×3 → turn → most common colour of each
+ *                                            8×8 block); whole multiples of 90° are exact; cached
+ *   drawSprite(dst, dw, dh, src, sw, sh, m)  draw a picture through a 2D matrix (canvas setTransform order, e.g.
+ *                                            weaponMatrix from hands.js) with the same pixel-art sampling
+ *   renderPose(rig, pose, { canvas })        → { back, front, all, hand }
+ *   canvasForAnimation(rig, poses)           one canvas (size + anchor) for a whole animation
+ *   bakeAnimation(rig, anim)                 → { id, fps, loop, frames: [{ back, front, all }], hands, canvas }
+ *   walk / idle / swing / death (rig)        animation templates for the standard side-view humanoid
+ *   groundPose(rig, pose)                    move a pose up / down so its lowest pixel stands on the feet line
+ *
+ * Coordinates: pixels, y down; a point (x, y) is continuous — pixel (i, j) covers i..i+1, its centre is i + 0.5.
+ * Angles: degrees, clockwise on screen. World space = the standing picture: the root's joint at the root's `at`
+ * (or, without one, the root drawn at its own pixel coordinates).
+ */
+import { normAngle } from "./hands.js";
+
+export const RIG_VERSION = 1;
+export const DEFAULT_WEAPON_Z = 8.5;
+/** standard parts of the side-view humanoid: parent and drawing order (see rig-spec.md) */
+export const STANDARD_PARTS = {
+  cape: { parent: "torso", z: 0 },
+  arm_back_upper: { parent: "torso", z: 1 },
+  arm_back_lower: { parent: "arm_back_upper", z: 2 },
+  leg_back_upper: { parent: "torso", z: 3 },
+  leg_back_lower: { parent: "leg_back_upper", z: 4 },
+  torso: { parent: null, z: 5 },
+  leg_front_upper: { parent: "torso", z: 6 },
+  leg_front_lower: { parent: "leg_front_upper", z: 7 },
+  head: { parent: "torso", z: 8 },
+  arm_front_upper: { parent: "torso", z: 9 },
+  arm_front_lower: { parent: "arm_front_upper", z: 10 }
+};
+/** a limb → the part hanging at its far end (used for the limb's direction) */
+const NEXT_IN_CHAIN = {
+  arm_front_upper: "arm_front_lower", arm_back_upper: "arm_back_lower",
+  leg_front_upper: "leg_front_lower", leg_back_upper: "leg_back_lower"
+};
+
+const DEG = Math.PI / 180;
+const SS = 8;   // RotSprite upscale factor (Scale2x three times)
+const num = v => (Number.isFinite(+v) ? +v : 0);
+const clean = v => Math.round(v * 1e6) / 1e6;        // drop floating-point noise before rounding
+const roundPx = v => Math.round(clean(v));
+const round2 = v => Math.round(v * 100) / 100;
+const frac = v => v - Math.floor(v);
+
+/** cos / sin of an angle in degrees, exact for whole multiples of 90° */
+function cosSin(deg) {
+  const a = clean(((deg % 360) + 360) % 360);
+  if (a === 0 || a === 360) return [1, 0];
+  if (a === 90) return [0, 1];
+  if (a === 180) return [-1, 0];
+  if (a === 270) return [0, -1];
+  return [Math.cos(deg * DEG), Math.sin(deg * DEG)];
+}
+function turn(x, y, deg) {
+  const [c, s] = cosSin(deg);
+  return [c * x - s * y, s * x + c * y];
+}
+
+// ─── rig helpers ───────────────────────────────────────────────────────────────
+
+const pivotOf = p => (p.pivot ? { x: num(p.pivot.x), y: num(p.pivot.y) } : { x: p.w / 2, y: p.h / 2 });
+const atOf = p => (p.at ? { x: num(p.at.x), y: num(p.at.y) } : { x: 0, y: 0 });
+/** where a root part's joint stands in the world at rest: its `at` (the joint in the standing picture), else its own pivot */
+const rootAt = p => (p.at && Number.isFinite(+p.at.x) && Number.isFinite(+p.at.y) ? atOf(p) : pivotOf(p));
+const zOf = p => (Number.isFinite(+p.z) ? +p.z : (STANDARD_PARTS[p.id] ? STANDARD_PARTS[p.id].z : 5));
+export const weaponZOf = rig => (Number.isFinite(+rig.weaponZ) ? +rig.weaponZ : DEFAULT_WEAPON_Z);
+
+/**
+ * The parts that can be drawn, parents before children. A part whose parent is missing has nowhere to hang,
+ * so it (and everything hanging on it) is left out, like a missing part.
+ */
+function chain(rig) {
+  const parts = (rig && Array.isArray(rig.parts) ? rig.parts : [])
+    .filter(p => p && p.id && p.rgba && p.w > 0 && p.h > 0);
+  const byId = new Map(parts.map(p => [p.id, p]));
+  const order = [], state = new Map();
+  const visit = p => {
+    if (state.has(p.id)) return state.get(p.id);
+    state.set(p.id, false);   // a loop of parents ends here
+    const ok = !p.parent || (byId.has(p.parent) && visit(byId.get(p.parent)));
+    if (ok) order.push(p);
+    state.set(p.id, ok);
+    return ok;
+  };
+  parts.forEach(visit);
+  const roots = order.filter(p => !p.parent);
+  const main = roots.find(p => p.id === "torso") || roots[0] || null;
+  return { order, byId, main, has: id => state.get(id) === true };
+}
+
+/**
+ * World pivot position and world rotation of every drawable part for a pose (exact, not rounded to pixels).
+ * Returns { [id]: { x, y, angle } }.
+ */
+export function forwardKinematics(rig, pose = {}) {
+  const { order, byId } = chain(rig);
+  const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {};
+  const out = {};
+  for (const p of order) {
+    const sh = shift[p.id] || {};
+    const r = num(rot[p.id]);
+    if (!p.parent) {
+      const at = rootAt(p);
+      out[p.id] = { x: at.x + num(pose.x) + num(sh.x), y: at.y + num(pose.y) + num(sh.y), angle: r };
+      continue;
+    }
+    const par = out[p.parent], ppv = pivotOf(byId.get(p.parent)), at = atOf(p);
+    const [vx, vy] = turn(at.x + num(sh.x) - ppv.x, at.y + num(sh.y) - ppv.y, par.angle);
+    out[p.id] = { x: par.x + vx, y: par.y + vy, angle: par.angle + r };
+  }
+  return out;
+}
+
+/** A point in a part's own pixels → world, with a forwardKinematics result. null when the part isn't drawn. */
+export function partToWorld(rig, fk, id, x, y) {
+  const t = fk[id], p = chain(rig).byId.get(id);
+  if (!t || !p) return null;
+  const pv = pivotOf(p), [vx, vy] = turn(x - pv.x, y - pv.y, t.angle);
+  return { x: t.x + vx, y: t.y + vy };
+}
+
+// ─── pixel-art rotation ────────────────────────────────────────────────────────
+
+/** colour keys: one uint32 per pixel, 0 = transparent (alpha < 128) */
+function keysOf(rgba, n) {
+  const k = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    k[i] = rgba[o + 3] >= 128 ? (rgba[o] | (rgba[o + 1] << 8) | (rgba[o + 2] << 16) | (rgba[o + 3] << 24)) >>> 0 : 0;
+  }
+  return k;
+}
+function rgbaOf(keys) {
+  const out = new Uint8ClampedArray(keys.length * 4);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (!k) continue;
+    const o = i * 4;
+    out[o] = k & 255; out[o + 1] = (k >>> 8) & 255; out[o + 2] = (k >>> 16) & 255; out[o + 3] = k >>> 24;
+  }
+  return out;
+}
+
+/** Scale2x (EPX): doubles a picture, rounding staircase corners without making new colours. Outside = transparent. */
+function scale2x(src, w, h) {
+  const W = w * 2, out = new Uint32Array(W * h * 2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const E = src[y * w + x];
+    const B = y > 0 ? src[(y - 1) * w + x] : 0, H = y < h - 1 ? src[(y + 1) * w + x] : 0;
+    const D = x > 0 ? src[y * w + x - 1] : 0, F = x < w - 1 ? src[y * w + x + 1] : 0;
+    let e0 = E, e1 = E, e2 = E, e3 = E;
+    if (B !== H && D !== F) {
+      if (D === B) e0 = D;
+      if (B === F) e1 = F;
+      if (D === H) e2 = D;
+      if (H === F) e3 = F;
+    }
+    const o = (y * 2) * W + x * 2;
+    out[o] = e0; out[o + 1] = e1; out[o + W] = e2; out[o + W + 1] = e3;
+  }
+  return out;
+}
+
+const keyCache = new WeakMap(), upCache = new WeakMap();
+/** colour keys of a picture, cached per RGBA array */
+function keysCached(rgba, w, h) {
+  let k = keyCache.get(rgba);
+  if (k && k.length === w * h) return k;
+  k = keysOf(rgba, w * h);
+  keyCache.set(rgba, k);
+  return k;
+}
+/** the picture ×8 (Scale2x three times), cached per RGBA array */
+function upscaled(rgba, w, h) {
+  let u = upCache.get(rgba);
+  if (u && u.sw === w && u.sh === h) return u;
+  let k = keysCached(rgba, w, h), cw = w, ch = h;
+  for (let i = 0; i < 3; i++) { k = scale2x(k, cw, ch); cw *= 2; ch *= 2; }
+  u = { U: k, w: cw, h: ch, sw: w, sh: h };
+  upCache.set(rgba, u);
+  return u;
+}
+
+/**
+ * Output pixels (X0 + i, Y0 + j): 8×8 samples each, mapped through inv (output → source pixel coordinates,
+ * [a, b, c, d, e, f]: x = a·qx + c·qy + e, y = b·qx + d·qy + f) into the ×8 picture; the most common colour wins
+ * (transparent counts as a colour), ties go to the colour under the centre of the pixel.
+ */
+function majoritySample(up, inv, X0, Y0, OW, OH) {
+  const { U, w: Uw, h: Uh } = up;
+  const a = inv[0] * SS, b = inv[1] * SS, c = inv[2] * SS, d = inv[3] * SS, e = inv[4] * SS, f = inv[5] * SS;
+  const out = new Uint32Array(OW * OH);
+  const keys = new Uint32Array(SS * SS), cnt = new Uint16Array(SS * SS);
+  const at = (qx, qy) => {
+    const hx = Math.floor(a * qx + c * qy + e), hy = Math.floor(b * qx + d * qy + f);
+    return hx >= 0 && hy >= 0 && hx < Uw && hy < Uh ? U[hy * Uw + hx] : 0;
+  };
+  for (let j = 0; j < OH; j++) for (let i = 0; i < OW; i++) {
+    let n = 0;
+    for (let t = 0; t < SS; t++) {
+      const qy = Y0 + j + (t + 0.5) / SS;
+      for (let s = 0; s < SS; s++) {
+        const k = at(X0 + i + (s + 0.5) / SS, qy);
+        let z = 0;
+        while (z < n && keys[z] !== k) z++;
+        if (z === n) { keys[n] = k; cnt[n++] = 1; } else cnt[z]++;
+      }
+    }
+    if (n === 1) { out[j * OW + i] = keys[0]; continue; }
+    const kc = at(X0 + i + 0.5, Y0 + j + 0.5);
+    let best = 0;
+    for (let z = 1; z < n; z++) if (cnt[z] > cnt[best] || (cnt[z] === cnt[best] && keys[z] === kc)) best = z;
+    out[j * OW + i] = keys[best];
+  }
+  return out;
+}
+
+/** crop a key picture to its content: { keys, w, h, x, y } or null */
+function cropKeys(keys, w, h) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (keys[y * w + x]) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return null;
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, out = new Uint32Array(cw * ch);
+  for (let y = 0; y < ch; y++) out.set(keys.subarray((y0 + y) * w + x0, (y0 + y) * w + x0 + cw), y * cw);
+  return { keys: out, w: cw, h: ch, x: x0, y: y0 };
+}
+
+const rotCache = new WeakMap();
+const angleKey = a => { const v = Math.round((((num(a) % 360) + 360) % 360) * 1000) / 1000; return v === 360 ? 0 : v; };
+
+/**
+ * Turn a pixel picture by `angle` degrees (clockwise) around `pivot` (continuous pixel coordinates), pixel-art
+ * style: no blur, no new colours, transparent stays transparent; whole multiples of 90° move pixels exactly.
+ * Returns { rgba, w, h, ox, oy, fx, fy } (cropped to content; w = h = 0 when nothing is left): to put the pivot
+ * on the point P, the top-left pixel goes to (round(P.x − fx) + ox, round(P.y − fy) + oy). Use placeSprite().
+ * Cached per (picture, angle, pivot) — don't change a picture's pixels in place after turning it.
+ */
+export function rotateSprite(rgba, w, h, angle, pivot = { x: w / 2, y: h / 2 }) {
+  const ak = angleKey(angle), px = num(pivot.x), py = num(pivot.y);
+  const key = `${ak}|${px},${py}`;
+  let m = rotCache.get(rgba);
+  if (!m) { m = new Map(); rotCache.set(rgba, m); }
+  if (m.has(key)) return m.get(key);
+  const fx = frac(px), fy = frac(py);
+  let keys, W, H, X0, Y0;
+  const quarter = ak / 90;
+  if (Number.isInteger(quarter)) {
+    // exact: every source pixel centre lands on one output pixel
+    const src = keysCached(rgba, w, h);
+    const pts = [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const k = src[y * w + x];
+      if (!k) continue;
+      const [vx, vy] = turn(x + 0.5 - px, y + 0.5 - py, ak);
+      const X = Math.floor(clean(fx + vx) + 1e-7), Y = Math.floor(clean(fy + vy) + 1e-7);
+      pts.push(X, Y, k);
+      if (X < minX) minX = X; if (X > maxX) maxX = X; if (Y < minY) minY = Y; if (Y > maxY) maxY = Y;
+    }
+    if (!pts.length) return remember(m, key, { rgba: new Uint8ClampedArray(0), w: 0, h: 0, ox: 0, oy: 0, fx, fy });
+    W = maxX - minX + 1; H = maxY - minY + 1; X0 = minX; Y0 = minY;
+    keys = new Uint32Array(W * H);
+    for (let i = 0; i < pts.length; i += 3) keys[(pts[i + 1] - Y0) * W + (pts[i] - X0)] = pts[i + 2];
+  } else {
+    // output point q (pivot at (fx, fy)) → source p = pivot + R(−angle)(q − f)
+    const [c, s] = cosSin(ak);
+    const inv = [c, -s, s, c, px - c * fx - s * fy, py + s * fx - c * fy];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) {
+      const [vx, vy] = turn(x - px, y - py, ak), qx = fx + vx, qy = fy + vy;
+      minX = Math.min(minX, qx); maxX = Math.max(maxX, qx); minY = Math.min(minY, qy); maxY = Math.max(maxY, qy);
+    }
+    X0 = Math.floor(minX) - 1; Y0 = Math.floor(minY) - 1;
+    W = Math.ceil(maxX) + 1 - X0; H = Math.ceil(maxY) + 1 - Y0;
+    keys = majoritySample(upscaled(rgba, w, h), inv, X0, Y0, W, H);
+  }
+  const cr = cropKeys(keys, W, H);
+  if (!cr) return remember(m, key, { rgba: new Uint8ClampedArray(0), w: 0, h: 0, ox: 0, oy: 0, fx, fy });
+  return remember(m, key, { rgba: rgbaOf(cr.keys), w: cr.w, h: cr.h, ox: X0 + cr.x, oy: Y0 + cr.y, fx, fy });
+}
+function remember(m, key, v) {
+  if (m.size > 400) m.delete(m.keys().next().value);
+  m.set(key, v);
+  return v;
+}
+
+/** where a rotateSprite() result's top-left pixel goes so its pivot lands on P */
+export function placeSprite(s, P) {
+  return { x: roundPx(P.x - s.fx) + s.ox, y: roundPx(P.y - s.fy) + s.oy };
+}
+
+/**
+ * Draw a picture onto dst through a 2D matrix m = [a, b, c, d, e, f] (canvas setTransform order: picture pixel
+ * (x, y) → (a·x + c·y + e, b·x + d·y + f)), e.g. weaponMatrix() from hands.js. Turns of a whole multiple of 90°
+ * (and mirrors) copy pixels exactly; other angles use the same pixel-art sampling as rotateSprite. Opaque pixels
+ * overwrite dst.
+ */
+export function drawSprite(dst, dw, dh, src, sw, sh, m) {
+  const [a, b, c, d, e, f] = m.map(Number);
+  const one = v => Math.abs(Math.abs(v) - 1) < 1e-9, zero = v => Math.abs(v) < 1e-9;
+  const put = (X, Y, k) => {
+    if (!k || X < 0 || Y < 0 || X >= dw || Y >= dh) return;
+    const o = (Y * dw + X) * 4;
+    dst[o] = k & 255; dst[o + 1] = (k >>> 8) & 255; dst[o + 2] = (k >>> 16) & 255; dst[o + 3] = k >>> 24;
+  };
+  if ((zero(b) && zero(c) && one(a) && one(d)) || (zero(a) && zero(d) && one(b) && one(c))) {
+    const keys = keysCached(src, sw, sh);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+      const qx = a * (x + 0.5) + c * (y + 0.5) + e, qy = b * (x + 0.5) + d * (y + 0.5) + f;
+      put(Math.floor(clean(qx) + 1e-7), Math.floor(clean(qy) + 1e-7), keys[y * sw + x]);
+    }
+    return;
+  }
+  const det = a * d - b * c;
+  if (Math.abs(det) < 1e-12) return;
+  // inverse: picture point = M⁻¹ (q − (e, f))
+  const ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
+  const inv = [ia, ib, ic, id, -(ia * e + ic * f), -(ib * e + id * f)];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of [[0, 0], [sw, 0], [0, sh], [sw, sh]]) {
+    const qx = a * x + c * y + e, qy = b * x + d * y + f;
+    minX = Math.min(minX, qx); maxX = Math.max(maxX, qx); minY = Math.min(minY, qy); maxY = Math.max(maxY, qy);
+  }
+  const X0 = Math.max(0, Math.floor(minX) - 1), Y0 = Math.max(0, Math.floor(minY) - 1);
+  const X1 = Math.min(dw, Math.ceil(maxX) + 1), Y1 = Math.min(dh, Math.ceil(maxY) + 1);
+  if (X1 <= X0 || Y1 <= Y0) return;
+  const keys = majoritySample(upscaled(src, sw, sh), inv, X0, Y0, X1 - X0, Y1 - Y0);
+  for (let y = 0; y < Y1 - Y0; y++) for (let x = 0; x < X1 - X0; x++) put(X0 + x, Y0 + y, keys[y * (X1 - X0) + x]);
+}
+
+// ─── posing and drawing ────────────────────────────────────────────────────────
+
+/**
+ * Every drawable part for a pose, snapped to the pixel grid: a part's pivot goes to its parent's *drawn* joint,
+ * so joints stay together after rounding. Returns { list (drawing order), map: id → placement, main }.
+ */
+function placements(rig, pose = {}) {
+  const { order, byId, main } = chain(rig);
+  const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {};
+  const map = new Map();
+  for (const p of order) {
+    const pv = pivotOf(p), sh = shift[p.id] || {};
+    const par = p.parent ? map.get(p.parent) : null;
+    const angle = (par ? par.angle : 0) + num(rot[p.id]);
+    let Wx, Wy;
+    if (!par) { const at = rootAt(p); Wx = at.x + num(pose.x) + num(sh.x); Wy = at.y + num(pose.y) + num(sh.y); }
+    else {
+      const ppv = pivotOf(byId.get(p.parent)), at = atOf(p);
+      const [vx, vy] = turn(at.x + num(sh.x) - ppv.x, at.y + num(sh.y) - ppv.y, par.angle);
+      Wx = par.P.x + vx; Wy = par.P.y + vy;
+    }
+    const fx = frac(pv.x), fy = frac(pv.y);
+    const P = { x: roundPx(Wx - fx) + fx, y: roundPx(Wy - fy) + fy };
+    const spr = rotateSprite(p.rgba, p.w, p.h, angle, pv);
+    const tl = placeSprite(spr, P);
+    map.set(p.id, { part: p, id: p.id, z: zOf(p), angle, P, spr, x: tl.x, y: tl.y });
+  }
+  const list = [...map.values()].filter(pl => pl.spr.w > 0).map((pl, i) => ({ pl, i }))
+    .sort((u, v) => u.pl.z - v.pl.z || u.i - v.i).map(u => u.pl);
+  return { list, map, main };
+}
+
+function boxOf(list) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const pl of list) {
+    x0 = Math.min(x0, pl.x); y0 = Math.min(y0, pl.y);
+    x1 = Math.max(x1, pl.x + pl.spr.w); y1 = Math.max(y1, pl.y + pl.spr.h);
+  }
+  return x1 > x0 ? { x0, y0, x1, y1 } : null;
+}
+
+/**
+ * The rig standing (rest pose): anchor column ax (the column of the root's joint), feet row by (lowest drawn
+ * row), both in world pixels, and the standing height.
+ */
+export function restInfo(rig) {
+  const { list, main } = placements(rig, {});
+  const b = boxOf(list);
+  const ax = main ? Math.floor(clean(rootAt(main).x)) : 0;
+  const by = b ? b.y1 - 1 : 0;
+  return { ax, by, height: b ? b.y1 - b.y0 : 0, box: b };
+}
+
+function canvasFromBoxes(rest, boxes, margin = 1) {
+  let x0 = rest.ax, y0 = rest.by, x1 = rest.ax + 1, y1 = rest.by + 1;
+  for (const b of boxes) if (b) { x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1); }
+  const m = Math.max(0, Math.round(num(margin)));
+  x0 -= m; y0 -= m; x1 += m; y1 += m;
+  const ax = rest.ax - x0, by = rest.by - y0;
+  // cx / base: the same canvas in character.js terms (placeFrame / stripFromFrames / handToFrame)
+  return { x0, y0, w: x1 - x0, h: y1 - y0, ax, by, cx: ax, base: by };
+}
+
+/**
+ * One canvas for a whole animation (every frame the same size and anchor): { x0, y0, w, h, ax, by, cx, base }.
+ * x0 / y0 = world pixel of the canvas's top-left; ax / by (= cx / base) = anchor column / feet row on the canvas.
+ * poses: an array of poses or an animation { frames }.
+ */
+export function canvasForAnimation(rig, poses, margin = 1) {
+  const list = Array.isArray(poses) ? poses : (poses && poses.frames) || [];
+  return canvasFromBoxes(restInfo(rig), list.map(p => boxOf(placements(rig, p).list)), margin);
+}
+
+/** direction (degrees) from the grip part's joint to the grip point: where the weapon points when the wrist is straight */
+function gripRestDir(rig) {
+  const g = rig.grip, p = g && chain(rig).byId.get(g.part);
+  if (!p) return 90;
+  const pv = pivotOf(p), vx = num(g.x) - pv.x, vy = num(g.y) - pv.y;
+  return Math.hypot(vx, vy) < 1e-6 ? 90 : Math.atan2(vy, vx) / DEG;
+}
+
+/**
+ * Draw one pose. opts.canvas: from canvasForAnimation (or character.js canvasFor-style { w, h, cx, base });
+ * without it the canvas fits this pose. Returns { back, front, all, hand }: three frames { rgba, w, h, ax, by }
+ * of the same size and anchor (back = parts with z < weaponZ, front = the rest) and the hand point
+ * { dx, dy, angle, flip: false, behind: false } (null when the rig has no grip part).
+ */
+export function renderPose(rig, pose = {}, opts = {}) {
+  const rest = restInfo(rig);
+  const { list, map } = placements(rig, pose);
+  let cv = opts.canvas;
+  if (!cv) cv = canvasFromBoxes(rest, [boxOf(list)], opts.margin ?? 1);
+  const ax = cv.ax ?? cv.cx, by = cv.by ?? cv.base;
+  const x0 = cv.x0 ?? rest.ax - ax, y0 = cv.y0 ?? rest.by - by;
+  const W = cv.w, H = cv.h, wz = weaponZOf(rig);
+  const back = new Uint8ClampedArray(W * H * 4), front = new Uint8ClampedArray(W * H * 4), all = new Uint8ClampedArray(W * H * 4);
+  for (const pl of list) {
+    const { rgba, w, h } = pl.spr, layer = pl.z < wz ? back : front;
+    for (let y = 0; y < h; y++) {
+      const ty = pl.y + y - y0;
+      if (ty < 0 || ty >= H) continue;
+      for (let x = 0; x < w; x++) {
+        const s = (y * w + x) * 4;
+        if (rgba[s + 3] < 128) continue;
+        const tx = pl.x + x - x0;
+        if (tx < 0 || tx >= W) continue;
+        const d = (ty * W + tx) * 4;
+        for (let k = 0; k < 4; k++) { layer[d + k] = rgba[s + k]; all[d + k] = rgba[s + k]; }
+      }
+    }
+  }
+  const frame = rgba => ({ rgba, w: W, h: H, ax, by });
+  return { back: frame(back), front: frame(front), all: frame(all), hand: handOf(rig, pose, map, rest) };
+}
+
+function handOf(rig, pose, map, rest) {
+  const g = rig.grip, pl = g && map.get(g.part);
+  if (!pl) return null;
+  const pv = pivotOf(pl.part);
+  const [vx, vy] = turn(num(g.x) - pv.x, num(g.y) - pv.y, pl.angle);
+  const gx = pl.P.x + vx, gy = pl.P.y + vy;
+  const wrist = num(pose && pose.rot && pose.rot.weapon);
+  return {
+    dx: round2(gx - (rest.ax + 0.5)), dy: round2(gy - (rest.by + 1)),
+    angle: normAngle(gripRestDir(rig) + pl.angle + wrist), flip: false, behind: false
+  };
+}
+
+/**
+ * Bake an animation { id, fps, loop, frames: Pose[] } on one shared canvas.
+ * → { id, fps, loop, frames: [{ back, front, all }], hands: [hand | null], canvas }
+ * canvas also works as a character.js canvas: stripFromFrames(frames.map(f => f.all), canvas),
+ * handToFrame(hand, canvas).
+ */
+export function bakeAnimation(rig, anim, opts = {}) {
+  const poses = (anim && anim.frames) || [];
+  const canvas = opts.canvas || canvasForAnimation(rig, poses, opts.margin ?? 1);
+  const frames = [], hands = [];
+  for (const p of poses) {
+    const r = renderPose(rig, p, { canvas });
+    frames.push({ back: r.back, front: r.front, all: r.all });
+    hands.push(r.hand);
+  }
+  return { id: anim && anim.id, fps: anim && anim.fps, loop: Boolean(anim && anim.loop), frames, hands, canvas };
+}
+
+/** The pose moved up / down (whole pixels) so its lowest drawn pixel stands on the rig's feet line. */
+export function groundPose(rig, pose = {}) {
+  const b = boxOf(placements(rig, pose).list);
+  if (!b) return { ...pose };
+  return { ...pose, y: num(pose.y) + (restInfo(rig).by - (b.y1 - 1)) };
+}
+
+// ─── animation templates ───────────────────────────────────────────────────────
+
+/** direction (degrees) a limb points at rest: from its joint toward the next joint / the grip / its far end */
+export function restDirection(rig, id) {
+  const { byId, has } = chain(rig);
+  const p = byId.get(id);
+  if (!p) return 90;
+  const pv = pivotOf(p);
+  let vx = 0, vy = 0;
+  const next = NEXT_IN_CHAIN[id] && byId.get(NEXT_IN_CHAIN[id]);
+  if (next && has(next.id)) { const at = atOf(next); vx = at.x - pv.x; vy = at.y - pv.y; }
+  else if (rig.grip && rig.grip.part === id) { vx = num(rig.grip.x) - pv.x; vy = num(rig.grip.y) - pv.y; }
+  else {
+    // the far end of the part's pixels
+    let best = -1;
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+      if (p.rgba[(y * p.w + x) * 4 + 3] < 128) continue;
+      const dx = x + 0.5 - pv.x, dy = y + 0.5 - pv.y, d = dx * dx + dy * dy;
+      if (d > best) { best = d; vx = dx; vy = dy; }
+    }
+  }
+  return Math.hypot(vx, vy) < 1e-6 ? 90 : Math.atan2(vy, vx) / DEG;
+}
+
+/**
+ * A pose from world terms. world: { id: degrees turned from standing, in world terms } (a part not listed keeps
+ * its parent's turn); dir: { id: direction the limb should point } (0 = forward / right, 90 = down, −90 = up);
+ * weapon: direction the weapon should point (sets rot.weapon); ground: stand the lowest pixel on the feet line.
+ */
+export function poseFromWorld(rig, { x = 0, y = 0, world = {}, dir = {}, weapon = null, shift = null, ground = false } = {}) {
+  const { order, byId, has } = chain(rig);
+  const W = new Map();
+  const worldOf = id => {
+    if (W.has(id)) return W.get(id);
+    const p = byId.get(id);
+    let v;
+    if (dir[id] != null && p) v = num(dir[id]) - restDirection(rig, id);
+    else if (world[id] != null) v = num(world[id]);
+    else v = p && p.parent ? worldOf(p.parent) : 0;
+    W.set(id, v);
+    return v;
+  };
+  const rot = {};
+  for (const p of order) {
+    const r = normAngle(worldOf(p.id) - (p.parent ? worldOf(p.parent) : 0));
+    if (r) rot[p.id] = r;
+  }
+  if (weapon != null && rig.grip && has(rig.grip.part)) {
+    const r = normAngle(num(weapon) - gripRestDir(rig) - worldOf(rig.grip.part));
+    if (r) rot.weapon = r;
+  }
+  let pose = { x, y, rot };
+  if (shift) pose.shift = shift;
+  if (ground) pose = groundPose(rig, pose);
+  return pose;
+}
+
+/** size factor of the templates: rig.height / 54 */
+const sizeOf = rig => Math.max(0.25, (num(rig.height) || restInfo(rig).height || 54) / 54);
+
+/**
+ * walk — 8 frames: contact, down, passing, up, then the same with the other leg. Legs swing, knees bend, arms
+ * swing the other way, the body bobs (the lowest foot always stands on the feet line), the cape trails a little.
+ */
+export function walk(rig) {
+  // leg A over the cycle, world turn from standing (+ = backward): contact (heel strike), down (knee bends),
+  // passing (leg under the body), up (pushing off the toe), then trailing, lifting, swinging forward, reaching.
+  // The lower leg carries the foot (no ankle), so a lifted foot keeps its shin near upright — turning it back
+  // would push the toe through the floor.
+  const thigh = [-24, -24, -4, 12, 20, 24, -24, -32];
+  const shin = [-20, 0, -2, 12, 4, 4, 0, -16];
+  const frames = [];
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 4) % 8, s = Math.cos(2 * Math.PI * i / 8);
+    frames.push(poseFromWorld(rig, {
+      world: {
+        leg_front_upper: thigh[i], leg_front_lower: shin[i],
+        leg_back_upper: thigh[j], leg_back_lower: shin[j],
+        // front leg forward → front arm back (+), elbows bend forward more on the forward swing
+        arm_front_upper: 20 * s, arm_front_lower: 20 * s - 10 - 14 * Math.max(0, -s),
+        arm_back_upper: -20 * s, arm_back_lower: -20 * s - 10 - 14 * Math.max(0, s),
+        // cape: trails back, swings a frame behind the bob
+        cape: 6 + 4 * Math.cos(2 * Math.PI * (i - 1) / 4)
+      },
+      weapon: -45,
+      ground: true
+    }));
+  }
+  return { id: "walk", fps: 10, loop: true, frames };
+}
+
+/** idle — 4 frames breathing: the upper body sinks 1 px (2 px for big rigs) and comes back, feet stay put. */
+export function idle(rig) {
+  const d = Math.max(1, Math.round(sizeOf(rig)));
+  // (no cape sway: turning a long thin cape by 2–3° only leaves a stair-step in it)
+  const frames = [0, 0, 1, 1].map(k => {
+    const down = k * d, legs = { x: 0, y: -down };
+    return poseFromWorld(rig, { y: down, shift: down ? { leg_front_upper: legs, leg_back_upper: legs } : null, weapon: -45 });
+  });
+  return { id: "idle", fps: 4, loop: true, frames };
+}
+
+/**
+ * swing — 6 frames, one-handed overhead slash: ready, wind-up (arm high behind the head), swing, impact (arm
+ * forward-down), follow-through, recover. The body leans back on the wind-up and forward into the hit.
+ */
+export function swing(rig) {
+  const K = [
+    // torso lean (+ = forward), front arm upper / lower direction, weapon direction, back arm, legs (thigh / shin,
+    // world; the back shin stays near upright so the toe of a long foot doesn't lift the body)
+    { lean: 0, fu: 80, fl: 25, wp: -45, bu: 100, bl: 80, f: [-14, -8], b: [16, 4] },
+    { lean: -8, fu: -110, fl: -150, wp: -135, bu: 55, bl: 20, f: [-10, -6], b: [18, 4] },
+    { lean: 6, fu: -50, fl: -40, wp: -60, bu: 90, bl: 70, f: [-20, -8], b: [20, 4] },
+    { lean: 14, fu: 25, fl: 40, wp: 45, bu: 130, bl: 115, f: [-28, -10], b: [24, 4] },
+    { lean: 16, fu: 85, fl: 120, wp: 160, bu: 135, bl: 120, f: [-28, -10], b: [24, 4] },
+    { lean: 5, fu: 80, fl: 35, wp: -20, bu: 105, bl: 85, f: [-16, -8], b: [18, 4] }
+  ];
+  const frames = K.map(k => poseFromWorld(rig, {
+    world: {
+      torso: k.lean, head: k.lean * 0.3, cape: k.lean + 4,
+      leg_front_upper: k.f[0], leg_front_lower: k.f[1], leg_back_upper: k.b[0], leg_back_lower: k.b[1]
+    },
+    dir: { arm_front_upper: k.fu, arm_front_lower: k.fl, arm_back_upper: k.bu, arm_back_lower: k.bl },
+    weapon: k.wp,
+    ground: true
+  }));
+  return { id: "swing", fps: 12, loop: false, frames };
+}
+
+/**
+ * death — 6 frames: hit (thrown back), knees buckle, falling, falling, hitting the ground, lying flat on the back
+ * (everything turned exactly −90°, so the last frame stays pixel-sharp). The game hides the weapon.
+ */
+export function death(rig) {
+  const k = sizeOf(rig);
+  // arms in world terms here (turn from hanging down), so the last frame is exactly −90° everywhere
+  const K = [
+    { x: 0, torso: -12, head: -22, fu: -55, fl: -80, bu: -40, bl: -60, f: [-12, -12], b: [8, 2], cape: -4 },
+    { x: -1, torso: 8, head: 20, fu: 10, fl: 5, bu: 5, bl: 0, f: [-55, 0], b: [-45, 4], cape: 12 },
+    { x: -3, torso: -35, head: -45, fu: -70, fl: -100, bu: -60, bl: -90, f: [-45, -20], b: [-35, -5], cape: -25 },
+    { x: -5, torso: -68, head: -75, fu: -105, fl: -125, bu: -95, bl: -115, f: [-70, -55], b: [-62, -45], cape: -62 },
+    { x: -6, torso: -90, head: -95, fu: -80, fl: -100, bu: -75, bl: -90, f: [-80, -100], b: [-78, -95], cape: -90 },
+    { x: -6, torso: -90, head: -90, fu: -90, fl: -90, bu: -90, bl: -90, f: [-90, -90], b: [-90, -90], cape: -90 }
+  ];
+  const frames = K.map(f => poseFromWorld(rig, {
+    x: Math.round(f.x * k),
+    world: {
+      torso: f.torso, head: f.head, cape: f.cape,
+      leg_front_upper: f.f[0], leg_front_lower: f.f[1], leg_back_upper: f.b[0], leg_back_lower: f.b[1],
+      arm_front_upper: f.fu, arm_front_lower: f.fl, arm_back_upper: f.bu, arm_back_lower: f.bl
+    },
+    ground: true
+  }));
+  return { id: "death", fps: 8, loop: false, frames };
+}
+
+export const ANIMATION_TEMPLATES = { walk, idle, swing, death };
+
+/** an animation template by id ("walk" / "idle" / "swing" / "death"), or null */
+export function animationFor(rig, id) {
+  const t = ANIMATION_TEMPLATES[id];
+  return t ? t(rig) : null;
+}

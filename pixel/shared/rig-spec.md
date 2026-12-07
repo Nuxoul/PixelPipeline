@@ -1,0 +1,108 @@
+# 2D 骨骼（rig）数据格式 — 侧面样品
+
+人物拆成部件，每个部件挂在父部件的关节上；动画只记每帧各关节转多少度，在工具里用像素专用的旋转
+烘成一帧帧（分「身后层 / 前手层」，武器夹在中间）。这份是代码之间共用的约定，改了要同时改
+`pixel/shared/rig.js`（骨骼、姿势、烘帧）和 `pixel/shared/parts.js`（AI 部件图 → rig）。
+
+坐标：像素，左上角为原点，y 向下；角度：度，屏幕上顺时针为正（和 `hands.js` 一样）。侧面样品朝右。
+点的坐标是连续的：像素 (i, j) 占 i..i+1，它的中心是 i + 0.5（和 `hands.js` 的握点一样）。`pivot` / `at` / `grip` 都按这个算；
+整数（落在像素角上）和 .5（像素中心）都行，同一个 rig 里统一用一种，转 90° 的整数倍才一个像素都不差。
+
+## Rig
+
+```js
+{
+  version: 1,
+  view: "right",             // 只做朝右；朝左 = 整个烘好的帧左右翻
+  height: 54,                // 站立时的高度（艺术像素），动画模板按它定步子大小
+  parts: [Part, ...],        // 画的顺序看 z
+  weaponZ: 8.5,              // 武器画在 z 小于它的部件之上、大于它的部件之下
+  grip: { part: "arm_front_lower", x, y }   // 手握的点（在这个部件自己的像素里）
+}
+```
+
+## Part
+
+```js
+{
+  id: "arm_front_lower",     // 标准名，见下表
+  rgba, w, h,                // 部件自己的像素图（Uint8ClampedArray，透明背景，已裁到内容）
+  pivot: { x, y },           // 这个部件绕着转的点（关节），在自己的像素里
+  parent: "arm_front_upper", // 根部件为 null
+  at: { x, y },              // 站立时，pivot 落在父部件像素里的哪一点
+  z: 9                       // 画的先后，大的在前
+}
+```
+
+## 标准部件（侧面朝右的人形）
+
+| id | 父 | z | 说明 |
+| --- | --- | --- | --- |
+| `cape` | `torso` | 0 | 披风（没有就不放），关节在肩后 |
+| `arm_back_upper` | `torso` | 1 | 远侧上臂，关节在肩 |
+| `arm_back_lower` | `arm_back_upper` | 2 | 远侧前臂连手，关节在肘 |
+| `leg_back_upper` | `torso` | 3 | 远侧大腿，关节在胯 |
+| `leg_back_lower` | `leg_back_upper` | 4 | 远侧小腿连脚，关节在膝 |
+| `torso` | null | 5 | 躯干（根），关节在腰 / 胯中间 |
+| `leg_front_upper` | `torso` | 6 | 近侧大腿 |
+| `leg_front_lower` | `leg_front_upper` | 7 | 近侧小腿连脚 |
+| `head` | `torso` | 8 | 头，关节在脖子 |
+| *武器* | — | 8.5 | `weaponZ` |
+| `arm_front_upper` | `torso` | 9 | 近侧上臂 |
+| `arm_front_lower` | `arm_front_upper` | 10 | 近侧前臂连手，握武器 |
+
+少了哪个部件就不画（比如没有披风）；父部件不在的部件没地方挂，也不画（比如没有近侧上臂，近侧前臂也不画）。远侧（back）部件通常比近侧暗一点。
+根部件（parent 为 null）的 `at` = 站着时它的关节在整张站立图里的位置（世界坐标就是站立图的坐标）；没写就当作和 pivot 一样。
+
+## Pose（一帧）
+
+```js
+{
+  x: 0, y: 0,                // 根（torso 的 pivot）相对站立位置的位移，像素（走路上下颠、倒地往下）
+  rot: { torso: 0, head: 0, arm_front_upper: -30, ... },  // 每个关节相对父部件转多少度，没写 = 0
+  // 可选：
+  //   rot.weapon：手腕，武器相对「顺着前臂」再转多少度（没写 = 0 = 顺着前臂）
+  //   shift: { leg_front_upper: { x: 0, y: -1 }, ... }：把这个关节挂的点在父部件里挪几像素（待机喘气时上身往下 1 像素、腿不动）
+}
+```
+
+身体往前倾是正角（躯干关节在胯，转正角 = 上身往前）；往下垂的四肢转正角 = 往后摆。
+
+## 动画
+
+```js
+{ id: "walk", fps: 8, loop: true, frames: [Pose, ...] }
+```
+
+动画模板（walk / idle / swing / death）是按 rig 的标准部件名写的函数，按 `height` 定幅度（`rig.js`：`walk(rig)` 等，
+或 `animationFor(rig, "walk")`），缺部件照样能用：
+
+| id | 帧 | fps | 循环 | 内容 |
+| --- | --- | --- | --- | --- |
+| `walk` | 8 | 10 | 是 | 着地、下沉、交错、上升 ×2；腿前后摆、膝盖弯，胳膊反着摆，身体颠 1–2 像素，披风往后飘、慢半拍 |
+| `idle` | 4 | 4 | 是 | 喘气：上身往下 1 像素再回来（`height` ≥ 81 时 2 像素），脚不动 |
+| `swing` | 6 | 12 | 否 | 单手过头劈砍：预备、蓄力（手举到头后）、挥下、砍中（手在前下方）、收势、回位；身体前后倾 |
+| `death` | 6 | 8 | 否 | 被打得往后仰、膝盖一软、往后倒 ×2、着地、平躺（最后一帧全部正好 −90°）；武器由游戏藏起来 |
+
+模板里每帧都把最低的像素对到脚底线（`groundPose`），所以脚不会陷进地里或飘起来。小腿连着脚、没有脚踝，
+脚在膝盖前面伸得越长，小腿往后转时脚尖越往下扎，所以模板里落地的小腿都保持接近竖直。
+
+## 烘帧（render）
+
+`renderPose(rig, pose, { canvas })` → `{ back, front, all, hand }`（不给 canvas 就按这一帧裁）
+- `back` / `front` / `all`：和 `character.js` 的帧一样的 `{ rgba, w, h, ax, by }`，三张同样大小、同一个锚点
+  （ax = 站立时躯干关节的列，by = 站立时脚底那一行）；`back` = z < weaponZ 的部件，`front` = z > weaponZ 的部件
+  （正好等于 weaponZ 的算 front）。
+- `hand`：`hands.js` 的挂点 `{ dx, dy, angle, flip: false, behind: false }`：握点的位置，`angle` = 前臂的方向
+  （站着时从前臂关节指向握点的方向 + 前臂转的角度 + `rot.weapon`；武器顺着手），游戏里：先画 back，再画武器，再画 front。
+  rig 没有 `grip` 或握点所在的部件不在时为 null。
+- 旋转用像素专用的办法（RotSprite 之类：先放大、转、再按众数缩回），不能糊、不能出现原图没有的颜色。
+  `rig.js` 的做法：Scale2x 放大 3 次（×8）→ 最近邻转 → 每 8×8 块取出现最多的颜色（透明也算一种，平票取块中心的）；
+  转 90° 的整数倍直接搬像素。每个部件按（部件, 角度）缓存。子部件挂在父部件**画出来的**关节上（对齐到格子后），关节不会裂开。
+
+一整段动画用一张画布：`canvasForAnimation(rig, frames)` → `{ x0, y0, w, h, ax, by, cx, base }`
+（x0 / y0 = 画布左上角的世界坐标；cx = ax、base = by，所以也能当 `character.js` 的画布用：
+`stripFromFrames(frames.map(f => f.all), canvas)`、`handToFrame(hand, canvas)`）。
+
+`bakeAnimation(rig, anim)` → `{ id, fps, loop, frames: [{ back, front, all }], hands: [hand, ...], canvas }`。
+画布只按身体算，武器不算在内（武器是游戏另外画的）；要在预览里连武器一起画，自己把画布放大。
