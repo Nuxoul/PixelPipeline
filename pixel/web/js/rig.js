@@ -8,6 +8,8 @@
  * S.doc is the edited document (plain JSON, undo = snapshots of it):
  *   { parts: [{ id, parent, pivot, at, z }], grip, weaponZ, weapon, anims: { <action>: { template, fps, loop, frames } } }
  *   frames: null = untouched, made from the template on the fly (so it follows moved joints and another weapon).
+ *   An action with frames of its own has `v`: the template version it was made from (R.TEMPLATE_VERSION). In rig.json every
+ *   action has `v` and `own` (changed by hand); older files have neither, see loadAnim().
  * A skeleton cut from the standing picture has `slice` + `z` instead of parts + grip:
  *   slice: { joints (shared/slice.js), labels: one letter per pixel of the standing picture, "A" = empty, "B" = SLICE_PARTS[0]… }
  *   z: { <part>: drawing order }. Its parts and grip are made from that on the fly: always read partList() / gripNow().
@@ -17,6 +19,7 @@ import { loadRgba, rgbaToCanvas, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
 import { icon } from "./icons.js";
 import * as R from "/shared/rig.js";
+import { oldAnimationFor } from "/shared/rig-old.js";
 import * as C from "/shared/character.js";
 import * as HD from "/shared/hands.js";
 import { PART_SPEC } from "/shared/parts.js";
@@ -446,20 +449,34 @@ async function loadDoc() {
   if (!partList().some(p => p.id === s.sel)) s.sel = rootId();
   await loadWeapon(doc.weapon);
   if (my !== token) return;
-  for (const a of s.data.actions) {
-    const saved = rig.anims?.[a.id], template = saved ? saved.template || null : a.template || null;
-    const t = template ? R.animationFor(rigNow(), template, { weapon: weaponNow() || undefined }) : null;
-    const frames = saved?.frames?.length ? saved.frames : null;
-    doc.anims[a.id] = {
-      template, fps: saved?.fps || t?.fps || clamp(Math.round(+actionInfo(a.id).fps || 8), 1, 60),
-      loop: saved ? saved.loop !== false : t ? t.loop : Boolean(actionInfo(a.id).loop),
-      frames: !frames || s.keep?.untouched?.includes(a.id) || (t && samePoses(frames, t.frames)) ? null : clone(frames)
-    };
-  }
+  s.news = { fresh: [], mine: [], stale: [] };
+  for (const a of s.data.actions) doc.anims[a.id] = loadAnim(a, rig);
   // animations of actions the character page no longer has: kept as they are
   for (const [k, a] of Object.entries(rig.anims || {})) if (!doc.anims[k]) s.otherAnims = { ...(s.otherAnims || {}), [k]: a };
   s.standAt = doc.slice ? { x: 0, y: 0, canvas: rgbaToCanvas(s.stand.rgba, s.stand.w, s.stand.h) } : alignStand();
   s.saved = docKey();
+}
+
+/**
+ * An action as the document has it. Saved frames that nobody changed by hand are dropped: the action follows its template,
+ * also when the template moves differently now (S.news.fresh). Files from before `own` was saved: frames that are exactly
+ * what the template, or the old template on the skeleton as it was saved, gives. Frames he made are never touched; when
+ * their template is a newer one now he is told (S.news.mine).
+ */
+function loadAnim(a, rig) {
+  const saved = rig.anims?.[a.id], template = saved ? saved.template || null : a.template || null, opts = { weapon: weaponNow() || undefined };
+  const t = template ? R.animationFor(rigNow(), template, opts) : null, frames = saved?.frames?.length ? saved.frames : null;
+  const cut = Boolean(rig.slice), v = saved?.v || 1, behind = Boolean(t && frames && cut && v < R.TEMPLATE_VERSION);
+  const before = behind ? oldAnimationFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, opts) : null;
+  const untouched = !frames || S.keep?.untouched?.includes(a.id) || (t && (saved.own === false || samePoses(frames, t.frames) || (before && saved.own === undefined && samePoses(frames, before.frames))));
+  if (behind && !samePoses(frames, t.frames)) S.news[untouched ? "fresh" : "mine"].push(a.id);
+  // the speed goes with the motion, unless he set his own
+  const fps = untouched && before && saved.fps === before.fps ? t.fps : saved?.fps;
+  return {
+    template, fps: fps || t?.fps || clamp(Math.round(+actionInfo(a.id).fps || 8), 1, 60),
+    loop: saved ? saved.loop !== false : t ? t.loop : Boolean(actionInfo(a.id).loop),
+    frames: untouched ? null : clone(frames), ...(untouched ? {} : { v })
+  };
 }
 
 /** the same poses (the server keeps 3 decimals) */
@@ -611,7 +628,7 @@ const poseNow = () => framesOf()[clamp(S.frame, 0, frameCount() - 1)];
 /** frames that can be changed (a template's become this action's own) */
 function ownFrames() {
   const a = S.doc.anims[S.act];
-  if (!a.frames) a.frames = clone(framesOf());
+  if (!a.frames) { a.frames = clone(framesOf()); a.v = R.TEMPLATE_VERSION; }
   return a.frames;
 }
 const ownPose = () => ownFrames()[S.frame];
@@ -701,7 +718,7 @@ async function save() {
   syncTop();
   try {
     const anims = { ...(s.otherAnims || {}) };
-    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)) };
+    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)), own: Boolean(a.frames), v: a.frames ? a.v || R.TEMPLATE_VERSION : R.TEMPLATE_VERSION };
     if (d.slice && cutKey !== s.savedSlice) {
       await api(`/api/rig/${s.id}/slice`, { method: "POST", body: { joints: d.slice.joints, labels: labelsToBase64(cutLabels) } });
       s.savedSlice = cutKey;
@@ -724,21 +741,61 @@ async function saveClick() {
 
 const cellKind = c => (!c || !(c.count > 0 || c.file) ? null : c.mode === "rig" ? "骨骼烘的" : c.mode === "breathe" ? "程序做的呼吸" : "AI 画的");
 
+/**
+ * Actions whose baked frames on the character page are not what the skeleton gives now (poses, parts, weapon or speed changed
+ * since, or the template moves differently).
+ */
+async function staleCells(work) {
+  const s = S, out = [];
+  for (const a of s.data.actions) {
+    const c = work.cells?.[`${a.id}|right`], an = s.doc.anims[a.id];
+    if (c?.mode !== "rig" || !c.file || !(an.frames || an.template)) continue;
+    let im = null;
+    try { im = await loadRgba(`/data/library/${s.id}/${c.file}?v=${encodeURIComponent(work.updatedAt || "")}`); } catch { /* gone: bake again */ }
+    if (S !== s) return [];
+    if (!im || !sameBaked(c, im, an, framesOf(a.id))) out.push(a.id);
+  }
+  return out;
+}
+function sameBaked(c, im, an, poses) {
+  if (c.count !== poses.length || c.fps !== an.fps || (c.loop !== false) !== an.loop || im.w !== c.frameW * c.count) return false;
+  // the server's anchor: the body centre of the skeleton standing
+  const rig = rigNow(), still = R.renderPose(rig, {}, { margin: 0 }).all, dx = C.bodyCenterX(still.rgba, still.w, still.h) - still.ax;
+  const b = R.bakeAnimation(rig, { frames: poses }, snapOpts()), near = (u, v) => Math.abs(u - v) < 0.03;
+  const solid = (px, i) => px[i * 4 + 3] >= 128;
+  return b.frames.every(({ all: f }, k) => {
+    const h = b.hands[k], q = c.hands?.[k];
+    if (Boolean(h) !== Boolean(q) || (h && !(near(h.dx - dx, q.dx) && near(h.dy, q.dy) && near(h.angle, q.angle) && Boolean(h.behind) === Boolean(q.behind)))) return false;
+    let left = 0;
+    for (let i = 0; i < f.w * f.h; i++) if (solid(f.rgba, i)) left++;
+    for (let y = 0; y < c.frameH; y++) for (let x = 0; x < c.frameW; x++) {
+      const i = y * im.w + k * c.frameW + x;
+      if (!solid(im.rgba, i)) continue;
+      const X = x - c.cx + f.ax + dx, Y = y - c.base + f.by, j = Y * f.w + X;
+      if (X < 0 || Y < 0 || X >= f.w || Y >= f.h || !solid(f.rgba, j) || [0, 1, 2].some(n => f.rgba[j * 4 + n] !== im.rgba[i * 4 + n])) return false;
+      left--;
+    }
+    return left === 0;
+  });
+}
+
 async function openBake() {
   if (S.busy) return;
   const s = S;
   let work;
   try { ({ work } = await api(`/api/character/${s.id}/work`)); } catch (err) { toast(`读不到人物动画页的内容：${err.message}`, "err"); return; }
+  const stale = new Set(await staleCells(work));
   if (S !== s) return;
   const list = s.data.actions.filter(a => s.doc.anims[a.id].frames || s.doc.anims[a.id].template);
-  const picked = new Set(list.filter(a => a.id === s.act).map(a => a.id));
+  const picked = new Set(list.filter(a => a.id === s.act || stale.has(a.id)).map(a => a.id));
   const m = modal("烘成动画");
   const rows = list.map(a => {
     const now = ["right", "left"].map(d => cellKind(work.cells?.[`${a.id}|${d}`]));
     const kinds = [...new Set(now.filter(Boolean))];
     const box = h("input", { type: "checkbox", checked: picked.has(a.id), "data-action": a.id, onchange: e => { e.target.checked ? picked.add(a.id) : picked.delete(a.id); } });
     return h("label", { class: "check rig-bake-row" }, box, h("b", {}, a.name), h("span", { class: "muted small" }, `${framesOf(a.id).length} 帧`), h("span", { class: "grow" }),
-      h("span", { class: `tag ${kinds.some(k => k !== "骨骼烘的") ? "accent" : kinds.length ? "ok" : ""}` }, kinds.length ? `现在：${kinds.join("、")}` : "现在空着"));
+      stale.has(a.id) ? h("span", { class: "tag accent", "data-stale": a.id }, "以前烘的，和现在不一样，要重新烘") : null,
+      stale.has(a.id) && kinds.length === 1 ? null : h("span", { class: `tag ${kinds.some(k => k !== "骨骼烘的") ? "accent" : kinds.length ? "ok" : ""}` }, kinds.length ? `现在：${kinds.join("、")}` : "现在空着"));
   });
   const go = async () => {
     const actions = list.filter(a => picked.has(a.id));
@@ -776,6 +833,9 @@ async function bake(actions, work) {
   try { r = await post(`/api/rig/${s.id}/bake`, { actions: actions.map(a => a.id), weapon: s.doc.weapon }); } catch (err) { r = { ok: false, error: err.message }; } finally { done(); }
   if (S !== s) return;
   if (!r.ok) { toast(`没烘成：${r.error}`, "err"); return; }
+  s.news.stale = s.news.stale.filter(k => !r.cells.includes(`${k}|right`));
+  s.news.fresh = [];   // saved
+  syncNews();
   // the character page shows how the hand holds it
   if (s.doc.weapon && !localStorage.getItem(WEAPON_LS)) localStorage.setItem(WEAPON_LS, s.doc.weapon);
   const names = actions.filter(a => r.cells.some(c => c.startsWith(`${a.id}|`))).map(a => a.name);
@@ -952,7 +1012,7 @@ function showEditor() {
       h("a", { class: "btn ghost sm", href: `#/character/${S.id}` }, icon("character", 13), "人物动画页"),
       U.saveBtn,
       h("button", { class: "btn primary sm", "data-act": "bake", title: "做成一帧帧的图，放进人物动画页", onclick: openBake }, icon("layers", 13), "烘成动画…")),
-    noticeBar(),
+    noticeBar(), U.news = h("div", { class: "rig-news hidden" }),
     h("div", { class: "rig-main" },
       h("div", { class: "rig-panel rig-left" },
         U.partsTitle, U.parts, U.zBtns),
@@ -984,6 +1044,56 @@ function showEditor() {
   U.ro.observe(stage);
   setPlaying(false);
   setMode(S.mode);
+  syncNews();
+  const s = S;
+  staleCells(s.work).then(list => { if (S === s && list.length) { s.news.stale = list; syncNews(); } }).catch(err => console.error(err));
+}
+
+const actionNames = ids => ids.map(k => `「${S.data.actions.find(a => a.id === k)?.name || k}」`).join("");
+
+/** a line over the editor: the templates move differently now / what is baked is older than the skeleton */
+function syncNews() {
+  if (!U) return;
+  const { fresh, mine, stale } = S.news, show = fresh.length || mine.length || stale.length;
+  U.news.classList.toggle("hidden", !show);
+  if (!show) { U.news.replaceChildren(); return; }
+  const btn = (act, cls, text, onclick) => h("button", { class: `btn sm ${cls}`, "data-act": act, onclick }, text);
+  U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": fresh.length || mine.length ? "templates" : "stale" }, icon("info", 15),
+    h("span", { class: "grow" },
+      fresh.length || mine.length ? h("b", {}, "动作模板更新了。") : null,
+      fresh.length ? `${actionNames(fresh)}你没改过，已经换成新动作。` : null,
+      mine.length ? `${actionNames(mine)}你自己改过，没有动。` : null,
+      stale.length ? `人物动画页里的${actionNames(stale)}还是以前烘的，要重新烘一次才是现在的样子。` : null),
+    mine.length ? btn("news-redo", "", "改过的也换成新动作…", redoMine) : null,
+    stale.length ? btn("news-bake", "primary", "重新烘…", openBake) : null,
+    btn("news-ok", stale.length ? "ghost" : "primary", "知道了", newsSeen)));
+}
+
+/** his own poses → the new template, only after he says so (one step of undo) */
+async function redoMine() {
+  const s = S, ids = s.news.mine.filter(k => s.doc.anims[k].frames);
+  const v = ids.length ? await ask("改过的动作也换成新动作？", [`${actionNames(ids)}里你摆的姿势会全部换掉。后悔了可以按 Ctrl+Z，保存以后就回不来了。`],
+    [{ label: "取消", value: null }, { label: "换掉，用新动作", value: "go", cls: "danger" }]) : "go";
+  if (v !== "go" || S !== s) return;
+  setPlaying(false);
+  edit(d => {
+    for (const k of ids) {
+      const { v: _, ...a } = d.anims[k], t = R.animationFor(rigNow(), a.template, { weapon: weaponNow() || undefined });
+      d.anims[k] = { ...a, frames: null, fps: t.fps, loop: t.loop };
+    }
+  });
+  s.news.mine = [];
+  syncNews();
+}
+
+/** seen: not said again. Written down at once when nothing else is waiting to be saved */
+async function newsSeen() {
+  const s = S, quiet = !dirty(), note = s.news.fresh.length || s.news.mine.length;
+  for (const k of s.news.mine) if (s.doc.anims[k].frames) s.doc.anims[k].v = R.TEMPLATE_VERSION;
+  s.news = { fresh: [], mine: [], stale: [] };
+  syncNews();
+  if (quiet && note) await save();
+  else syncTop();
 }
 
 /** a line over the editor when the parts don't look like the character */
@@ -1646,8 +1756,11 @@ async function openTemplate() {
   setPlaying(false);
   edit(d => {
     const tpl = sel.value || null, t = tpl && R.animationFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
-    d.anims[act] = { ...d.anims[act], template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) };
+    const { v: _, ...old } = d.anims[act];
+    d.anims[act] = { ...old, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) };
   });
+  s.news.mine = s.news.mine.filter(k => k !== act);
+  syncNews();
 }
 
 // ─── frame strip ───────────────────────────────────────────────────────────────

@@ -226,6 +226,9 @@ export function cleanAnims(src) {
       loop: a.loop === undefined || a.loop === null ? template === "walk" || template === "idle" : Boolean(a.loop),
       frames: Array.isArray(a.frames) ? a.frames.slice(0, 120).map(cleanPose) : []
     };
+    // own: changed by hand (false = exactly what the template gave); v: the template version it comes from (rig.js TEMPLATE_VERSION)
+    if (typeof a.own === "boolean") out[id].own = a.own;
+    if (Number.isInteger(a.v) && a.v > 0 && a.v < 1000) out[id].v = a.v;
   }
   return out;
 }

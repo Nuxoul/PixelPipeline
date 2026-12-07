@@ -10,6 +10,7 @@ import { encodePng, decodePng } from "../lib/png.mjs";
 import * as C from "../shared/character.js";
 import { handToFrame, mirrorHand } from "../shared/hands.js";
 import { FIGURE, standingPicture, partsSheet } from "./parts-figure.mjs";
+import { cleanAnims } from "../lib/rig-routes.mjs";
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };
@@ -176,6 +177,10 @@ try {
   const q = sv.anims.idle;
   check(q.fps === 60 && q.template === null && q.frames.length === 3 && q.frames[0].x === 0 && q.frames[0].rot.torso === 3600 && q.frames[0].rot.weapon === 30 && !("head" in q.frames[0].rot) && !("../a" in q.frames[0].rot) && q.frames[0].shift.torso.x === 1 && q.frames[0].weaponBehind === true && !("evil" in q.frames[0]), "乱七八糟的姿势整理好了");
   check(Object.keys(sv.anims).join() === "walk,attack,idle,up", "动作名字里的路径去掉了");
+  {
+    const c = cleanAnims({ a: { template: "walk", frames: [{}], own: false, v: 2 }, b: { template: "walk", frames: [{}], own: true, v: 1 }, c: { frames: [{}], own: "x", v: -3 } });
+    check(c.a.own === false && c.a.v === 2 && c.b.own === true && c.b.v === 1 && !("own" in c.c) && !("v" in c.c), "模板版本和「自己改过没有」跟着动作存，乱写的不要");
+  }
   r = await call("PUT", rigApi, { rig: { ...sv, anims: undefined, parts: [...sv.parts, { id: "hat", parent: "head", z: 9, pivot: { x: 1, y: 1 }, at: { x: 5, y: 0 }, png: pngUrl(FIGURE.cape) }] } });
   check(r.body.rig.anims.attack.frames.length === 3 && has(hero, "char/rig/part_hat.png") && r.body.rig.parts.find(p => p.id === "hat").w === FIGURE.cape.w, "不带动画就留着旧的；新部件带图");
   r = await call("PUT", rigApi, { rig: { ...r.body.rig, parts: r.body.rig.parts.filter(p => p.id !== "hat") } });

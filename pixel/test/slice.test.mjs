@@ -2,7 +2,8 @@
 import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels } from "../shared/slice.js";
 import { PART_IDS } from "../shared/parts.js";
 import { frameFromRegion } from "../shared/character.js";
-import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation } from "../shared/rig.js";
+import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation, handFor, bakeAnimation } from "../shared/rig.js";
+import { oldAnimationFor } from "../shared/rig-old.js";
 import { standingPicture } from "./parts-figure.mjs";
 
 let fails = 0;
@@ -58,6 +59,7 @@ const side = figure(40, 70, [
 ]);
 const flat = (() => { const s = standingPicture(); return frameFromRegion(s.rgba, s.w, s.h); })();   // no outlines at all
 
+const V1_SUM = 169140616;   // the same number came out of the code of version 1 (6e3efff)
 const hash = a => { let v = 7; for (const b of a) v = (v * 31 + b) >>> 0; return v; };
 const color = (rgba, i) => (rgba[i * 4 + 3] < 128 ? -1 : (rgba[i * 4] << 16) | (rgba[i * 4 + 1] << 8) | rgba[i * 4 + 2]);
 /** how many pixels of the rest pose differ from the picture */
@@ -108,6 +110,55 @@ for (const [name, g, want, least] of [
   check(strays(lab, f.w, f.h) === 0, `${name}：没有孤零零的单个像素`);
 }
 
+/** how the templates move: what makes a walk slide, a blow flip over, breathing hop */
+function motion(name, rig, H) {
+  const by = restInfo(rig).by, n = (a, b) => Math.round((b - a) * 100) / 100;
+  /** the sole of a lower leg: first and last column of its two lowest rows, pixels above the line */
+  const sole = (pose, side) => {
+    const { spr, x, y } = posePlacements(rig, pose).map.get(`leg_${side}_lower`);
+    let a = spr.w, b = -1;
+    for (let j = Math.max(0, spr.h - 2); j < spr.h; j++) for (let i = 0; i < spr.w; i++) if (spr.rgba[(j * spr.w + i) * 4 + 3] >= 128) { a = Math.min(a, i); b = Math.max(b, i); }
+    return { heel: x + a, toe: x + b, up: by - (y + spr.h - 1) };
+  };
+  const w = animationFor(rig, "walk").frames, legs = { front: 0, back: 4 }, gait = {};
+  for (const [side, at] of Object.entries(legs)) {
+    const s = w.map((_, i) => sole(w[(i + at) % 8], side));   // from this foot's heel strike on
+    // heel strike → down, down → passing → up; pushing off it stands on the toe
+    gait[side] = { back: [n(s[1].heel, s[0].heel), n(s[2].heel, s[1].heel), n(s[3].heel, s[2].heel), n(s[4].toe, s[3].toe)], up: s.map(v => v.up) };
+  }
+  const d = gait.front.back[1];
+  check(d >= 0.04 * H && Object.values(gait).every(g => g.back.every(v => v === d)), `${name}：走路踩地的脚每帧都往后退一样多，两只脚都不打滑（${gait.front.back.join(" ")} / ${gait.back.back.join(" ")}）`);
+  check(gait.front.up.join() === gait.back.up.join() && Math.max(...gait.front.up) >= 0.04 * H && gait.front.up.slice(0, 5).every(v => v === 0), `${name}：两条腿抬得一样高（${gait.front.up.join(" ")}）`);
+  const head = w.map(p => posePlacements(rig, p).map.get("head").P.y);
+  check(Math.max(...head) - Math.min(...head) >= 2 && head.every((v, i) => Math.abs(v - head[(i + 1) % 8]) <= Math.ceil(H / 60)), `${name}：走路头一点一点地上下，没有跳（${head.join(" ")}）`);
+
+  const weapon = { aim: -45, reach: H * 0.5 }, sw = animationFor(rig, "swing", { weapon }).frames, hands = sw.map(p => handFor(rig, p, { snap: true, aim: -45 })), dirs = hands.map(h => h.angle);
+  const turns = dirs.slice(1).map((a, i) => Math.abs(((a - dirs[i]) % 360 + 540) % 360 - 180));
+  check(sw.length >= 8 && sw.length <= 12 && Math.max(...turns) <= 90 && turns.filter(t => t > 45).length <= 1, `${name}：挥砍的剑一路转过去，没有一帧翻半圈（${dirs.join(" ")}）`);
+  const bodyX = sw.map(p => p.x), hit = bodyX.indexOf(Math.max(...bodyX));
+  check(Math.min(...bodyX.slice(0, hit)) < 0 && bodyX[hit] >= 0.1 * H && dirs[hit] === 45 && dirs[hit + 1] === 45 && Math.abs(bodyX.at(-1)) <= 2, `${name}：挥砍先往后坐、再冲出去、砍中停一下、回到原处（身体 ${bodyX.join(" ")}）`);
+  const near = sw.map(p => sole(p, "front")), far = sw.map(p => sole(p, "back"));
+  check(near.every(s => s.toe === near[0].toe && s.up === 0) && far[hit].heel - far[0].heel >= 0.1 * H && far.some(s => s.up > 0), `${name}：后脚不滑，前脚抬起来往前跨一步（${far[hit].heel - far[0].heel} 像素）`);
+  const guard = animationFor(rig, "idle", { weapon }).frames[0], h0 = handFor(rig, guard);
+  check(Math.hypot(h0.dx - hands[0].dx, h0.dy - hands[0].dy) < 1 && hands[0].angle === -45 && Math.hypot(h0.dx - hands.at(-1).dx, h0.dy - hands.at(-1).dy) < 0.08 * H, `${name}：挥砍从待机的姿势开始，也回到那里`);
+
+  const id = animationFor(rig, "idle", { weapon }), cv = canvasForAnimation(rig, id.frames);
+  const ys = id.frames.map(p => { const m = posePlacements(rig, p).map; return ["torso", "head", "arm_front_lower"].map(k => m.get(k).P.y); });
+  const hop = ys.filter((v, i) => v.every((y, k) => y !== ys[(i + 1) % ys.length][k])).length;
+  const pics = new Set(id.frames.map(p => hash(renderPose(rig, p, { canvas: cv }).all.rgba)));
+  check(pics.size >= 4 && hop === 0 && id.frames.every(p => ["front", "back"].every(s => JSON.stringify(sole(p, s)) === JSON.stringify(sole({}, s)))), `${name}：待机喘气有 ${pics.size} 张不一样的图，胸口、头、手先后动，脚不动`);
+
+  const de = animationFor(rig, "death"), low = bakeAnimation(rig, de).frames.map(({ all: q }) => { let l = -1; for (let i = 0; i < q.w * q.h; i++) if (q.rgba[i * 4 + 3] >= 128) l = Math.floor(i / q.w); return l - q.by; });
+  const lie = de.frames.map(p => Math.round(posePlacements(rig, p).map.get("torso").angle));
+  check(low.every(v => v === 0) && lie.every((a, i) => !i || a <= lie[i - 1]) && lie.at(-1) === -90, `${name}：倒下去一路往后倒，不陷进地里也不浮着（${lie.join(" ")}）`);
+
+  // the legs are never pulled out of the hips
+  const pull = Math.max(...[...w, ...sw, ...de.frames].flatMap(p => Object.entries(p.shift || {}).filter(([k]) => /^leg_/.test(k)).map(([, s]) => Math.hypot(s.x, s.y))));
+  check(pull <= 0.16 * H, `${name}：腿在胯那里最多挪 ${n(0, pull)} 像素（身高 ${H}）`);
+  // what was saved before the templates changed is still recognised (shared/rig-old.js)
+  check(["walk", "idle", "swing", "death"].every(k => { const a = oldAnimationFor(rig, k, { weapon }); return a.frames.length === { walk: 8, idle: 4, swing: 6, death: 6 }[k] && JSON.stringify(a.frames) !== JSON.stringify(animationFor(rig, k, { weapon }).frames); }), `${name}：老模板还在，认得出以前存的动作`);
+}
+
 // ─── the rig ───
 for (const [name, f] of [["大头短腿", chibi.f], ["正侧面", side.f], ["没有描边的小人", flat]]) {
   const J = guessJoints(f), lab = guessLabels(f, J), keep = [hash(f.rgba), hash(lab), JSON.stringify(J)].join();
@@ -146,10 +197,15 @@ for (const [name, f] of [["大头短腿", chibi.f], ["正侧面", side.f], ["没
       for (let i = 0; i < im.w * im.h; i++) if (im.rgba[i * 4 + 3] >= 128) last = Math.floor(i / im.w);
       if (last !== cv.by) low = false;
     }
-    // (without outlines the guess is only a start: a joint may show in a frame or two)
-    check(open <= (f === flat ? 3 : 0) && low, `${name}：${id} ${f === flat ? "关节差不多" : "每个关节"}都盖着（露 ${open} 处），最低的像素在脚底线上`);
+    // (without outlines the guess is only a start: an elbow may show now and then)
+    check(open <= (f === flat ? an.frames.length / 2 : 0) && low, `${name}：${id} ${f === flat ? "关节差不多" : "每个关节"}都盖着（露 ${open} 处），最低的像素在脚底线上`);
   }
+  motion(name, rig, f.h);
   if (name === "大头短腿") {
+    // rig-old.js must go on giving the numbers of version 1, or files saved then count as changed by hand
+    const v1 = ["walk", "idle", "swing", "death"].map(k => oldAnimationFor(rig, k, { weapon: { aim: -45, reach: 33 } }).frames.map(p => [p.x, p.y, p.rot, p.shift || 0, p.weaponBehind || 0]));
+    const sum = hash([...JSON.stringify(v1, (k, v) => (typeof v === "number" ? Math.round(v * 100) / 100 + 0 : v))].map(c => c.charCodeAt(0)));
+    check(sum === V1_SUM, `老模板的数字没变（${sum}）`);
     const turns = animationFor(rig, "walk").frames.concat(animationFor(rig, "swing").frames).map(p => Math.round(posePlacements(rig, p).map.get("head").angle));
     check(turns.every(a => a === 0), "走路和挥砍时头不转几度（小图转几度只会变毛）");
   }
