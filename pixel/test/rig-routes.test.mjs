@@ -101,7 +101,7 @@ try {
   // ─── nothing there yet ───
   let r = await call("GET", `/api/rig/${bare}`);
   check(r.status === 200 && r.body.ok && r.body.stand === null && r.body.rig === null && r.body.actions.length === 4, "没有朝右站立图：GET 照样能答，stand 和 rig 都是空");
-  for (const [sub, body] of [["sheet", {}], ["recut", {}], ["recut", { png: pngUrl(partsSheet()) }], ["bake", {}]]) {
+  for (const [sub, body] of [["slice", {}], ["sheet", {}], ["recut", {}], ["recut", { png: pngUrl(partsSheet()) }], ["bake", {}]]) {
     r = await call("POST", `/api/rig/${bare}/${sub}`, body);
     check(r.status === 400 && chinese(r) && /站立图/.test(r.body.error), `没有朝右站立图：${sub} 说清楚（${r.body.error}）`);
   }
@@ -273,6 +273,51 @@ try {
   now = json(hero, "char/work.json");
   check(!("mode" in now.cells["walk|right"]) && !("layers" in now.cells["walk|right"]) && has(hero, "char/cell_walk_right.png") && !has(hero, "char/cell_walk_right_back.png") && !has(hero, "char/cell_walk_right_front.png"), "改回普通格子：分层图删掉");
   check(has(hero, "char/rig/rig.json") && has(hero, "char/rig/part_head.png"), "骨骼自己的文件一直都在");
+
+  // ─── cut from the standing picture ───
+  {
+    const f = C.frameFromRegion(stand.rgba, stand.w, stand.h), n = f.w * f.h, rigFile = () => json(hero, "char/rig/rig.json"), view = async () => (await call("GET", rigApi)).body;
+    const animsOf = b => JSON.stringify(b.rig.anims);
+    let v = await view();
+    const was = v.rig.sheet.raw, anims0 = animsOf(v);
+    check(v.slice === null, "AI 部件图切的骨骼：slice 是空");
+    r = await call("POST", `${rigApi}/slice`, {});
+    const lab = Buffer.from(r.body.slice?.labels || "", "base64");
+    check(r.status === 200 && r.body.report.match === 1 && r.body.slice.w === f.w && r.body.slice.h === f.h && lab.length === n && lab.every((x, i) => (f.rgba[i * 4 + 3] >= 128) === (x > 0)), "什么都不给：自己猜，每个像素都有部件，站着 = 站立图");
+    check(r.body.rig.sheet === null && r.body.rig.slice.labels === "char/rig/labels.png" && has(hero, "char/rig/labels.png") && r.body.rig.parts.every(p => has(hero, p.file)) && animsOf(r.body) === anims0, "存成骨骼：labels.png 和部件图都在，编辑过的动画还在");
+    const prev = () => json(hero, "char/rig/rig.prev.json");
+    check(prev().sheet.raw === was && prev().parts.every(p => has(hero, p.file)), "原来的骨骼留在 rig.prev.json");
+    // corrected by hand and saved again
+    const mine = [...lab], at = mine.indexOf(6), j = { ...r.body.slice.joints, hip_back: null, knee_back: null, hand_front: { x: 10.5, y: 20.5 } };
+    mine[at] = 9;
+    r = await call("POST", `${rigApi}/slice`, { joints: j, labels: mine });
+    v = await view();
+    check(r.status === 200 && Buffer.from(v.slice.labels, "base64")[at] === 9 && v.slice.joints.hip_back === null && v.slice.joints.hand_front.x === 10.5 && !v.rig.parts.some(p => p.id === "leg_back_upper"), "改过的划分和关节点：存下来，读回来一样");
+    check(prev().sheet.raw === was, "再切一次：更早的那副骨骼还留着，没被盖掉");
+    r = await call("POST", `${rigApi}/slice`, { joints: j, labels: Buffer.from(mine).toString("base64") });
+    check(r.status === 200 && r.body.slice.labels === v.slice.labels, "划分也能用 base64 给");
+    const keep0 = bytes(hero, "char/rig/rig.json") + bytes(hero, "char/rig/labels.png");
+    for (const [b, why] of [[{ labels: mine.slice(1) }, "少一个像素"], [{ labels: mine.map(() => 77) }, "编号不认识"], [{ labels: 5 }, "不是列表"], [{ joints: { neck: { x: "a", y: 1 } } }, "关节点不是数"], [{ joints: [] }, "关节点是列表"]]) {
+      r = await call("POST", `${rigApi}/slice`, b);
+      check(r.status === 400 && chinese(r), `划分不对（${why}）：${r.body.error}`);
+    }
+    check(bytes(hero, "char/rig/rig.json") + bytes(hero, "char/rig/labels.png") === keep0, "被拒绝的什么都没改");
+    r = await call("PUT", rigApi, { rig: { ...v.rig, parts: v.rig.parts.map(p => (p.id === "head" ? { ...p, z: 8.2 } : p)) } });
+    check(r.status === 200 && r.body.slice && r.body.rig.slice.labels && r.body.rig.parts.find(p => p.id === "head").z === 8.2, "普通保存（先后、姿势）：划分还留着");
+    r = await call("POST", `${rigApi}/bake`, { actions: ["death"] });
+    check(r.status === 200 && r.body.cells.length === 2, "切出来的骨骼能烘");
+
+    // an AI sheet of somebody else: not used
+    const alien = partsSheet(3);
+    for (let i = 0; i < alien.rgba.length; i += 4) { const q = alien.rgba; [q[i], q[i + 1], q[i + 2]] = [255 - q[i + 2], 255 - q[i], 255 - q[i + 1]]; }
+    const before2 = bytes(hero, "char/rig/rig.json") + bytes(hero, "char/rig/labels.png") + bytes(hero, "char/rig/part_head.png") + bytes(hero, "char/rig/rig.prev.json");
+    r = await call("POST", `${rigApi}/recut`, { png: pngUrl(alien) });
+    check(r.status === 200 && r.body.ok && r.body.rejected === true && r.body.report.match < 0.5 && /对不上/.test(r.body.report.warnings[0]) && r.body.rig?.slice && r.body.raw, `AI 部件图对不上（${Math.round(r.body.report?.match * 100)}%）：不用，说清楚（${r.body.report?.warnings[0]}）`);
+    check(bytes(hero, "char/rig/rig.json") + bytes(hero, "char/rig/labels.png") + bytes(hero, "char/rig/part_head.png") + bytes(hero, "char/rig/rig.prev.json") === before2, "原来的骨骼一个字节都没动");
+    check(rigFile().sheet === null, "切出来的骨骼没有 AI 原图");
+    r = await call("POST", `${rigApi}/recut`, {});
+    check(r.status === 200 && !r.body.rejected && r.body.raw === was && r.body.slice === null && !has(hero, "char/rig/labels.png") && prev().slice?.labels === "char/rig/prev/labels.png" && has(hero, "char/rig/prev/labels.png"), "不指定原图：用切之前那张；对得上就换，切好的连划分一起留在 prev");
+  }
 
   // ─── the saved weapon was deleted from the library ───
   await call("DELETE", `/api/assets/${blade}`);

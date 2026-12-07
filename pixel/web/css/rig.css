@@ -1,5 +1,6 @@
 /* ==========================================================================
    骨骼编辑器：上面一条工具栏，中间「部件 | 大画面 | 数值」，下面动画帧；整页正好占满窗口，不用滚
+   「分部件」时右边宽一点：上面是动着的预览，下面是涂的工具
    ========================================================================== */
 
 main:has(.rig-editor) {
@@ -149,6 +150,52 @@ main:has(.rig-editor) {
 .rig-ground.bad { color: var(--err); font-weight: 600; }
 .rig-ground.air { color: var(--warn); }
 
+/* ─── 分部件 ─────────────────────────────────────────────────────────────── */
+.rig-notice { align-items: center; flex: none; padding: 6px 8px 6px 12px; }
+.rig-notice .ico { margin-top: 0; }
+.rig-notice .btn { flex: none; }
+.rig-editor.mode-slice .rig-main { grid-template-columns: 190px minmax(0, 1fr) 330px; }
+.rig-slice-tip { display: none; }
+.rig-editor.mode-slice .rig-slice-tip { display: inline; }
+.rig-editor.mode-slice .rig-strip-bar :is([data-act="template"], [data-act="add-frame"], [data-act="copy-frame"], [data-act="del-frame"], [data-act="frame-left"], [data-act="frame-right"]) { display: none; }
+.rig-part.slice { padding-right: 8px; }
+.rig-part.slice > i { width: 13px; height: 13px; border-radius: 3px; }
+.rig-part.slice > em { font-style: normal; font-size: var(--fs-xs); color: var(--muted); }
+.rig-part.slice.none > span, .rig-part.slice.none > i { opacity: 0.45; }
+.rig-tint input[type="range"] { width: 84px; }
+.rig-preview {
+  display: block;
+  width: 100%;
+  height: clamp(170px, 34vh, 320px);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #1b202b;
+  cursor: pointer;
+}
+.rig-tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.rig-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.rig-tools button:hover { color: var(--text); border-color: var(--border-strong); }
+.rig-tools button.on { color: #fff; background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
+.rig-chip { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-2); min-height: 20px; }
+.rig-chip > i { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+.rig-chip b { color: var(--text); }
+.rig-cut-warn { padding: 6px 9px; max-height: 92px; overflow-y: auto; }
+.ok-text { color: var(--ok); }
+.warn-text { color: var(--warn); }
+
 /* ─── 右边数值 ───────────────────────────────────────────────────────────── */
 .rig-props { overflow-y: auto; gap: 0; }
 .rig-group {
@@ -246,6 +293,24 @@ main:has(.rig-editor) {
 }
 .rig-start-pic img { width: 100%; height: 100%; object-fit: contain; }
 .rig-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); }
+.rig-other > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+.rig-other > summary::-webkit-details-marker { display: none; }
+.rig-other > summary:hover { color: var(--text); }
+.rig-other[open] > summary .ico { transform: rotate(180deg); }
+.rig-other-body { margin-top: 10px; }
+.rig-reject { display: flex; gap: 14px; align-items: flex-end; }
+.rig-reject figure { margin: 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.rig-reject figure.wide { flex: 1; align-items: center; }
+.rig-reject img { display: block; height: 190px; max-width: 100%; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; }
+.rig-reject figcaption { font-size: var(--fs-xs); color: var(--muted); text-align: center; }
 .rig-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .rig-choice {
   display: flex;
@@ -274,12 +339,14 @@ main:has(.rig-editor) {
 
 @media (max-width: 1380px) {
   .rig-main { grid-template-columns: 168px minmax(0, 1fr) 236px; gap: 6px; }
+  .rig-editor.mode-slice .rig-main { grid-template-columns: 168px minmax(0, 1fr) 300px; }
   .rig-viewbar { gap: 4px; padding: 5px 6px; }
   .rig-toggle, .rig-seg button { padding: 0 7px; }
 }
 @media (max-height: 780px) {
   .rig-editor { gap: 6px; }
   .rig-part { height: 25px; }
+  .rig-preview { height: 35vh; }
   .rig-group { padding: 6px 0; gap: 5px; }
 }
 @media (max-width: 900px) {

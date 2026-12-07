@@ -8,6 +8,9 @@
  * S.doc is the edited document (plain JSON, undo = snapshots of it):
  *   { parts: [{ id, parent, pivot, at, z }], grip, weaponZ, weapon, anims: { <action>: { template, fps, loop, frames } } }
  *   frames: null = untouched, made from the template on the fly (so it follows moved joints and another weapon).
+ * A skeleton cut from the standing picture has `slice` + `z` instead of parts + grip:
+ *   slice: { joints (shared/slice.js), labels: one letter per pixel of the standing picture, "A" = empty, "B" = SLICE_PARTS[0]… }
+ *   z: { <part>: drawing order }. Its parts and grip are made from that on the fly: always read partList() / gripNow().
  */
 import { h, api, toast, navigate, modal, getPresets } from "./util.js";
 import { loadRgba, rgbaToCanvas, fileToDataUrl } from "./imageio.js";
@@ -17,6 +20,7 @@ import * as R from "/shared/rig.js";
 import * as C from "/shared/character.js";
 import * as HD from "/shared/hands.js";
 import { PART_SPEC } from "/shared/parts.js";
+import * as SL from "/shared/slice.js";
 
 const TEMPLATES = [["walk", "走路"], ["idle", "待机（喘气）"], ["swing", "挥砍"], ["death", "倒地"]];
 const JOINT_NAMES = {
@@ -25,6 +29,16 @@ const JOINT_NAMES = {
   leg_back_upper: "胯", leg_front_upper: "胯", leg_back_lower: "膝盖", leg_front_lower: "膝盖"
 };
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
+/** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
+const BAD_MATCH = 0.5;
+/** part → the joint of slice.js it turns around; the grip is the near hand */
+const JOINT_OF = {
+  head: "neck", torso: "waist", cape: "cape", grip: "hand_front",
+  arm_front_upper: "shoulder_front", arm_front_lower: "elbow_front", arm_back_upper: "shoulder_back", arm_back_lower: "elbow_back",
+  leg_front_upper: "hip_front", leg_front_lower: "knee_front", leg_back_upper: "hip_back", leg_back_lower: "knee_back"
+};
+const SLICE_INFO = new Map(SL.SLICE_PARTS.map((p, i) => [p.id, { ...p, v: i + 1 }]));
+const TORSO_V = SLICE_INFO.get("torso").v;
 const MAX_UNDO = 100, MAX_ZOOM = 40;
 const COLORS = { near: "#ffb454", far: "#6fb1ff", mid: "#7ee2a8", sel: "#ffe45c", grip: "#ff6fae", ground: "#4ad0a0" };
 
@@ -33,7 +47,7 @@ let U = null;      // its page elements
 let token = 0;     // a newer render() makes older async work stop
 
 const clone = v => JSON.parse(JSON.stringify(v));
-const partName = id => (id === "weapon" ? "武器" : id === "grip" ? "握点" : PART_SPEC[id]?.name || id);
+const partName = id => (id === "weapon" ? "武器" : id === "grip" ? "握点" : SLICE_INFO.get(id)?.name || PART_SPEC[id]?.name || id);
 const jointName = id => JOINT_NAMES[id] || "关节";
 const round = (v, k = 1) => Math.round(v * k) / k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -61,6 +75,7 @@ function closeEditor() {
   U.ro.disconnect();
   cancelAnimationFrame(U.raf);
   cancelAnimationFrame(U.playRaf);
+  cancelAnimationFrame(U.prevRaf);
   U = null;
 }
 
@@ -139,7 +154,7 @@ async function renderPick(el) {
     const r = await api(`/api/rig/${a.id}`).catch(() => null);
     if (my !== token) return;
     const tag = tags.get(a.id);
-    [tag.className, tag.textContent] = !r ? ["tag err", "读不出来"] : r.rig ? ["tag ok", "有骨骼"] : r.stand ? ["tag blue", "可以做骨骼"] : ["tag", "还没有朝右的图"];
+    [tag.className, tag.textContent] = !r ? ["tag err", "读不出来"] : r.rig ? (badMatch(r) ? ["tag accent", "部件不像，要重切"] : ["tag ok", "有骨骼"]) : r.stand ? ["tag blue", "可以做骨骼"] : ["tag", "还没有朝右的图"];
   }
 }
 
@@ -203,13 +218,22 @@ function showNoRig() {
       h("div", { class: "rig-start-pic checker" }, h("img", { class: "px", src: S.data.stand.url })),
       h("div", { class: "stack grow" },
         h("h3", {}, "先把人物拆成部件"),
-        h("div", { class: "text-2" }, "AI 照着左边这张朝右的图，把头、身体、披风、胳膊、腿分开画在一张图上（部件图），程序再切开、装上关节。一个人物只要做一次，之后摆姿势、做动画都不花钱。"),
+        h("div", { class: "text-2" }, "程序直接把左边这张站立图切成头、身体、披风、胳膊、腿，再装上关节。用的就是图上原来的像素，所以站着的时候和原图一模一样。切得不对的地方，涂几下就能改。"),
+        h("div", {}, h("button", { class: "btn primary lg", "data-act": "slice", onclick: () => sliceFromStand() }, icon("crop", 15), "从站立图切部件（不花钱）")),
         S.failed ? failedBox() : null,
-        sheetChoices(() => {})))));
+        otherWays(() => {})))));
 }
 
+/** the AI sheet and a sheet from disk: second choice */
+const otherWays = close => h("details", { class: "rig-other", "data-act": "other-ways" },
+  h("summary", {}, icon("chevronDown", 12), "其他办法（AI 部件图）"),
+  h("div", { class: "stack-sm rig-other-body" },
+    h("div", { class: "callout warn" }, icon("warn", 14), "AI 经常把部件画错：脸没了、颜色变了、一格里画了整条腿。画得太不像的时候，程序不会用它，但图的钱已经花了。"),
+    sheetChoices(close)));
+
 const failedBox = () => h("div", { class: "callout err" }, icon("warn", 15),
-  h("div", {}, `上一张部件图没切出来：${S.failed.error}`, S.failed.raw ? [" ", h("a", { href: `/data/raw/${S.failed.raw}`, target: "_blank" }, "看 AI 画的原图"), "（图已经留着，没有白画）"] : null));
+  S.failed.rejected ? h("div", {}, `上一张部件图和原图只有 ${pct(S.failed.match)} 像，没有用它。`, S.failed.raw ? h("a", { href: `/data/raw/${S.failed.raw}`, target: "_blank" }, "看那张图") : null)
+  : h("div", {}, `上一张部件图没切出来：${S.failed.error}`, S.failed.raw ? [" ", h("a", { href: `/data/raw/${S.failed.raw}`, target: "_blank" }, "看 AI 画的原图"), "（图已经留着，没有白画）"] : null));
 
 // ─── parts sheet (AI picture → parts) ──────────────────────────────────────────
 
@@ -218,7 +242,7 @@ function sheetChoices(close) {
   const pickBox = h("div", {}, h("span", { class: "spinner" }));
   let picker = null;
   servicePicker().then(p => { picker = p; pickBox.replaceChildren(p.el); }).catch(err => pickBox.replaceChildren(h("span", { class: "err" }, err.message)));
-  const aiBtn = h("button", { class: "btn primary", "data-act": "sheet", onclick: async () => {
+  const aiBtn = h("button", { class: "btn", "data-act": "sheet", onclick: async () => {
     const p = picker?.get();
     if (!p) { toast("先选 AI 服务和模型（没有就去「设置」里加）", "err"); return; }
     if (await aiSheet(p)) close();
@@ -229,7 +253,7 @@ function sheetChoices(close) {
     file.value = "";
     if (f && await recut({ png: await fileToDataUrl(f) })) close();
   });
-  const raw = S.data.rig?.sheet?.raw || S.failed?.raw;
+  const raw = S.failed?.raw || S.data.rig?.sheet?.raw;
   return h("div", { class: "rig-choices" },
     h("div", { class: "rig-choice" },
       h("b", {}, "让 AI 画部件图"),
@@ -248,7 +272,7 @@ function sheetChoices(close) {
 async function mayReplaceRig(title, extra = [], okLabel = "重新切") {
   const lines = [...extra], buttons = [{ label: "取消", value: null }];
   const edited = S.doc ? S.data.actions.filter(a => S.doc.anims[a.id]?.frames) : [];
-  if (S.doc) lines.push("现在的部件、关节位置、前后顺序都会换成新切出来的，调过的关节要重新调。");
+  if (S.doc) lines.push(`现在的部件、关节位置、前后顺序都会换成新切出来的，调过的关节要重新调${S.doc.slice || S.standChanged ? "，在站立图上涂过的也没有了" : ""}。`);
   if (edited.length) lines.push(`你摆过的动作（${edited.map(a => a.name).join("、")}）会留着，但关节变了，样子可能要再修一下。`);
   if (S.doc && dirty()) {
     lines.push(h("div", { class: "callout warn" }, icon("warn", 14), "有改动还没保存。不先保存的话，没保存的动作也会没掉。"));
@@ -271,7 +295,32 @@ async function recut(body) {
   return replaceRig("正在切部件图…", `/api/rig/${S.id}/recut`, body);
 }
 
-async function replaceRig(text, path, body) {
+/** the skeleton was cut from an AI sheet that doesn't look like the character (data = a GET answer) */
+const matchOf = data => (data.rig && !data.slice ? data.rig.sheet?.report?.match : null);
+const badMatch = data => { const m = matchOf(data); return Number.isFinite(m) && m < BAD_MATCH; };
+
+/** cut the standing picture (free). A click on it is the yes: it only asks when something he made could get lost */
+async function sliceFromStand() {
+  if (S.busy) return false;
+  if (S.doc && (dirty() || !badMatch(S.data)) && !(await mayReplaceRig("改用站立图切部件？", ["新的部件直接从站立图上切下来，站着的时候和原图一模一样。不花钱。"], "开始切"))) return false;
+  return replaceRig("正在切站立图…", `/api/rig/${S.id}/slice`, {}, "slice");
+}
+
+/** the AI's sheet was too different from the character, so the server didn't use it */
+function showRejected(r) {
+  const m = modal("这张部件图不像，没有用它"), had = Boolean(S.doc);
+  m.body.append(h("div", { class: "stack", "data-screen": "rejected" },
+    h("div", { class: "rig-reject" },
+      h("figure", {}, h("img", { class: "px checker", src: S.data.stand.url }), h("figcaption", {}, "你的人物")),
+      r.raw ? h("figure", { class: "wide" }, h("a", { href: `/data/raw/${r.raw}`, target: "_blank", title: "点开看大图" }, h("img", { class: "checker", src: `/data/raw/${r.raw}` })), h("figcaption", {}, "这次的部件图")) : null),
+    h("div", {}, "拼起来和站立图只有 ", h("b", { class: "err" }, pct(r.report?.match)), ` 像，装上去会不成样子。${had ? "现在用的骨骼没有动。" : "所以没有用它来做骨骼。"}`),
+    h("div", { class: "text-2" }, S.doc?.slice ? "现在这套就是从站立图切的，和原图一模一样。哪块分错了，到「分部件」里涂一下就行。" : "建议直接从站立图切：用的是原图的像素，不会走样，也不花钱。")),
+  h("div", { class: "modal-foot" }, h("span", { class: "grow" }),
+    h("button", { class: "btn", onclick: () => m.close() }, had ? "留着现在的骨骼" : "先不切"),
+    S.doc?.slice ? null : h("button", { class: "btn primary", "data-act": "slice", onclick: () => { m.close(); sliceFromStand(); } }, icon("crop", 14), "从站立图切部件")));
+}
+
+async function replaceRig(text, path, body, mode = "joints") {
   const s = S, my = token, done = busy(text);
   try {
     const r = await post(path, body);
@@ -282,17 +331,24 @@ async function replaceRig(text, path, body) {
       return false;
     }
     if (S !== s || my !== token) { toast("部件图做好了，回到骨骼页就能看到", "ok"); return true; }
+    if (r.rejected) {
+      s.failed = { raw: r.raw, rejected: true, match: r.report?.match };
+      if (!s.doc) showNoRig();
+      showRejected(r);
+      return true;
+    }
     s.failed = null;
     s.data = r;
     // animations nobody changed are made again from the template for the new joints
     const untouched = s.doc ? Object.keys(s.doc.anims).filter(k => !s.doc.anims[k].frames) : [];
-    s.keep = { act: s.act, mode: "joints", untouched };
+    s.keep = { act: s.act, mode, untouched };
     closeEditor();
     await show();
     if (S !== s || !s.doc) return true;
     s.busy = false;
     if (untouched.length) await save();
-    showReport(r.report);
+    if (mode === "slice") toast("切好了。右边动起来看一看，哪块跟错了就选对部件涂一下", "ok");
+    else showReport(r.report);
     return true;
   } catch (err) {
     toast(`没做成：${err.message}`, "err");
@@ -330,11 +386,17 @@ function showReport(rep) {
 }
 
 function openSheetDialog() {
-  const m = modal("部件图", { wide: true });
+  const m = modal("换一套部件", { wide: true }), cut = Boolean(S.doc.slice);
   m.body.append(h("div", { class: "stack" },
+    h("div", { class: "rig-choice" },
+      h("b", {}, cut ? "现在这套是从站立图切的" : "从站立图切部件"),
+      h("div", { class: "muted small" }, cut ? "哪块分错了，到「分部件」里涂一下就行；想从头来，那里有「重新自动分」。" : "用的就是站立图上原来的像素，站着的时候和原图一模一样，不花钱。"),
+      h("div", {}, cut
+        ? h("button", { class: "btn primary", "data-act": "to-slice", onclick: () => { m.close(); setMode("slice"); } }, icon("brush", 14), "去分部件")
+        : h("button", { class: "btn primary", "data-act": "slice", onclick: async () => { if (await sliceFromStand()) m.close(); } }, icon("crop", 14), "从站立图切部件（不花钱）"))),
     S.failed ? failedBox() : null,
-    S.data.rig?.sheet?.report ? h("div", { class: "stack-sm" }, h("b", {}, "现在用的这套部件"), reportBox(S.data.rig.sheet.report)) : null,
-    sheetChoices(() => m.close())));
+    !cut && S.data.rig?.sheet?.report ? h("div", { class: "stack-sm" }, h("b", {}, "现在用的这套部件（AI 部件图切的）"), reportBox(S.data.rig.sheet.report)) : null,
+    otherWays(() => m.close())));
 }
 
 // ─── document ──────────────────────────────────────────────────────────────────
@@ -355,23 +417,33 @@ async function loadDoc() {
   const img = await loadRgba(s.data.stand.url);
   if (my !== token) return;
   s.stand = C.frameFromRegion(img.rgba, img.w, img.h);
+  const labels = s.data.slice ? labelsFrom(s.data.slice.labels) : null;
+  // the standing picture was made again since: the old cut doesn't fit on it any more
+  // (the server gives no cut at all when the size is another one)
+  s.standChanged = labels ? !labelsFit(labels, s.stand) : Boolean(rig.slice);
   const doc = {
-    parts: rig.parts.map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at || p.pivot, z: p.z })),
-    grip: rig.grip || null, weaponZ: rig.weaponZ ?? R.DEFAULT_WEAPON_Z,
+    ...(labels && !s.standChanged
+      ? { slice: { joints: clone(s.data.slice.joints), labels: packLabels(labels) }, z: Object.fromEntries(rig.parts.map(p => [p.id, p.z])) }
+      : { parts: rig.parts.map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at || p.pivot, z: p.z })), grip: rig.grip || null }),
+    weaponZ: rig.weaponZ ?? R.DEFAULT_WEAPON_Z,
     weapon: s.data.weapons.some(w => w.id === rig.weapon) ? rig.weapon : null, anims: {}
   };
   // a fresh skeleton starts with the weapon previewed on the character page
   const known = localStorage.getItem(WEAPON_LS);
   if (!doc.weapon && !Object.keys(rig.anims || {}).length && s.data.weapons.some(w => w.id === known)) doc.weapon = known;
   Object.assign(s, {
-    doc, undo: [], redo: [], live: null, rigRev: 0, rigKey: "", rig: null, pictures: new Map(), derived: new Map(), base: rig,
+    doc, undo: [], redo: [], live: null, cuts: new Map(), lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, pictures: new Map(), derived: new Map(), base: rig,
     mode: s.keep?.mode || "pose", act: s.keep?.act && s.data.actions.some(a => a.id === s.keep.act) ? s.keep.act : s.data.actions[0]?.id,
     frame: 0, sel: "arm_front_upper", hover: null, hidden: new Set(), playing: false, legsStay: true, test: 0,
+    tool: "brush", brush: 1, fillBy: "part", prevOn: true, prevShown: -1, prevDirty: true, prevFrames: null,
     view: { z: 6, ox: 0, oy: 0, auto: true },
-    opt: { layer: "all", left: false, onion: false, weapon: true, joints: true, ref: true, ghost: 100, ...JSON.parse(localStorage.getItem(VIEW_LS) || "{}") }
+    opt: { layer: "all", left: false, onion: false, weapon: true, joints: true, ref: true, ghost: 100, tintOn: true, tint: 50, ...JSON.parse(localStorage.getItem(VIEW_LS) || "{}") }
   });
   s.opt.layer = "all"; s.opt.left = false;   // never start in a view that hides something
-  if (!s.pics.has(s.sel)) s.sel = rig.parts[0].id;
+  if (s.mode === "slice" && !doc.slice) s.mode = "pose";
+  // saved with another version of the cutting: the next save sends the cut again, so what is baked is what is shown
+  s.savedSlice = doc.slice && sameAsSaved() ? sliceKey() : null;
+  if (!partList().some(p => p.id === s.sel)) s.sel = rootId();
   await loadWeapon(doc.weapon);
   if (my !== token) return;
   for (const a of s.data.actions) {
@@ -386,7 +458,7 @@ async function loadDoc() {
   }
   // animations of actions the character page no longer has: kept as they are
   for (const [k, a] of Object.entries(rig.anims || {})) if (!doc.anims[k]) s.otherAnims = { ...(s.otherAnims || {}), [k]: a };
-  s.standAt = alignStand();
+  s.standAt = doc.slice ? { x: 0, y: 0, canvas: rgbaToCanvas(s.stand.rgba, s.stand.w, s.stand.h) } : alignStand();
   s.saved = docKey();
 }
 
@@ -404,13 +476,94 @@ function samePoses(a, b) {
 const docKey = () => JSON.stringify(S.doc);
 const dirty = () => docKey() !== S.saved;
 
+// ─── the cut (which pixel of the standing picture belongs to which part) ───────
+
+const packLabels = arr => { let s = ""; for (let i = 0; i < arr.length; i++) s += String.fromCharCode(65 + arr[i]); return s; };
+const unpackLabels = s => { const a = new Uint8Array(s.length); for (let i = 0; i < a.length; i++) a[i] = s.charCodeAt(i) - 65; return a; };
+/** the server's form: numbers or base64 of the bytes */
+const labelsFrom = v => (typeof v === "string" ? Uint8Array.from(atob(v), c => c.charCodeAt(0)) : Uint8Array.from(v || []));
+const labelsToBase64 = arr => { let s = ""; for (const v of arr) s += String.fromCharCode(v); return btoa(s); };
+const labelsFit = (lab, f) => lab.length === f.w * f.h && lab.every((v, i) => (f.rgba[i * 4 + 3] >= 128) === v > 0 && v <= SL.SLICE_PARTS.length);
+
+/** the labels of the document (don't change them in place) */
+function labelsNow() {
+  const str = S.doc.slice.labels;
+  if (S.lab?.str !== str) S.lab = { str, arr: unpackLabels(str) };
+  return S.lab.arr;
+}
+const sliceKey = () => `${JSON.stringify(S.doc.slice.joints)}|${S.doc.slice.labels}`;
+
+/** the document's cut as parts with pixels: { rig, report } (the last few are kept: undo, redo) */
+function cutNow() {
+  const key = sliceKey(), have = S.cuts.get(key);
+  if (have) return have;
+  const c = SL.rigFromLabels(S.stand, labelsNow(), S.doc.slice.joints), last = S.lastCut;
+  for (const p of c.rig.parts) {
+    // a part that stayed the same keeps its old picture, and with it everything already turned from it
+    const q = last?.rig.parts.find(o => o.id === p.id);
+    if (q && q.w === p.w && q.h === p.h && q.rgba.every((v, i) => v === p.rgba[i])) { p.rgba = q.rgba; p.blank = q.blank; }
+    else p.blank = new Uint8ClampedArray(p.rgba.length);
+  }
+  if (S.cuts.size > 12) S.cuts.delete(S.cuts.keys().next().value);
+  S.cuts.set(key, c);
+  S.lastCut = c;
+  return c;
+}
+
+/** the part pictures on the server are the ones cut here */
+function sameAsSaved() {
+  const parts = cutNow().rig.parts, near = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
+  return parts.length === S.pics.size && parts.every(p => {
+    const q = S.pics.get(p.id), o = S.data.rig.parts.find(k => k.id === p.id);
+    if (!q || q.w !== p.w || q.h !== p.h || !near(o.pivot, p.pivot) || !near(o.at, p.at)) return false;
+    for (let i = 0; i < p.rgba.length; i += 4) {
+      if (p.rgba[i + 3] < 128 ? q.rgba[i + 3] >= 128 : q.rgba[i + 3] < 128 || p.rgba[i] !== q.rgba[i] || p.rgba[i + 1] !== q.rgba[i + 1] || p.rgba[i + 2] !== q.rgba[i + 2]) return false;
+    }
+    return true;
+  });
+}
+
+const countsNow = () => { const n = new Array(SL.SLICE_PARTS.length + 1).fill(0); for (const v of labelsNow()) n[v]++; return n; };
+
+/** the joint a part turns around, in the standing picture (joints the program didn't find: where it put the part) */
+function jointPoint(id) {
+  const j = S.doc.slice.joints[JOINT_OF[id]];
+  if (j) return j;
+  const rig = rigNow();
+  if (id === "grip") return rig.grip ? R.partToWorld(rig, R.forwardKinematics(rig, {}), rig.grip.part, rig.grip.x, rig.grip.y) : null;
+  const q = R.forwardKinematics(rig, {})[id];
+  return q ? { x: q.x, y: q.y } : null;
+}
+
+/** pixels the skeleton standing still has different from the standing picture (only a changed drawing order can do that) */
+function restDiff() {
+  const rig = rigNow();
+  if (S.diff?.rev === S.rigRev) return S.diff.n;
+  const rest = restNow(), f = S.stand, r = R.renderPose(rig, {}, { canvas: { x0: 0, y0: 0, w: f.w, h: f.h, ax: rest.ax, by: rest.by } }).all.rgba, b = rest.box;
+  let n = b.x0 < 0 || b.y0 < 0 || b.x1 > f.w || b.y1 > f.h ? 1 : 0;
+  for (let i = 0; i < r.length; i += 4) {
+    const on = r[i + 3] >= 128;
+    if (on !== f.rgba[i + 3] >= 128 || (on && (r[i] !== f.rgba[i] || r[i + 1] !== f.rgba[i + 1] || r[i + 2] !== f.rgba[i + 2]))) n++;
+  }
+  S.diff = { rev: S.rigRev, n };
+  return n;
+}
+
+/** parts and grip of the document, whichever way it was made */
+const partList = () => (S.doc.slice ? rigNow().parts : S.doc.parts);
+const gripNow = () => (S.doc.slice ? rigNow().grip : S.doc.grip);
+
 /** the document as a rig.js rig (rebuilt only when parts / grip / order changed) */
 function rigNow() {
-  const key = JSON.stringify([S.doc.parts, S.doc.grip, S.doc.weaponZ]);
+  const d = S.doc, key = d.slice ? `${sliceKey()}|${JSON.stringify(d.z)}|${d.weaponZ}` : JSON.stringify([d.parts, d.grip, d.weaponZ]);
   if (key !== S.rigKey) {
+    const cut = d.slice ? cutNow().rig : null;
     S.rigKey = key;
     S.rigRev++;
-    S.rig = { version: 1, view: "right", height: S.base.height, weaponZ: S.doc.weaponZ, grip: S.doc.grip, parts: S.doc.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) };
+    S.rig = {
+      version: 1, view: "right", slice: cut ? true : null, height: cut ? cut.height : S.base.height, weaponZ: d.weaponZ, grip: cut ? cut.grip || null : d.grip,
+      parts: cut ? cut.parts.map(p => ({ ...p, parent: p.parent || null, z: d.z[p.id] ?? p.z })) : d.parts.map(p => ({ ...p, ...S.pics.get(p.id) }))
+    };
     S.rest = R.restInfo(S.rig);
     S.reach = new Map();
   }
@@ -434,8 +587,11 @@ const weaponNow = () => (S.doc.weapon ? S.weapons.get(S.doc.weapon) || null : nu
 /** the same snapping the server bakes with */
 const snapOpts = () => ({ snap: true, aim: weaponNow()?.aim ?? -45 });
 
-/** standing, weapon held up (the first frame of 待机): new frames start from it */
-const standPose = () => clone(R.animationFor(rigNow(), "idle", { weapon: weaponNow() || undefined }).frames[0]);
+/**
+ * Standing (the first frame of 待机): new frames start from it. With a cut the body is exactly the standing picture,
+ * so the weapon isn't given: 待机 with a weapon bends the near arm.
+ */
+const standPose = () => clone(R.animationFor(rigNow(), "idle", { weapon: (!S.doc.slice && weaponNow()) || undefined }).frames[0]);
 
 /** the frames of an action: its own, or the template's (made again when joints / weapon changed) */
 function framesOf(act = S.act) {
@@ -518,6 +674,13 @@ const redo = () => step(S.redo, S.undo);
 /** redraw everything that shows the document */
 function changed({ live = false } = {}) {
   if (!U) return;
+  if (S.mode === "slice") {
+    S.prevDirty = true;
+    if (!live) { S.frame = clamp(S.frame, 0, frameCount() - 1); drawStrip(); }
+    drawParts(); syncPanel(); syncTop(); requestDraw();
+    return;
+  }
+  fixSelection();
   S.frame = clamp(S.frame, 0, frameCount() - 1);
   if (live) { const c = U.thumbs.children[S.frame]?.querySelector("canvas"); if (S.mode === "pose" && c) drawThumb(c, poseNow(), thumbBox(), U.thumbScale); }
   else { drawStrip(); drawParts(); }
@@ -531,14 +694,20 @@ function changed({ live = false } = {}) {
 async function save() {
   if (!S?.doc || S.busy || S.saving) return false;
   if (S.live) endLive();
-  const s = S, key = docKey(), d = s.doc;
+  const s = S, key = docKey(), d = clone(s.doc), cutKey = d.slice ? sliceKey() : null, cutLabels = d.slice ? labelsNow() : null;
+  // everything is taken now: he may go on painting while the server is busy
+  const rig = { version: 1, view: "right", height: rigNow().height, weaponZ: d.weaponZ, grip: gripNow(), parts: partList().map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at, z: p.z })) };
   s.saving = true;
   syncTop();
   try {
     const anims = { ...(s.otherAnims || {}) };
-    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: framesOf(k) };
-    const r = await api(`/api/rig/${s.id}`, { method: "PUT", body: { rig: { version: 1, view: "right", height: s.base.height, weaponZ: d.weaponZ, grip: d.grip, parts: d.parts }, anims, weapon: d.weapon } });
-    s.data = { ...s.data, rig: r.rig };
+    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)) };
+    if (d.slice && cutKey !== s.savedSlice) {
+      await api(`/api/rig/${s.id}/slice`, { method: "POST", body: { joints: d.slice.joints, labels: labelsToBase64(cutLabels) } });
+      s.savedSlice = cutKey;
+    }
+    const r = await api(`/api/rig/${s.id}`, { method: "PUT", body: { rig, anims, weapon: d.weapon } });
+    s.data = { ...s.data, rig: r.rig, slice: r.slice ?? s.data.slice };
     s.saved = key;
     return true;
   } catch (err) {
@@ -730,7 +899,7 @@ function showEditor() {
   const canvas = h("canvas", { class: "rig-canvas", tabindex: "-1" });
   const stage = h("div", { class: "rig-stage" }, canvas);
   U = { canvas, stage, raf: 0, playRaf: 0, panelKey: "", syncs: [], thumbScale: 1 };
-  U.modeSeg = segmented([["pose", "摆姿势", "转动部件、做动画帧"], ["joints", "调关节", "改关节点和握点的位置"]], () => S.mode, setMode, "mode");
+  U.modeSeg = segmented([["slice", "分部件", "站立图上哪块像素归哪个部件，分错了涂一下"], ["joints", "调关节", "改关节点和握点的位置"], ["pose", "摆姿势", "转动部件、做动画帧"]], () => S.mode, m => (m === "slice" && !S.doc.slice ? askSlice() : setMode(m)), "mode");
   U.undoBtn = iconBtn("undo", "撤销 (Ctrl+Z)", undo, { "data-act": "undo" });
   U.redoBtn = iconBtn("redo", "重做 (Ctrl+Y)", redo, { "data-act": "redo" });
   U.state = h("span", { class: "rig-state" });
@@ -742,9 +911,12 @@ function showEditor() {
   U.refBtn = toggle("站立图", "把原来的站立图淡淡地垫在后面，对照关节位置", "ref");
   U.weaponBtn = toggle("武器", "画不画武器", "weapon", () => { fitIfAuto(); changed(); });
   U.jointsBtn = toggle("关节点", "画不画关节点和骨头线", "joints");
+  U.leftSeeBtn = toggle("朝左看", "左右翻过来看（朝左的动画就是这样翻的），也能照样改", "left", () => { fitIfAuto(); requestDraw(); });
+  const tint = h("input", { type: "range", min: 10, max: 100, value: S.opt.tint, title: "颜色涂得多浓", "data-range": "tint", oninput: () => { S.opt.tint = +tint.value; S.opt.tintOn = true; U.tintBtn.classList.add("on"); requestDraw(); }, onchange: () => { saveOpts(); tint.blur(); } });
+  U.tintBtn = toggle("部件颜色", "每个部件盖一层自己的颜色；关掉就是原图 (C)", "tintOn");
+  U.tintBox = h("label", { class: "rig-inline rig-tint" }, "浓淡", tint);
   const viewBar = h("div", { class: "rig-viewbar" },
-    U.layerSeg.el, U.onionBtn, U.refBtn, U.weaponBtn, U.jointsBtn,
-    toggle("朝左看", "左右翻过来看（朝左的动画就是这样翻的），也能照样改", "left", () => { fitIfAuto(); requestDraw(); }),
+    U.layerSeg.el, U.tintBtn, U.tintBox, U.onionBtn, U.refBtn, U.weaponBtn, U.jointsBtn, U.leftSeeBtn,
     h("span", { class: "grow" }),
     iconBtn("zoomOut", "缩小（滚轮往下）", () => zoomBy(-1)), U.zoomTag, iconBtn("zoomIn", "放大（滚轮往上）", () => zoomBy(1)),
     h("button", { class: "btn ghost sm", title: "整个人都放进画面里 (F)", "data-act": "fit", onclick: () => { S.view.auto = true; fitIfAuto(); requestDraw(); } }, "适应"));
@@ -755,9 +927,12 @@ function showEditor() {
   U.upBtn = h("button", { class: "btn sm grow", "data-act": "z-up", title: "往前挪一层（挡住别的部件）", onclick: () => moveZ(1) }, icon("arrowUp", 12), "往前");
   U.downBtn = h("button", { class: "btn sm grow", "data-act": "z-down", title: "往后挪一层（被别的部件挡住）", onclick: () => moveZ(-1) }, icon("chevronDown", 12), "往后");
   U.panel = h("div", { class: "rig-panel rig-props" });
+  U.zBtns = h("div", { class: "row nowrap rig-zbtns" }, U.upBtn, U.downBtn);
+  U.partsTitle = h("div", { class: "rig-panel-title" });
+  U.preview = h("canvas", { class: "rig-preview", title: "点一下停住 / 接着动 (空格)", onclick: () => setPreview(!S.prevOn) });
 
   U.tabs = h("div", { class: "rig-tabs" }, S.data.actions.map(a => h("button", { type: "button", "data-action": a.id, onclick: () => setAction(a.id) }, a.name, h("i", { title: "改过，和模板不一样" }))));
-  U.playBtn = h("button", { class: "btn sm rig-play", "data-act": "play", title: "播放 / 停 (空格)", onclick: () => setPlaying(!S.playing) });
+  U.playBtn = h("button", { class: "btn sm rig-play", "data-act": "play", title: "播放 / 停 (空格)", onclick: togglePlay });
   U.fps = h("input", { class: "inp", type: "number", min: 1, max: 60, "data-field": "fps", onkeydown: enterBlurs, onchange: e => { const v = clamp(Math.round(+e.target.value || 8), 1, 60); edit(d => { d.anims[S.act].fps = v; }); e.target.value = v; } });
   U.loop = h("input", { type: "checkbox", "data-field": "loop", onchange: e => { const v = e.target.checked; edit(d => { d.anims[S.act].loop = v; }); } });
   U.delBtn = h("button", { class: "btn ghost sm danger", "data-act": "del-frame", title: "删掉选中的帧", onclick: deleteFrame }, icon("trash", 13), "删除");
@@ -765,7 +940,7 @@ function showEditor() {
   U.rightBtn = iconBtn("arrowRight", "选中的帧往后挪（也可以直接拖小图）", () => moveFrame(S.frame, S.frame + 1), { "data-act": "frame-right" });
   U.thumbs = h("div", { class: "rig-thumbs" });
 
-  S.el.replaceChildren(h("div", { class: "rig-editor", onclick: e => { if (e.detail) e.target.closest?.("button, input[type=checkbox]")?.blur(); } },
+  S.el.replaceChildren(U.root = h("div", { class: "rig-editor", onclick: e => { if (e.detail) e.target.closest?.("button, input[type=checkbox]")?.blur(); } },
     h("div", { class: "rig-top" },
       h("a", { href: "#/rig", class: "btn ghost icon-only sm", title: "人物列表" }, icon("arrowLeft", 14)),
       h("b", { class: "rig-name", title: S.asset.name }, S.asset.name),
@@ -773,15 +948,14 @@ function showEditor() {
       h("span", { class: "rig-sep" }), U.undoBtn, U.redoBtn,
       h("span", { class: "grow" }),
       U.state,
-      h("button", { class: "btn ghost sm", "data-act": "parts-sheet", title: "让 AI 重新画部件图，或者重新切一遍", onclick: openSheetDialog }, icon("image", 13), "部件图…"),
+      h("button", { class: "btn ghost sm", "data-act": "parts-sheet", title: "从站立图切，或者用 AI 部件图", onclick: openSheetDialog }, icon("image", 13), "换部件…"),
       h("a", { class: "btn ghost sm", href: `#/character/${S.id}` }, icon("character", 13), "人物动画页"),
       U.saveBtn,
       h("button", { class: "btn primary sm", "data-act": "bake", title: "做成一帧帧的图，放进人物动画页", onclick: openBake }, icon("layers", 13), "烘成动画…")),
+    noticeBar(),
     h("div", { class: "rig-main" },
       h("div", { class: "rig-panel rig-left" },
-        h("div", { class: "rig-panel-title", title: "上面的挡住下面的" }, "部件", h("span", { class: "muted xs" }, "上面的挡住下面的")),
-        U.parts,
-        h("div", { class: "row nowrap rig-zbtns" }, U.upBtn, U.downBtn)),
+        U.partsTitle, U.parts, U.zBtns),
       h("div", { class: "rig-center" }, viewBar, stage, h("div", { class: "rig-status" }, U.hint, U.ground)),
       U.panel),
     h("div", { class: "rig-strip" },
@@ -791,6 +965,7 @@ function showEditor() {
         h("label", { class: "check small" }, U.loop, "循环"),
         h("button", { class: "btn ghost sm", "data-act": "template", title: "这段动画换回模板的样子", onclick: openTemplate }, icon("refresh", 13), "按模板重做…"),
         h("span", { class: "grow" }),
+        U.sliceTip = h("span", { class: "muted small rig-slice-tip" }, "点小图停在那一帧"),
         h("button", { class: "btn ghost sm", "data-act": "add-frame", title: "在选中的帧后面加一帧（站着的样子）", onclick: () => insertFrame(false) }, icon("plus", 13), "加一帧"),
         h("button", { class: "btn ghost sm", "data-act": "copy-frame", title: "复制选中的帧，放在它后面", onclick: () => insertFrame(true) }, icon("copy", 13), "复制"),
         U.delBtn, U.leftBtn, U.rightBtn),
@@ -811,26 +986,61 @@ function showEditor() {
   setMode(S.mode);
 }
 
+/** a line over the editor when the parts don't look like the character */
+function noticeBar() {
+  if (S.standChanged) return h("div", { class: "callout warn rig-notice", "data-notice": "stand-changed" }, icon("warn", 15),
+    h("span", { class: "grow" }, h("b", {}, "站立图换过了"), "，这套部件还是照以前那张切的。"),
+    h("button", { class: "btn primary sm", "data-act": "slice", onclick: () => sliceFromStand() }, icon("crop", 13), "照新的图切"));
+  if (!badMatch(S.data)) return null;
+  return h("div", { class: "callout warn rig-notice", "data-notice": "bad-match" }, icon("warn", 15),
+    h("span", { class: "grow" }, h("b", {}, `这套部件和原图只有 ${pct(matchOf(S.data))} 像`), "（AI 部件图画错了），摆什么姿势都不会像他。从站立图切就和原图一模一样，不花钱；你摆过的姿势会留着。"),
+    h("button", { class: "btn primary sm", "data-act": "slice", onclick: () => sliceFromStand() }, icon("crop", 13), "改用站立图切"));
+}
+
+/** 分部件 was clicked, but these parts came from an AI sheet */
+async function askSlice() {
+  const v = await ask("这套部件不能涂", [S.standChanged ? "站立图换过了，以前分好的对不上新图。要先照新的图切，才能接着涂。" : "它是从 AI 部件图切的，不在站立图上。要先改成从站立图切，才能在图上涂着分。"],
+    [{ label: "取消", value: null }, { label: "改用站立图切（不花钱）", value: "go", cls: "primary" }]);
+  if (v === "go" && S) await sliceFromStand();
+}
+
 const enterBlurs = e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); };
 
 function setMode(m) {
+  if (S.live) endLive();
+  const slice = m === "slice", was = S.mode;
   S.mode = m;
   S.test = 0;
-  if (m === "joints") { setPlaying(false); if (S.sel === "weapon") S.sel = S.doc.grip ? "grip" : S.doc.parts[0].id; }
-  else if (S.sel === "grip") S.sel = weaponNow() ? "weapon" : S.doc.grip.part;
+  S.hover = null;
+  if (m !== "pose") setPlaying(false);
+  fixSelection();
   U.modeSeg.sync();
-  U.onionBtn.classList.toggle("hidden", m !== "pose");
-  U.refBtn.classList.toggle("hidden", m !== "joints");
-  U.weaponBtn.classList.toggle("hidden", m !== "pose");
-  U.jointsBtn.classList.toggle("hidden", m !== "pose");
+  U.root.classList.toggle("mode-slice", slice);
+  for (const [el, on] of [[U.layerSeg.el, !slice], [U.tintBtn, slice], [U.tintBox, slice], [U.onionBtn, m === "pose"], [U.refBtn, m === "joints" && !S.doc.slice], [U.weaponBtn, m === "pose"], [U.jointsBtn, m !== "joints"], [U.leftSeeBtn, !slice]]) el.classList.toggle("hidden", !on);
+  // the other way round the picture has another size: look at it whole again
+  if (slice !== (was === "slice")) S.view.auto = true;
   fitIfAuto();
   changed();
+  cancelAnimationFrame(U.prevRaf);
+  if (slice) runPreview();
+  else markFrame(S.frame);
+  syncPlay();
+}
+
+/** the selected part must be one this mode can show (and one that is still there) */
+function fixSelection() {
+  const s = S.sel;
+  if (S.mode === "slice") { if (!SLICE_INFO.has(s)) S.sel = s === "grip" || s === "weapon" ? gripNow()?.part || "torso" : "torso"; return; }
+  if (S.mode === "joints" && s === "weapon") S.sel = gripNow() ? "grip" : rootId();
+  else if (S.mode === "pose" && s === "grip") S.sel = weaponNow() ? "weapon" : gripNow()?.part || rootId();
+  if (S.sel === "grip" || S.sel === "weapon" ? !gripNow() : !partList().some(p => p.id === S.sel)) S.sel = rootId();
 }
 
 function setAction(id) {
   if (S.live) endLive();
   S.act = id;
   S.frame = 0;
+  if (S.mode === "slice") { setPreview(true); changed(); return; }
   if (S.mode !== "pose") { setMode("pose"); return; }
   fitIfAuto();
   changed();
@@ -846,6 +1056,7 @@ function select(id) {
 function selectFrame(i) {
   setPlaying(false);
   S.frame = clamp(i, 0, frameCount() - 1);
+  if (S.mode === "slice") { setPreview(false); return; }
   if (S.mode !== "pose") setMode("pose");
   else changed();
 }
@@ -872,9 +1083,16 @@ function syncTop() {
 // ─── part list ─────────────────────────────────────────────────────────────────
 
 /** everything drawn, front to back, the weapon at its place */
-const zList = () => [...S.doc.parts.map(p => ({ id: p.id, z: p.z })), ...(S.doc.grip ? [{ id: "weapon", z: S.doc.weaponZ - 1e-6 }] : [])].sort((a, b) => b.z - a.z);
+const zList = () => [...partList().map(p => ({ id: p.id, z: p.z })), ...(gripNow() ? [{ id: "weapon", z: S.doc.weaponZ - 1e-6 }] : [])].sort((a, b) => b.z - a.z);
 
 function drawParts() {
+  const slice = S.mode === "slice";
+  if (U.partsKey !== slice) {
+    U.partsKey = slice;
+    U.partsTitle.replaceChildren(slice ? "涂成哪个部件" : "部件", h("span", { class: "muted xs" }, slice ? "像素" : "上面的挡住下面的"));
+    U.zBtns.classList.toggle("hidden", slice);
+  }
+  if (slice) { drawSliceParts(); return; }
   const top = U.parts.scrollTop, sel = S.sel === "grip" ? "weapon" : S.sel;
   U.parts.replaceChildren(...zList().map(({ id }) => {
     const off = S.hidden.has(id);
@@ -896,7 +1114,7 @@ function moveZ(dir) {
   [list[i], list[j]] = [list[j], list[i]];
   edit(d => {
     let n = 0;
-    for (const k of list) { if (k === "weapon") d.weaponZ = n - 0.5; else d.parts.find(p => p.id === k).z = n++; }
+    for (const k of list) { if (k === "weapon") d.weaponZ = n - 0.5; else if (d.slice) d.z[k] = n++; else d.parts.find(p => p.id === k).z = n++; }
   });
 }
 
@@ -916,13 +1134,13 @@ function numberRow(label, get, set, { min, max, range = false, title = "", field
 }
 
 function syncPanel() {
-  const key = `${S.mode}|${S.sel}|${S.act}|${S.doc.weapon}`;
+  const key = S.mode === "slice" ? `slice|${S.tool}` : `${S.mode}|${S.sel}|${S.act}|${S.doc.weapon}`;
   if (key !== U.panelKey) {
     const open = U.panel.contains(document.activeElement) ? document.activeElement : null;
     open?.blur();   // a typed number is taken before its box goes away
     U.panelKey = key;
     U.syncs = [];
-    U.panel.replaceChildren(...(S.mode === "pose" ? posePanel() : jointPanel()).flat().filter(Boolean));
+    U.panel.replaceChildren(...(S.mode === "pose" ? posePanel() : S.mode === "slice" ? slicePanel() : jointPanel()).flat().filter(Boolean));
   }
   for (const f of U.syncs) f();
 }
@@ -959,7 +1177,7 @@ function posePanel() {
     const t = hand && HD.weaponTurn(hand, w.aim);
     turn.textContent = !hand ? "" : weaponHidden(S.act) ? "这个动作设成了不显示武器（在人物动画页的动作列表里改）" : `武器图转了 ${t}°${t % 90 === 0 ? "，像素清楚" : t % 45 === 0 ? "，边会有点毛" : "，像素会碎，点「摆正」"}`;
   });
-  const weapon = S.doc.grip ? group("武器",
+  const weapon = gripNow() ? group("武器",
     sel,
     S.doc.weapon ? numberRow("手腕", () => getRot("weapon"), v => setRot("weapon", v), { min: -180, max: 180, range: true, field: "wrist", unit: "°", title: "0 = 剑顺着前臂" }) : null,
     h("div", { class: "row center nowrap rig-btns" },
@@ -972,9 +1190,9 @@ function posePanel() {
 }
 
 function jointPanel() {
-  const id = S.sel, grip = id === "grip";
-  const pt = () => (grip ? S.doc.grip : S.doc.parts.find(p => p.id === id).pivot);
-  const out = [group([h("span", {}, grip ? "握点" : `${partName(id)} · ${jointName(id)}`)],
+  const id = S.sel, grip = id === "grip", cut = Boolean(S.doc.slice);
+  const pt = () => (cut ? jointPoint(id) : grip ? S.doc.grip : S.doc.parts.find(p => p.id === id).pivot) || { x: 0.5, y: 0.5 };
+  const out = [cut && !JOINT_OF[id] ? group([h("span", {}, partName(id))], h("div", { class: "muted xs" }, "这块跟着躯干走，转的中心在它上边正中，程序自己定，不用单独调。")) : group([h("span", {}, grip ? "握点" : `${partName(id)} · ${jointName(id)}`)],
     h("div", { class: "muted xs" }, grip ? "手握住武器的地方。在画面上拖粉色的十字，或者改数字。" : "在画面上拖圆点，或者改数字；图不会动，只是转的中心变了。"),
     h("div", { class: "rig-pair" },
       numberRow("x", () => pt().x, v => setPoint(id, Math.round(v - pt().x), 0), { min: -500 + pt().x % 1, max: 500, field: "joint-x" }),
@@ -983,20 +1201,371 @@ function jointPanel() {
   if (!grip) {
     const bar = h("input", { type: "range", min: -90, max: 90, step: 1, value: 0, "data-range": "test", oninput: () => { S.test = +bar.value; requestDraw(); }, onchange: () => { S.test = 0; bar.value = 0; bar.blur(); requestDraw(); } });
     out.push(group("转一下试试", bar, h("div", { class: "muted xs" }, "拖着看它绕这个关节转得自不自然，松手就回来，不会改东西。")));
-    if (id !== rootId()) out.push(group("把这块图挪一挪",
+    if (id !== rootId() && !cut) out.push(group("把这块图挪一挪",
       h("div", { class: "row nowrap rig-btns" }, [["◀", -1, 0, "左"], ["▶", 1, 0, "右"], ["▲", 0, -1, "上"], ["▼", 0, 1, "下"]].map(([t, x, y, n]) =>
         h("button", { class: "btn sm grow", type: "button", title: `往${n} 1 像素`, "data-act": `nudge-${n}`, onclick: () => edit(d => { const p = d.parts.find(q => q.id === id); p.at = { x: p.at.x + x, y: p.at.y + y }; }) }, t))),
       h("div", { class: "muted xs" }, "切出来的位置不对时用，连在它下面的部件一起动。")));
   }
-  const ghost = h("input", { type: "range", min: 20, max: 100, value: S.opt.ghost, "data-range": "ghost", oninput: () => { S.opt.ghost = +ghost.value; requestDraw(); }, onchange: saveOpts });
-  out.push(group("部件画得多实", ghost, h("div", { class: "muted xs" }, "调淡一点，能看到后面垫着的站立图。")));
+  if (!cut) {
+    const ghost = h("input", { type: "range", min: 20, max: 100, value: S.opt.ghost, "data-range": "ghost", oninput: () => { S.opt.ghost = +ghost.value; requestDraw(); }, onchange: saveOpts });
+    out.push(group("部件画得多实", ghost, h("div", { class: "muted xs" }, "调淡一点，能看到后面垫着的站立图。")));
+  } else {
+    const same = h("div", { class: "small" });
+    U.syncs.push(() => restLine(same));
+    out.push(group("和站立图比", same, h("div", {}, actBtn("to-slice", "哪块图分错了？去分部件", "在站立图上涂着改", () => setMode("slice"), "ghost"))));
+  }
   out.push(h("div", { class: "callout" }, icon("info", 14), h("span", {}, "没改过的动作会跟着新关节自动重做；自己摆过的帧不动，样子会跟着变一点。")));
   return out;
 }
 
+// ─── 分部件: painting which pixel belongs to which part ────────────────────────
+
+const TOOLS = [["brush", "brush", "笔刷", "按住涂 (B)"], ["fill", "bucket", "填充", "点一下，连着的一片都换过来 (G)"], ["pick", "pipette", "吸管", "点一下图，就选中那块的部件 (I)；平时按住 Alt 点也行"], ["joint", "bone", "关节", "拖关节点 (J)"]];
+const sliceColor = id => SLICE_INFO.get(id)?.color || COLORS.mid;
+
+function setTool(t) {
+  S.tool = t;
+  S.hover = null;
+  if (t === "joint" && (!S.jointSel || partOfJoint(S.jointSel) !== S.sel)) S.jointSel = JOINT_OF[S.sel] ? S.sel : null;
+  syncPanel(); requestDraw();
+}
+
+/** the part list while painting: every part there can be, how many pixels it has */
+function drawSliceParts() {
+  const n = countsNow(), top = U.parts.scrollTop;
+  const list = SL.SLICE_PARTS.map(p => ({ ...p, n: n[SLICE_INFO.get(p.id).v], z: S.doc.z[p.id] ?? p.z })).sort((a, b) => b.z - a.z);
+  // a far arm or leg that can't be seen at all is there too: the program made it from the near one
+  const made = new Set((S.live ? S.rig : rigNow()).parts.map(p => p.id));
+  const key = list.map(p => `${p.id}${p.n}${made.has(p.id)}`).join() + S.sel;
+  if (U.sliceListKey === key && U.parts.firstChild?.dataset.n !== undefined) return;
+  U.sliceListKey = key;
+  U.parts.replaceChildren(...list.map(p => h("div", { class: `rig-part slice${p.id === S.sel ? " on" : ""}${p.n || made.has(p.id) ? "" : " none"}`, "data-part": p.id, "data-n": p.n, title: p.n ? "" : made.has(p.id) ? "站立图上看不见它，程序照着近侧的做了一个藏在后面" : "现在没有像素归它；选中它去涂就有了", onclick: () => { if (S.tool === "pick") setTool("brush"); if (S.tool === "joint") S.jointSel = JOINT_OF[p.id] ? p.id : null; select(p.id); } },
+    h("i", { style: { background: p.color } }), h("span", { class: "grow" }, p.name), h("em", { class: "mono" }, p.n || (made.has(p.id) ? "看不见" : "没有")))));
+  U.parts.scrollTop = top;
+}
+
+/** "the same as the standing picture" or how far off */
+function restLine(el) {
+  const n = restDiff();
+  el.className = `small ${n ? "warn-text" : "ok-text"}`;
+  el.textContent = n ? `站着的时候和站立图差 ${n} 个像素（部件前后顺序改过，挡住了）` : "站着的时候和站立图一模一样";
+}
+
+function slicePanel() {
+  const tools = h("div", { class: "rig-tools" }, TOOLS.map(([v, ico, label, title]) =>
+    h("button", { type: "button", class: S.tool === v ? "on" : "", title, "data-tool": v, onclick: () => setTool(v) }, icon(ico, 15), label)));
+  const chip = h("div", { class: "rig-chip" });
+  U.syncs.push(() => chip.replaceChildren(h("i", { style: { background: sliceColor(S.sel) } }), S.tool === "pick" ? "点图上的一块，就选中它的部件" : S.tool === "joint" ? h("span", {}, "关节：", h("b", {}, S.jointSel === "grip" ? "握点（拿武器的手）" : S.jointSel ? `${partName(S.jointSel)} · ${jointName(S.jointSel)}` : "点一个圆点")) : h("span", {}, "涂成：", h("b", {}, partName(S.sel)))));
+  const size = segmented([[1, "1"], [2, "2"], [3, "3"]], () => S.brush, v => { S.brush = v; requestDraw(); }, "brush");
+  const by = segmented([["part", "同一个部件", "连着的、现在归同一个部件的像素"], ["color", "同一种颜色", "连着的、颜色一样的像素"]], () => S.fillBy, v => { S.fillBy = v; requestDraw(); }, "fill");
+  U.syncs.push(size.sync);
+  const opts = S.tool === "brush" ? h("div", { class: "rig-num" }, h("span", {}, "笔刷大小"), size.el, h("span", { class: "muted" }, "像素"))
+    : S.tool === "fill" ? h("div", { class: "rig-num" }, h("span", {}, "换掉连着的"), by.el)
+    : S.tool === "joint" ? h("div", { class: "muted xs" }, "拖圆点，或者用方向键挪 1 像素。图不会动，只是转的中心变了。") : null;
+  const title = h("span", {}), same = h("div", {}), warn = h("div", {});
+  U.syncs.push(() => {
+    title.textContent = `动起来看：${S.data.actions.find(a => a.id === S.act)?.name || ""}`;
+    if (S.live) return;   // building the skeleton for every brush step would make the brush lag
+    restLine(same);
+    const w = cutNow().report?.warnings || [], key = w.join("|");
+    if (warn.dataset.key === key) return;
+    warn.dataset.key = key;
+    warn.replaceChildren(...(w.length ? [h("div", { class: "callout warn rig-cut-warn" }, icon("warn", 13), h("div", {}, w.map(x => h("div", {}, x))))] : []));
+  });
+  return [
+    h("div", { class: "rig-group" }, h("div", { class: "rig-panel-title" }, title, h("span", { class: "muted xs" }, "下面可以换动作")), U.preview),
+    h("div", { class: "rig-group" }, tools, chip, opts),
+    h("div", { class: "rig-group" }, h("div", { class: "row center nowrap" }, same, h("span", { class: "grow" }), h("button", { class: "btn sm", type: "button", "data-act": "re-auto", title: "让程序从头再分一遍", onclick: reAuto }, icon("refresh", 13), "重新自动分")), warn)
+  ];
+}
+
+const sameJoints = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => (!a[k] && !b[k]) || (a[k] && b[k] && Math.abs(a[k].x - b[k].x) < 0.01 && Math.abs(a[k].y - b[k].y) < 0.01));
+
+/** cut by the program again; asks when there is something of his to lose (Ctrl+Z brings it back either way) */
+async function reAuto() {
+  if (S.live || S.busy) return;
+  const s = S, f = s.stand, sl = s.doc.slice, found = SL.guessJoints(f), moved = !sameJoints(found, sl.joints);
+  const auto = packLabels(SL.guessLabels(f, found)), own = moved ? packLabels(SL.guessLabels(f, sl.joints)) : auto;
+  const painted = sl.labels !== auto && sl.labels !== own;
+  if (!painted && !moved) { toast("现在就是自动分出来的样子"); return; }
+  const v = await ask("重新自动分？", [
+    painted ? h("div", { class: "callout warn" }, icon("warn", 14), "你涂过的地方会全部换成程序分的。") : null,
+    moved ? "关节你挪过：可以照你的关节重新分，也可以连关节一起重新找。" : null,
+    h("div", { class: "muted small" }, "后悔了按 Ctrl+Z 就回来。")
+  ].filter(Boolean), [
+    { label: "取消", value: null },
+    ...(moved ? [{ label: "关节也重新找", value: "all" }, { label: "照我的关节重新分", value: "labels", cls: "primary" }] : [{ label: "重新分", value: "all", cls: "primary" }])
+  ]);
+  if (!v || S !== s || S.mode !== "slice") return;
+  edit(d => { d.slice = v === "all" ? { joints: found, labels: auto } : { ...d.slice, labels: own }; });
+}
+
+// ── the moving preview ──
+
+function setPreview(on) {
+  S.prevOn = on;
+  S.prevDirty = true;
+  S.prevT0 = null;
+  syncPlay();
+}
+
+function runPreview() {
+  const page = U;
+  let last = 0;
+  cancelAnimationFrame(U.prevRaf);
+  S.prevT0 = null;
+  S.prevDirty = true;
+  const tick = now => {
+    if (U !== page || S?.mode !== "slice") return;
+    page.prevRaf = requestAnimationFrame(tick);
+    S.prevT0 ??= now;
+    // while the brush is down the poses stay the ones from before (a template is only made again afterwards)
+    const a = S.doc.anims[S.act], frames = S.live && S.prevFrames ? S.prevFrames : framesOf(), n = frames.length, t = (now - S.prevT0) / 1000 * a.fps;
+    const i = !S.prevOn ? clamp(S.frame, 0, n - 1) : a.loop ? Math.floor(t) % n : Math.min(n - 1, Math.floor(t % (n + a.fps * 0.8)));
+    if (i === S.prevShown && !(S.prevDirty && now - last > 70)) return;
+    if (i !== S.prevShown) markFrame(i, true);
+    S.prevShown = i;
+    S.prevDirty = false;
+    last = now;
+    drawPreview(frames[i]);
+  };
+  page.prevRaf = requestAnimationFrame(tick);
+}
+
+function drawPreview(pose) {
+  const c = U.preview, k = dpr(), W = Math.round(c.clientWidth * k), H = Math.round(c.clientHeight * k), b = U.thumbBox;
+  if (!W || !H || !b) return;
+  if (c.width !== W) c.width = W;
+  if (c.height !== H) c.height = H;
+  const g = c.getContext("2d"), pic = picture(pose, { weapon: showWeapon() });
+  const z = Math.max(1, Math.floor(Math.min((W - 4 * k) / (b.x1 - b.x0), (H - 4 * k) / (b.y1 - b.y0))));
+  const ox = Math.round(W / 2 - (b.x0 + b.x1) / 2 * z), oy = Math.round(H / 2 - (b.y0 + b.y1) / 2 * z), gy = oy + (restNow().by + 1) * z;
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = "#1b202b"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "rgba(40, 70, 66, 0.38)"; g.fillRect(0, gy, W, H - gy);
+  g.drawImage(pic.canvas, pic.x0 * z + ox, pic.y0 * z + oy, pic.w * z, pic.h * z);
+  g.fillStyle = COLORS.ground; g.fillRect(0, gy, W, Math.max(1, Math.round(k)));
+  c.dataset.frame = S.prevShown;
+}
+
+// ── drawing ──
+
+/** every part's colour over the standing picture */
+function tintCanvas() {
+  const str = S.doc.slice.labels, { w, h } = S.stand;
+  if (S.tint?.str === str) return S.tint.canvas;
+  const lab = labelsNow(), px = new Uint8ClampedArray(w * h * 4), rgb = [null, ...SL.SLICE_PARTS.map(p => [1, 3, 5].map(i => parseInt(p.color.slice(i, i + 2), 16)))];
+  for (let i = 0; i < lab.length; i++) if (lab[i]) { const c = rgb[lab[i]]; px[i * 4] = c[0]; px[i * 4 + 1] = c[1]; px[i * 4 + 2] = c[2]; px[i * 4 + 3] = 255; }
+  S.tint = { str, canvas: rgbaToCanvas(px, w, h) };
+  return S.tint.canvas;
+}
+
+/** outline of the pixels of some cells: on(x, y) */
+function cellOutline(g, on, box, color, width) {
+  g.beginPath();
+  const line = (ax, ay, bx, by) => { const a = toScreen(ax, ay), b = toScreen(bx, by); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); };
+  for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) {
+    if (!on(x, y)) continue;
+    if (!on(x - 1, y)) line(x, y, x, y + 1);
+    if (!on(x + 1, y)) line(x + 1, y, x + 1, y + 1);
+    if (!on(x, y - 1)) line(x, y, x + 1, y);
+    if (!on(x, y + 1)) line(x, y + 1, x + 1, y + 1);
+  }
+  g.strokeStyle = color; g.lineWidth = width; g.lineCap = "square";
+  g.stroke();
+}
+
+/** the joints that can be dragged: the ones of the parts there are, and the grip (while the brush is down: as before the stroke) */
+function sliceJoints() {
+  const rig = S.live ? S.rig : rigNow(), out = [];
+  for (const id of Object.keys(JOINT_OF)) {
+    if (id === "grip" ? !rig.grip : !rig.parts.some(p => p.id === id)) continue;
+    const p = S.doc.slice.joints[JOINT_OF[id]] || (S.live ? null : jointPoint(id));
+    if (p) out.push({ id, x: p.x, y: p.y });
+  }
+  return out;
+}
+
+function drawSlice(g, gy, k) {
+  const f = S.stand, lab = labelsNow(), { z, ox, oy } = S.view, hv = S.hover, v = SLICE_INFO.get(S.sel).v, jt = S.tool === "joint";
+  const at = (x, y) => (x >= 0 && y >= 0 && x < f.w && y < f.h ? lab[y * f.w + x] : 0);
+  g.drawImage(S.standAt.canvas, ox, oy, f.w * z, f.h * z);
+  if (S.opt.tintOn) { g.globalAlpha = S.opt.tint / 100; g.drawImage(tintCanvas(), ox, oy, f.w * z, f.h * z); g.globalAlpha = 1; }
+  pixelGrid(g, k);
+  groundLine(g, gy, k);
+  const all = { x0: 0, y0: 0, x1: f.w, y1: f.h };
+  cellOutline(g, (x, y) => at(x, y) === v, all, "rgba(10, 12, 17, 0.85)", 4 * k);
+  cellOutline(g, (x, y) => at(x, y) === v, all, COLORS.sel, 1.75 * k);
+
+  // joints: big while they can be dragged, else only small marks
+  const pts = S.opt.joints || jt ? sliceJoints() : [];
+  const dot = (p, r, fill, ring) => { const q = toScreen(p.x, p.y); g.beginPath(); g.arc(q.x, q.y, r * k, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = 1.5 * k; g.strokeStyle = ring; g.stroke(); };
+  for (const p of pts.sort((a, b) => (a.id === S.jointSel) - (b.id === S.jointSel))) {
+    const c = p.id === "grip" ? COLORS.grip : sliceColor(p.id), on = jt && p.id === S.jointSel;
+    dot(p, jt ? (on ? 8 : 6) : 3, c, on || (jt && hv?.id === p.id) ? "#fff" : "#10131a");
+  }
+  const named = jt && pts.find(p => p.id === (hv?.kind === "joint" ? hv.id : S.jointSel));
+  if (named) tag(g, named, named.id === "grip" ? "握点（拿武器的手）" : `${partName(named.id)} · ${jointName(named.id)}`, k);
+
+  // what a click would change
+  if (hv?.kind === "cell" && !S.drag) {
+    if (S.tool === "brush" && !hv.pick) {
+      const b = brushBox(hv.w);
+      cellOutline(g, (x, y) => x >= b.x0 && y >= b.y0 && x < b.x1 && y < b.y1, b, "#10131a", 4 * k);
+      cellOutline(g, (x, y) => x >= b.x0 && y >= b.y0 && x < b.x1 && y < b.y1, b, sliceColor(S.sel), 2 * k);
+    } else if (S.tool === "fill" && !hv.pick && hv.id) {
+      const set = new Set(area(hv.x, hv.y));
+      cellOutline(g, (x, y) => x >= 0 && y >= 0 && x < f.w && y < f.h && set.has(y * f.w + x), all, "#fff", 2 * k);
+    } else if (hv.id) cellOutline(g, (x, y) => at(x, y) === SLICE_INFO.get(hv.id).v, all, "#fff", 2 * k);
+  }
+  U.ground.className = "rig-ground";
+  U.ground.textContent = hv?.kind === "cell" && hv.id ? `鼠标下面：${partName(hv.id)}` : "";
+  U.hint.textContent = jt ? (hv?.kind === "joint" ? "拖动改位置" : "拖圆点改关节 · 方向键挪 1 像素 · 拖空白处挪画面 · 滚轮缩放")
+    : S.tool === "pick" ? "点图上的一块，选中它的部件"
+    : S.tool === "fill" ? `点一片，整片变成「${partName(S.sel)}」 · 按住 Alt 点：选那块的部件 · 滚轮缩放`
+    : `按住涂成「${partName(S.sel)}」 · 按住 Alt 点：选那块的部件 · 1 2 3 换笔刷 · 右键拖：挪画面 · 滚轮缩放`;
+  // for the browser test: where the picture's corner is, how big a pixel is, the joints
+  const css = p => { const q = toScreen(p.x, p.y); return [round(q.x / k, 10), round(q.y / k, 10)]; };
+  g.canvas.dataset.points = JSON.stringify({ z: z / k, mode: "slice", origin: css({ x: 0, y: 0 }), ...Object.fromEntries(sliceJoints().map(p => [p.id, css(p)])) });
+}
+
+/** a name beside a point */
+function tag(g, p, text, k) {
+  const q = toScreen(p.x, p.y);
+  g.font = `600 ${12 * k}px sans-serif`; g.textBaseline = "middle";
+  const w = g.measureText(text).width, x = Math.min(q.x + 13 * k, g.canvas.width - w - 12 * k);
+  g.fillStyle = "rgba(10, 12, 17, 0.86)";
+  g.fillRect(x - 5 * k, q.y - 10 * k, w + 10 * k, 20 * k);
+  g.fillStyle = "#fff";
+  g.fillText(text, x, q.y + k);
+}
+
+// ── mouse and keys ──
+
+const brushBox = w => { const n = S.brush, x0 = Math.round(w.x - n / 2), y0 = Math.round(w.y - n / 2); return { x0, y0, x1: x0 + n, y1: y0 + n }; };
+
+/** the connected pixels that a fill at (x, y) changes: indexes */
+function area(x, y) {
+  const { w, h, rgba } = S.stand, lab = labelsNow(), i0 = y * w + x;
+  if (!lab[i0]) return [];
+  const px = new Uint32Array(rgba.buffer, rgba.byteOffset, w * h), key = S.fillBy === "color" ? px : lab, want = key[i0];
+  const seen = new Uint8Array(w * h), out = [i0];
+  seen[i0] = 1;
+  for (let n = 0; n < out.length; n++) {
+    const i = out[n], cx = i % w;
+    for (const j of [cx > 0 ? i - 1 : -1, cx < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < seen.length && !seen[j] && lab[j] && key[j] === want) { seen[j] = 1; out.push(j); }
+  }
+  return out;
+}
+
+/** inside edit() / liveEdit() only: these pixels → the selected part. Empty pixels stay empty; the body keeps its last pixel */
+function paint(cells, counts = countsNow()) {
+  const lab = labelsNow().slice(), v = SLICE_INFO.get(S.sel).v;
+  let n = 0;
+  for (const i of cells) {
+    if (!lab[i] || lab[i] === v || (lab[i] === TORSO_V && counts[TORSO_V] <= 1)) continue;
+    counts[lab[i]]--; counts[v]++;
+    lab[i] = v;
+    n++;
+  }
+  if (n) S.doc.slice.labels = packLabels(lab);
+  return n;
+}
+
+/** pixels the brush covers on the way from a to b */
+function strokeCells(a, b) {
+  const { w, h } = S.stand, steps = Math.max(1, Math.ceil(Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) * 2)), out = new Set();
+  for (let s = 0; s <= steps; s++) {
+    const q = brushBox({ x: a.x + (b.x - a.x) * s / steps, y: a.y + (b.y - a.y) * s / steps });
+    for (let y = Math.max(0, q.y0); y < Math.min(h, q.y1); y++) for (let x = Math.max(0, q.x0); x < Math.min(w, q.x1); x++) out.add(y * w + x);
+  }
+  return [...out];
+}
+
+function sliceHover(p, alt) {
+  if (S.tool === "joint" && !alt) {
+    const near = sliceJoints().map(q => { const s = toScreen(q.x, q.y); return { kind: "joint", id: q.id, d: Math.hypot(s.x - p.x, s.y - p.y) / dpr() }; }).filter(q => q.d <= 12);
+    const best = near.find(q => q.id === S.jointSel) || near.sort((a, b) => a.d - b.d)[0];
+    if (best) return best;
+  }
+  const w = toWorld(p), x = Math.floor(w.x), y = Math.floor(w.y), f = S.stand, pad = 3;
+  if (w.x < -pad || w.y < -pad || w.x > f.w + pad || w.y > f.h + pad) return null;
+  const v = x >= 0 && y >= 0 && x < f.w && y < f.h ? labelsNow()[y * f.w + x] : 0;
+  return { kind: "cell", x, y, w, id: v ? SL.SLICE_PARTS[v - 1].id : null, pick: alt || S.tool === "pick" };
+}
+
+/** the part a joint belongs to (the grip sits on the forearm) */
+const partOfJoint = id => (id === "grip" ? gripNow()?.part || "arm_front_lower" : id);
+
+/** → false = this is not for a tool, the picture gets moved instead */
+function sliceDown(e, p) {
+  const t = sliceHover(p, e.altKey);
+  S.hover = t;
+  if (!t) return false;
+  if (t.kind === "joint") {
+    S.jointSel = t.id;
+    select(partOfJoint(t.id));
+    S.drag = { kind: "point", id: t.id, w: toWorld(p), dx: 0, dy: 0 };
+  } else if (t.pick) {
+    if (!t.id) return false;
+    S.drag = { kind: "none" };
+    if (S.tool === "pick") setTool("brush");
+    select(t.id);
+  } else if (S.tool === "joint") return false;
+  else if (S.tool === "fill") {
+    if (!t.id) return false;
+    S.drag = { kind: "none" };
+    if (t.id === S.sel && S.fillBy === "part") { toast(`这块已经是「${partName(t.id)}」了：先在左边选要变成哪个部件`); return true; }
+    edit(() => paint(area(t.x, t.y)));
+  } else {
+    S.prevFrames = framesOf();
+    S.drag = { kind: "paint", last: t.w, counts: countsNow() };
+    brushTo(t.w);
+  }
+  requestDraw();
+  return true;
+}
+
+function brushTo(w) {
+  const d = S.drag, cells = strokeCells(d.last, w), lab = labelsNow(), v = SLICE_INFO.get(S.sel).v;
+  d.last = w;
+  if (cells.some(i => lab[i] && lab[i] !== v)) liveEdit(() => paint(cells, d.counts));
+}
+
+function sliceMove(e, p) {
+  const d = S.drag;
+  if (!d) {
+    const t = sliceHover(p, e.altKey), o = S.hover;
+    const same = t?.kind === o?.kind && t?.id === o?.id && t?.pick === o?.pick && (t?.kind !== "cell" || JSON.stringify(brushBox(t.w)) === JSON.stringify(brushBox(o.w)));
+    S.hover = t;
+    U.canvas.style.cursor = !t ? "grab" : t.kind === "joint" ? "move" : S.tool === "joint" && !t.pick ? "grab" : "crosshair";
+    if (!same) requestDraw();
+    return;
+  }
+  const w = toWorld(p);
+  if (d.kind === "paint") brushTo(w);
+  else if (d.kind === "point") {
+    const dx = Math.round(w.x - d.w.x), dy = Math.round(w.y - d.w.y);
+    if (dx === d.dx && dy === d.dy) return;
+    S.prevFrames = null;
+    liveEdit(() => setPoint(d.id, dx - d.dx, dy - d.dy));
+    d.dx = dx; d.dy = dy;
+  }
+}
+
+function sliceKeyDown(e, k, mv) {
+  const tool = { b: "brush", g: "fill", i: "pick", j: "joint" }[k];
+  if (tool) setTool(tool);
+  else if (k === "1" || k === "2" || k === "3") { S.brush = +k; if (S.tool !== "brush") setTool("brush"); syncPanel(); requestDraw(); }
+  else if (k === "c") U.tintBtn.click();
+  else if (mv && S.tool === "joint" && S.jointSel && e.target.type !== "range") { e.preventDefault(); edit(() => setPoint(S.jointSel, mv[0], mv[1])); }
+  else return false;
+  return true;
+}
+
 // ─── changing poses ────────────────────────────────────────────────────────────
 
-const rootId = () => (S.doc.parts.find(p => p.id === "torso" && !p.parent) || S.doc.parts.find(p => !p.parent)).id;
+const rootId = () => { const l = partList(); return (l.find(p => p.id === "torso" && !p.parent) || l.find(p => !p.parent) || l[0]).id; };
 const wrap = a => { const v = ((a % 360) + 360) % 360; return v > 180 ? v - 360 : v; };
 const getRot = id => wrap(poseNow().rot?.[id] || 0);
 const getShift = id => ({ x: poseNow().shift?.[id]?.x || 0, y: poseNow().shift?.[id]?.y || 0 });
@@ -1008,7 +1577,7 @@ function setRot(id, v) {
   const put = (k, a) => { const n = round(wrap(a), 1000); if (n) p.rot[k] = n; else delete p.rot[k]; };
   put(id, v);
   // bending the upper body: the legs keep their direction
-  if (id === rootId() && S.legsStay) for (const q of S.doc.parts) if (q.parent === id && /^leg_/.test(q.id)) put(q.id, (p.rot[q.id] || 0) - (v - old));
+  if (id === rootId() && S.legsStay) for (const q of partList()) if (q.parent === id && /^leg_/.test(q.id)) put(q.id, (p.rot[q.id] || 0) - (v - old));
 }
 function setShift(id, axis, v) {
   const p = ownPose(), s = { x: 0, y: 0, ...(p.shift?.[id] || {}), [axis]: v };
@@ -1033,6 +1602,12 @@ function straighten() {
 /** move a joint (or the grip) by whole pixels; the part's picture stays where it stands */
 function setPoint(id, dx, dy) {
   const d = S.doc;
+  if (d.slice) {
+    const j = JOINT_OF[id] && jointPoint(id), f = S.stand;
+    // the joint belongs to the standing picture, so it can't leave it; the parts are made again around it
+    if (j) d.slice.joints[JOINT_OF[id]] = { x: clamp(j.x + dx, 0.5, f.w - 0.5), y: clamp(j.y + dy, 0.5, f.h - 0.5) };
+    return;
+  }
   if (id === "grip") { d.grip = { ...d.grip, x: d.grip.x + dx, y: d.grip.y + dy }; return; }
   const p = d.parts.find(q => q.id === id);
   p.pivot = { x: p.pivot.x + dx, y: p.pivot.y + dy };
@@ -1162,8 +1737,7 @@ function setPlaying(on) {
   if (!U) return;
   S.playing = on;
   cancelAnimationFrame(U.playRaf);
-  U.playBtn.replaceChildren(icon(on ? "pause" : "play", 12), on ? "停" : "播放");
-  U.playBtn.classList.toggle("primary", on);
+  syncPlay();
   if (!on) { S.shown = null; markFrame(S.frame); requestDraw(); return; }
   if (S.mode !== "pose") setMode("pose");
   S.playing = true;
@@ -1180,23 +1754,34 @@ function setPlaying(on) {
   U.playRaf = requestAnimationFrame(tick);
 }
 
+function syncPlay() {
+  const on = S.mode === "slice" ? S.prevOn : S.playing;
+  U.playBtn.replaceChildren(icon(on ? "pause" : "play", 12), on ? "停" : "播放");
+  U.playBtn.classList.toggle("primary", on);
+}
+const togglePlay = () => (S.mode === "slice" ? setPreview(!S.prevOn) : setPlaying(!S.playing));
+
 // ─── view: zoom, pan ───────────────────────────────────────────────────────────
 
 const dpr = () => window.devicePixelRatio || 1;
 const devicePoint = e => { const r = U.canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * dpr(), y: (e.clientY - r.top) * dpr() }; };
+const mirrored = () => S.opt.left && S.mode !== "slice";
 /** column the view is mirrored around with 朝左看 */
 const axis = () => restNow().ax + 0.5;
-const toScreen = (x, y) => ({ x: S.view.ox + (S.opt.left ? 2 * axis() - x : x) * S.view.z, y: S.view.oy + y * S.view.z });
-const toWorld = p => { const x = (p.x - S.view.ox) / S.view.z; return { x: S.opt.left ? 2 * axis() - x : x, y: (p.y - S.view.oy) / S.view.z }; };
+const toScreen = (x, y) => ({ x: S.view.ox + (mirrored() ? 2 * axis() - x : x) * S.view.z, y: S.view.oy + y * S.view.z });
+const toWorld = p => { const x = (p.x - S.view.ox) / S.view.z; return { x: mirrored() ? 2 * axis() - x : x, y: (p.y - S.view.oy) / S.view.z }; };
+
+/** feet row; with a cut it is the picture's own last row (no need to build the skeleton while painting) */
+const feetRow = () => (S.mode === "slice" ? S.stand.h - 1 : restNow().by);
 
 function fitIfAuto() {
   if (!U || !S.view.auto || S.drag) return;
   const W = Math.round(U.stage.clientWidth * dpr()), H = Math.round(U.stage.clientHeight * dpr());
   if (!W || !H) return;
-  const b = S.mode === "pose" ? boxOf(framesOf(), showWeapon()) : boxOf([{}], false);
+  const b = S.mode === "pose" ? boxOf(framesOf(), showWeapon()) : S.mode === "slice" ? { x0: 0, y0: 0, x1: S.stand.w, y1: S.stand.h } : boxOf([{}], false);
   let { x0, x1 } = b;
-  const y0 = b.y0, y1 = Math.max(b.y1, restNow().by + 3), pad = 20 * dpr(), padY = 12 * dpr();
-  if (S.opt.left) [x0, x1] = [2 * axis() - x1, 2 * axis() - x0];
+  const y0 = b.y0, y1 = Math.max(b.y1, feetRow() + 3), pad = 20 * dpr(), padY = 12 * dpr();
+  if (mirrored()) [x0, x1] = [2 * axis() - x1, 2 * axis() - x0];
   const z = clamp(Math.floor(Math.min((W - pad * 2) / (x1 - x0), (H - padY * 2) / (y1 - y0))), 1, MAX_ZOOM);
   Object.assign(S.view, { z, ox: Math.round(W / 2 - (x0 + x1) / 2 * z), oy: Math.round(H / 2 - (y0 + y1) / 2 * z) });
 }
@@ -1225,7 +1810,7 @@ const viewPose = () => (S.mode === "joints" ? { rot: S.test && S.sel !== "grip" 
 /** joints, grip, the turning knob of the selected part: world points of the current view */
 function handles(pose) {
   const rig = rigNow(), pl = R.posePlacements(rig, pose), out = { joints: [], grip: null, knob: null, list: pl.list, map: pl.map };
-  for (const p of S.doc.parts) { const q = pl.map.get(p.id); if (q) out.joints.push({ id: p.id, x: q.P.x, y: q.P.y, angle: q.angle, parent: p.parent }); }
+  for (const p of partList()) { const q = pl.map.get(p.id); if (q && (S.mode !== "joints" || !S.doc.slice || JOINT_OF[p.id])) out.joints.push({ id: p.id, x: q.P.x, y: q.P.y, angle: q.angle, parent: p.parent }); }
   const hand = R.handFor(rig, pose, snapOpts());
   if (hand) out.grip = handAt(hand, restNow());
   if (S.mode === "pose") {
@@ -1264,8 +1849,8 @@ function draw() {
   const cv = U.canvas, k = dpr(), W = Math.max(1, Math.round(U.stage.clientWidth * k)), H = Math.max(1, Math.round(U.stage.clientHeight * k));
   if (cv.width !== W) cv.width = W;
   if (cv.height !== H) cv.height = H;
-  const g = cv.getContext("2d"), { z, ox, oy } = S.view, rest = restNow(), pose = viewPose(), joints = S.mode === "joints", opt = S.opt;
-  const art = () => g.setTransform(opt.left ? -z : z, 0, 0, z, ox + (opt.left ? 2 * axis() * z : 0), oy);
+  const g = cv.getContext("2d"), { z, ox, oy } = S.view, opt = S.opt;
+  const art = () => g.setTransform(mirrored() ? -z : z, 0, 0, z, ox + (mirrored() ? 2 * axis() * z : 0), oy);
   const flat = () => g.setTransform(1, 0, 0, 1, 0, 0);
   g.imageSmoothingEnabled = false;
   flat();
@@ -1275,10 +1860,13 @@ function draw() {
   g.fillStyle = "#202634";
   const s = 8 * z, cx = Math.floor(-ox / s), cy = Math.floor(-oy / s);
   for (let j = cy; j * s + oy < H; j++) for (let i = cx; i * s + ox < W; i++) if ((i + j) & 1) g.fillRect(i * s + ox, j * s + oy, s, s);
-  const gy = oy + (rest.by + 1) * z;
+  const gy = oy + (feetRow() + 1) * z;
   g.fillStyle = "rgba(40, 70, 66, 0.38)";
   g.fillRect(0, gy, W, H - gy);
+  U.zoomTag.textContent = `${z} 倍`;
+  if (S.mode === "slice") { drawSlice(g, gy, k); return; }
 
+  const rest = restNow(), pose = viewPose(), joints = S.mode === "joints";
   art();
   if (joints && opt.ref) { g.globalAlpha = 0.55; g.drawImage(S.standAt.canvas, S.standAt.x, S.standAt.y); g.globalAlpha = 1; }
   if (!joints && opt.onion && !S.playing && frameCount() > 1) {
@@ -1294,22 +1882,10 @@ function draw() {
   const under = rest.by + 1 - pic.y0;
   if (!joints && under < pic.h) g.drawImage(tinted(pic.canvas, "rgba(255, 60, 60, 0.6)"), 0, under, pic.w, pic.h - under, pic.x0, rest.by + 1, pic.w, pic.h - under);
   flat();
-  if (joints && z >= 8 * k) {
-    g.strokeStyle = "rgba(255, 255, 255, 0.05)"; g.lineWidth = 1;
-    g.beginPath();
-    for (let x = ((ox % z) + z) % z; x < W; x += z) { g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); }
-    for (let y = ((oy % z) + z) % z; y < H; y += z) { g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); }
-    g.stroke();
-  }
-  // ground line, over the character so sunk feet show
-  g.fillStyle = COLORS.ground;
-  g.fillRect(0, gy - Math.round(k / 2), W, Math.max(1, Math.round(1.5 * k)));
-  g.font = `${11 * k}px sans-serif`;
-  g.textBaseline = "top";
-  g.fillText("地面", 8 * k, gy + 4 * k);
+  if (joints) pixelGrid(g, k);
+  groundLine(g, gy, k);   // over the character, so sunk feet show
 
   if (!S.playing) drawOverlay(g, hh, pic, k);
-  U.zoomTag.textContent = `${z} 倍`;
   if (!joints) {
     U.ground.className = `rig-ground${low > 0 ? " bad" : low < 0 ? " air" : ""}`;
     U.ground.textContent = (low > 0 ? `陷进地里 ${low} 像素` : low < 0 ? `离地 ${-low} 像素` : "正好踩在地上") + (pic.bladeLow > 0 ? ` · 武器戳进地里 ${pic.bladeLow} 像素` : "");
@@ -1324,6 +1900,25 @@ function draw() {
   // screen positions for the browser test (page coordinates are these + the canvas corner)
   const css = p => { const q = toScreen(p.x, p.y); return [round(q.x / k, 10), round(q.y / k, 10)]; };
   cv.dataset.points = JSON.stringify({ z, frame: S.frame, low, ...Object.fromEntries(hh.joints.map(j => [j.id, css(j)])), ...(hh.grip ? { grip: css(hh.grip) } : {}), ...(hh.knob ? { knob: css(hh.knob) } : {}) });
+}
+
+/** a thin line between the art pixels, when they are big enough */
+function pixelGrid(g, k) {
+  const { z, ox, oy } = S.view, W = g.canvas.width, H = g.canvas.height;
+  if (z < 8 * k) return;
+  g.strokeStyle = "rgba(255, 255, 255, 0.05)"; g.lineWidth = 1;
+  g.beginPath();
+  for (let x = ((ox % z) + z) % z; x < W; x += z) { g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); }
+  for (let y = ((oy % z) + z) % z; y < H; y += z) { g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); }
+  g.stroke();
+}
+
+function groundLine(g, gy, k) {
+  g.fillStyle = COLORS.ground;
+  g.fillRect(0, gy - Math.round(k / 2), g.canvas.width, Math.max(1, Math.round(1.5 * k)));
+  g.font = `${11 * k}px sans-serif`;
+  g.textBaseline = "top";
+  g.fillText("地面", 8 * k, gy + 4 * k);
 }
 
 /** edges of a picture's opaque pixels, as screen lines */
@@ -1353,20 +1948,12 @@ function drawOverlay(g, hh, pic, k) {
   if (sel !== "grip" && !dragging) shape(sel, COLORS.sel, 1.5 * k);
 
   const dot = (p, r, fill, ring = "#10131a", lw = 1.5) => { const q = toScreen(p.x, p.y); g.beginPath(); g.arc(q.x, q.y, r * k, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = lw * k; g.strokeStyle = ring; g.stroke(); };
-  const label = (p, text) => {
-    const q = toScreen(p.x, p.y);
-    g.font = `600 ${12 * k}px sans-serif`; g.textBaseline = "middle";
-    const w = g.measureText(text).width, x = Math.min(q.x + 13 * k, g.canvas.width - w - 12 * k);
-    g.fillStyle = "rgba(10, 12, 17, 0.86)";
-    g.fillRect(x - 5 * k, q.y - 10 * k, w + 10 * k, 20 * k);
-    g.fillStyle = "#fff";
-    g.fillText(text, x, q.y + k);
-  };
+  const label = (p, text) => tag(g, p, text, k);
   if (S.opt.joints || joints) {
     g.lineCap = "round";
     for (const j of hh.joints) {
       const par = hh.joints.find(q => q.id === j.parent);
-      if (!par || j.id === "cape") continue;
+      if (!par || j.id === "cape" || j.id === "skirt") continue;
       const a = toScreen(par.x, par.y), b = toScreen(j.x, j.y);
       g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
       g.strokeStyle = "rgba(10, 12, 17, 0.6)"; g.lineWidth = 4 * k; g.stroke();
@@ -1452,6 +2039,7 @@ function onDown(e) {
   U.canvas.setPointerCapture(e.pointerId);
   const pan = () => { S.drag = { kind: "pan", p, ox: S.view.ox, oy: S.view.oy }; U.canvas.style.cursor = "grabbing"; };
   if (e.button !== 0) { pan(); return; }
+  if (S.mode === "slice") { if (!sliceDown(e, p)) pan(); return; }
   if (S.playing) { if (S.shown !== null) S.frame = S.shown; setPlaying(false); changed(); return; }
   const t = hit(p), w = toWorld(p);
   if (!t) { pan(); return; }
@@ -1479,6 +2067,7 @@ function turnTo(w) {
 
 function onMove(e) {
   const p = devicePoint(e), d = S.drag;
+  if (S.mode === "slice" && d?.kind !== "pan") { sliceMove(e, p); return; }
   if (!d) {
     const t = S.playing ? null : hit(p), same = t?.kind === S.hover?.kind && t?.id === S.hover?.id;
     S.hover = t;
@@ -1515,7 +2104,7 @@ function onUp(e) {
   S.drag = null;
   U.canvas.style.cursor = "";
   if (S.live) { if (e.type === "pointercancel") cancelLive(); else endLive(); }
-  S.hover = hit(devicePoint(e));
+  S.hover = S.mode === "slice" ? sliceHover(devicePoint(e), e.altKey) : hit(devicePoint(e));
   requestDraw();
 }
 
@@ -1539,16 +2128,18 @@ function onKey(e) {
     else if (k === "s") { e.preventDefault(); if (!e.repeat) saveClick(); }
     return;
   }
+  if (S.mode === "slice" && e.key === "Alt") { e.preventDefault(); return; }   // Alt + click picks a part; alone it would open the browser's menu
   if (e.altKey) return;
   if (e.code === "Space") {
     if (e.target.closest?.("button, input, a, summary")) return;   // the key presses that button
     e.preventDefault();
-    if (!e.repeat) setPlaying(!S.playing);
+    if (!e.repeat) togglePlay();
     return;
   }
   const mv = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+  if (S.mode === "slice" && sliceKeyDown(e, k, mv)) return;
   if (mv && e.target.type !== "range") {
-    if (S.mode === "joints") { e.preventDefault(); edit(() => setPoint(S.sel, S.opt.left ? -mv[0] : mv[0], mv[1])); }
+    if (S.mode === "joints") { e.preventDefault(); edit(() => setPoint(S.sel, mirrored() ? -mv[0] : mv[0], mv[1])); }
     else if (mv[0]) { e.preventDefault(); selectFrame((S.frame + mv[0] + frameCount()) % frameCount()); }
   } else if (k === "f") { S.view.auto = true; fitIfAuto(); requestDraw(); }
   else if (k === "g" && S.mode === "pose") groundFrame();
