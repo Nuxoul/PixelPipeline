@@ -25,10 +25,10 @@ const MAPS = {
   head: ["..HHHHH...", ".HHHHHHHH.", "HHHHHHHHH.", "HHHSSSSSS.", "HHSSSSSESS", "HHSSSSSSSS", "HHSSSSSSS.", ".HSSSSSS..", "..SSSSS...", "..SSSS...."],
   torso: [".BBBBBB.", "BBBBBBBB", "BBBBBBLB", "BBBBBBLB", "BBBBBBLB", "BBBBBBLB", "BBBBBBLB", "BBBBBBLB", "BBBBBBBB", "YYYYYYYY", "YYYYYYYY", "BBBBBBBB", ".BBBBBB."],
   cape: [".CCCC.", ...Array(18).fill("DCCCCC"), ".DCCC."],
-  arm_upper: [".AA.", "AAAa", "AAAa", "AAAa", "AAAa", "AAAa", "AAAa", ".AA."],
+  arm_upper: [".AA.", ...Array(7).fill("AAAa"), ".AA."],
   arm_lower: [".AA.", "AAAa", "AAAa", "AAAa", "AAAa", "AAAa", "SSSS", "SSSS", ".SS."],
-  leg_upper: [".PPP.", "PPPPp", "PPPPp", "PPPPp", "PPPPp", "PPPPp", "PPPPp", "PPPPp", ".PPP."],
-  leg_lower: [".PPP...", "PPPPp..", "PPPPp..", "PPPPp..", "PPPPp..", "OOOOO..", "OOOOO..", "OOOOOO.", "OOOOOOO", "OOOOOOO"]
+  leg_upper: [".PPP.", ...Array(9).fill("PPPPp"), ".PPP."],
+  leg_lower: [".PPP...", "PPPPp..", "PPPPp..", "PPPPp..", "OOOOO..", "OOOOO..", "OOOOOO.", "OOOOOOO", "OOOOOOO"]
 };
 function drawMap(map, dark = false) {
   const h = map.length, w = map[0].length, rgba = new Uint8ClampedArray(w * h * 4);
@@ -48,13 +48,30 @@ const SRC = {
   leg_front_upper: drawMap(MAPS.leg_upper), leg_front_lower: drawMap(MAPS.leg_lower),
   leg_back_upper: drawMap(MAPS.leg_upper, true), leg_back_lower: drawMap(MAPS.leg_lower, true)
 };
-// standing layout (top-left of each part); limbs overlap at the joints like a cutout rig
+// standing layout (top-left of each part); limbs overlap at the joints like a cutout rig. The joints follow the
+// rules parts.js reads off a standing picture: hip = the torso's lowest row (21), knee halfway hip → feet (27, feet 33),
+// shoulder half an arm's width under the torso's top (11), elbow halfway shoulder → hand (15, fist centre 19)
 const STAND = {
-  cape: [3, 10], arm_back_upper: [8, 10], arm_back_lower: [8, 13], leg_back_upper: [8, 18], leg_back_lower: [8, 22],
-  torso: [6, 9], leg_front_upper: [7, 18], leg_front_lower: [7, 22], head: [6, 0], arm_front_upper: [10, 10], arm_front_lower: [10, 13]
+  cape: [3, 10], arm_back_upper: [8, 9], arm_back_lower: [8, 13], leg_back_upper: [8, 19], leg_back_lower: [8, 25],
+  torso: [6, 9], leg_front_upper: [7, 19], leg_front_lower: [7, 25], head: [6, 0], arm_front_upper: [10, 9], arm_front_lower: [10, 13]
+};
+const TRUE_ROWS = { hip: 21, knee: 27, shoulder: 11, elbow: 15, hand: 19, feet: 33 };
+/** a whole limb as one piece (the AI drawing a whole arm in the upper-arm cell): upper + lower as they stand */
+function wholeLimb(upper, lower) {
+  const dy = STAND[lower][1] - STAND[upper][1], dx = STAND[lower][0] - STAND[upper][0];
+  const U = SRC[upper], Lo = SRC[lower], w = Math.max(U.w, dx + Lo.w), h = Math.max(U.h, dy + Lo.h), rgba = new Uint8ClampedArray(w * h * 4);
+  for (const [p, ox, oy] of [[U, 0, 0], [Lo, dx, dy]]) for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+    const s = (y * p.w + x) * 4;
+    if (p.rgba[s + 3]) rgba.set(p.rgba.subarray(s, s + 4), ((oy + y) * w + ox + x) * 4);
+  }
+  return { rgba, w, h };
+}
+const WHOLE = {
+  arm_front: wholeLimb("arm_front_upper", "arm_front_lower"), arm_back: wholeLimb("arm_back_upper", "arm_back_lower"),
+  leg_front: wholeLimb("leg_front_upper", "leg_front_lower"), leg_back: wholeLimb("leg_back_upper", "leg_back_lower")
 };
 function standingFrame() {
-  const W = 24, H = 36, img = new Uint8ClampedArray(W * H * 4);
+  const W = 24, H = 38, img = new Uint8ClampedArray(W * H * 4);
   for (const id of Object.keys(PART_SPEC).sort((a, b) => PART_SPEC[a].z - PART_SPEC[b].z)) {
     const p = SRC[id], [ox, oy] = STAND[id];
     for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
@@ -71,9 +88,10 @@ const PAL = paletteOf(REF.rgba);
  * Fake AI parts sheet: every part in its grid cell (a little off-centre), upscaled by a non-integer pixel size with
  * colour noise. opts: pitch, scale (all parts drawn this much bigger in art pixels), partScale ({ id: f }),
  * omit (ids), bg ("transparent" | [r,g,b]), lines (grid lines), extra (something in the empty cell),
- * touch (torso and cape drawn touching), margin (empty border around the grid, art px), seed.
+ * touch (torso and cape drawn touching), margin (empty border around the grid, art px), whole ({ id: "arm_front" … }:
+ * that cell holds a whole limb, like the AI drawing a whole arm in the upper-arm cell), seed.
  */
-function fakeSheet({ pitch = 9.3, scale = 1, partScale = {}, omit = [], bg = "transparent", lines = false, extra = false, touch = false, margin = 0, seed = 1 } = {}) {
+function fakeSheet({ pitch = 9.3, scale = 1, partScale = {}, omit = [], bg = "transparent", lines = false, extra = false, touch = false, margin = 0, whole = {}, seed = 1 } = {}) {
   const r = rng(seed);
   const { cols, rows, cells } = PARTS_GRID;
   const cw = Math.round(16 * scale * 1.1), ch = Math.round(26 * scale * 1.1);
@@ -87,7 +105,7 @@ function fakeSheet({ pitch = 9.3, scale = 1, partScale = {}, omit = [], bg = "tr
       return;
     }
     if (omit.includes(id)) return;
-    let p = SRC[id];
+    let p = whole[id] ? WHOLE[whole[id]] : SRC[id];
     const f = scale * (partScale[id] || 1);
     if (f !== 1) p = resizeNearest(p.rgba, p.w, p.h, f);
     let ox = cx + Math.floor((cw - p.w) / 2) + Math.floor(r() * 3) - 1, oy = cy + Math.floor((ch - p.h) / 2) + Math.floor(r() * 3) - 1;
@@ -116,6 +134,25 @@ function fakeSheet({ pitch = 9.3, scale = 1, partScale = {}, omit = [], bg = "tr
 
 const sizeOk = (id, part, f = 1, tol = 1) => part && Math.abs(part.w - Math.round(SRC[id].w * f)) <= tol && Math.abs(part.h - Math.round(SRC[id].h * f)) <= tol;
 const allIds = PARTS_GRID.cells.filter(Boolean);
+/**
+ * joint heights above the feet line read off a rig itself (root on its own pixels, each child's pivot on its
+ * parent's `at`), in the same pixel-centre terms as rig.js: { hip, knee, shoulder, elbow, hand }
+ */
+function rigJoints(rig) {
+  const by = Object.fromEntries(rig.parts.map(p => [p.id, p])), tl = {};
+  const place = p => tl[p.id] || (tl[p.id] = p.parent ? { x: place(by[p.parent]).x + p.at.x - p.pivot.x, y: place(by[p.parent]).y + p.at.y - p.pivot.y } : { x: 0, y: 0 });
+  let feet = -Infinity;
+  for (const p of rig.parts) feet = Math.max(feet, place(p).y + p.h);
+  const up = (id, y) => (by[id] ? feet - (tl[id].y + y) : null);
+  return {
+    hip: up("leg_front_upper", by.leg_front_upper?.pivot.y), knee: up("leg_front_lower", by.leg_front_lower?.pivot.y),
+    shoulder: up("arm_front_upper", by.arm_front_upper?.pivot.y), elbow: up("arm_front_lower", by.arm_front_lower?.pivot.y),
+    hand: rig.grip ? up(rig.grip.part, rig.grip.y) : null
+  };
+}
+const TRUE_UP = Object.fromEntries(["hip", "knee", "shoulder", "elbow", "hand"].map(k => [k, TRUE_ROWS.feet + 0.5 - TRUE_ROWS[k]]));
+const jointsOff = (j, tol) => Object.keys(TRUE_UP).filter(k => !(j[k] !== null && Math.abs(j[k] - TRUE_UP[k]) <= tol));
+const showJoints = j => Object.keys(TRUE_UP).map(k => `${k} ${j[k]}/${TRUE_UP[k]}`).join("，");
 
 // ─── 1. prompt ──────────────────────────────────────────────────────────────────
 {
@@ -125,7 +162,7 @@ const allIds = PARTS_GRID.cells.filter(Boolean);
   check(at.every((v, i) => v >= 0 && (i === 0 || v > at[i - 1])), `提示词：12 格按顺序写全（${at.filter(v => v >= 0).length}/12）`);
   check(/4 columns and 3 rows/.test(p) && /same shape as cell 5/.test(p) && /same shape as cell 10/.test(p), "提示词：4 列 3 行，远侧部件指向近侧那格");
   check(p.includes("about 54 art pixels tall") && p.includes(BACKGROUNDS.transparent) && p.includes("NOTE-XYZ") && p.includes("facing RIGHT") && /No weapon/.test(p), "提示词：高度、背景、备注、朝右、不要武器都在");
-  check(!/\s{2,}/.test(p) && p.length < 3200, `提示词：一段话，${p.length} 个字符`);
+  check(!/\s{2,}/.test(p) && p.length < 4000, `提示词：一段话，${p.length} 个字符`);
   const rp = refPicture(REF);
   check(rp.w * rp.h > 0 && Math.max(rp.w, rp.h) >= 400 && Math.max(rp.w, rp.h) <= 640 && rp.rgba[3] === 255, `参考图：白底放大到 ${rp.w}×${rp.h}（×${rp.scale}）`);
 }
@@ -187,6 +224,8 @@ if (base) {
     const half = rig.parts.every(p => [p.pivot.x, p.pivot.y, p.at.x, p.at.y].every(v => Math.abs(v % 1) === 0.5)) && [rig.grip.x, rig.grip.y].every(v => v % 1 === 0.5);
     check(half, "坐标：pivot / at / grip 都写成像素中心（.5），一个 rig 里统一");
     check(!Object.keys(r.suggest).length, `大小：没有要重定大小的部件（${JSON.stringify(r.suggest)}）`);
+    const jr = rigJoints(rig);
+    check(!jointsOff(jr, 0.01).length && !r.trims.length, `关节高度（离脚底）：和站立图一样（${showJoints(jr)}），没剪任何部件`);
     // the same rig drawn by rig.js (the other half of the pipeline) at rest: must be the same picture
     if (rigJs) {
       const out = attempt("rig.js 画站立姿势", () => rigJs.renderPose(rig, {}));
@@ -261,7 +300,54 @@ if (base) {
   }
 }
 
-// ─── 8. nothing throws on bad input ─────────────────────────────────────────────
+// ─── 8. (a) grid-line removal never cuts through a part ──────────────────────────
+{
+  // three tall parts stacked in the first column of cells overlap in only a few pixel columns through the middle of
+  // the head: those columns are filled over 70 % of the picture height (as in the real AI sheet p1, where this cut
+  // a seam through the head), but with gaps, so they are no line. A real line runs across the whole picture and
+  // through the head: erased only where it crosses empty space. (Grid and pixel size given: only the lines matter here)
+  const W = 640, H = 600, rgba = new Uint8ClampedArray(W * H * 4);
+  const block = (x0, x1, y0, y1, c1, c2) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) rgba.set([...((Math.floor(x / 9.3) + Math.floor(y / 9.3)) & 1 ? c1 : c2), 255], (y * W + x) * 4); };
+  block(40, 140, 10, 190, [200, 60, 60], [230, 140, 100]);
+  block(60, 95, 205, 390, [60, 160, 60], [120, 200, 120]);
+  block(88, 130, 405, 590, [60, 60, 200], [120, 120, 230]);
+  for (let y = 95; y <= 100; y++) for (let x = 0; x < W; x++) rgba.set([20, 20, 20, 255], (y * W + x) * 4);
+  const cut = attempt("格子线不切部件", () => cutParts(rgba, W, H, { pixelSize: 9.3, grid: { box: { x: 0, y: 0, w: W, h: H } } }));
+  if (cut) {
+    const head = cut.parts.head;
+    let emptyCols = 0, emptyRows = 0;
+    if (head) {
+      for (let x = 0; x < head.w; x++) { let n = 0; for (let y = 0; y < head.h; y++) n += head.rgba[(y * head.w + x) * 4 + 3] >= 128; if (!n) emptyCols++; }
+      for (let y = 0; y < head.h; y++) { let n = 0; for (let x = 0; x < head.w; x++) n += head.rgba[(y * head.w + x) * 4 + 3] >= 128; if (!n) emptyRows++; }
+    }
+    check(head && !emptyCols && !emptyRows && Math.abs(head.w - 11) <= 1 && Math.abs(head.h - 20) <= 1, `格子线：叠在一列的部件不算线，头没被切开（头 ${head?.w}×${head?.h}，空列 ${emptyCols}，空行 ${emptyRows}）`);
+    check(cut.warnings.some(w => /格子线/.test(w)) && cut.parts.arm_front_upper && cut.parts.leg_front_upper && !cut.extra.length, `格子线：真的线照样去掉，穿过头的那段留着（${cut.warnings.join("；")}）`);
+  }
+}
+
+// ─── 9. (b)(c) whole limbs in the upper cells, a whole leg in the lower-leg cell ─────────────────────────
+{
+  const s = fakeSheet({ pitch: 9.3, seed: 21, whole: { arm_front_upper: "arm_front", arm_back_upper: "arm_back", leg_front_upper: "leg_front", leg_back_upper: "leg_back", leg_front_lower: "leg_front", leg_back_lower: "leg_back" } });
+  const r = attempt("整条胳膊腿", () => rigFromSheet(s.rgba, s.W, s.H, { refFrame: REF }));
+  if (r && r.rig) {
+    const by = Object.fromEntries(r.rig.parts.map(p => [p.id, p]));
+    const tr = Object.fromEntries(r.trims.map(t => [t.id, t]));
+    // (c) cut to the joint plus half a limb width: what is left is the real upper arm / thigh / lower leg
+    check(tr.arm_front_upper?.cut === "bottom" && tr.leg_front_upper?.cut === "bottom" && tr.arm_back_upper?.cut === "bottom" && tr.leg_back_upper?.cut === "bottom" && tr.leg_front_lower?.cut === "top",
+      `剪：上臂、大腿剪掉下面多画的，小腿剪掉上面多画的（${r.trims.map(t => `${t.id} ${t.from}→${t.to} 剪${t.cut === "top" ? "上" : "下"}`).join("，")}）`);
+    check(sizeOk("arm_front_upper", by.arm_front_upper, 1, 1) && sizeOk("leg_front_upper", by.leg_front_upper, 1, 1) && sizeOk("leg_front_lower", by.leg_front_lower, 1, 1),
+      `剪：剩下的和真的部件一样长（上臂 ${by.arm_front_upper.h}/${SRC.arm_front_upper.h}，大腿 ${by.leg_front_upper.h}/${SRC.leg_front_upper.h}，小腿 ${by.leg_front_lower.h}/${SRC.leg_front_lower.h}）`);
+    const jr = rigJoints(r.rig);
+    // a cut upper piece ends just below its lower joint (the round end that covers the joint when it bends)
+    const below = jr.knee - jr.hip - by.leg_front_upper.pivot.y + by.leg_front_upper.h - 0.5;   // rows of the thigh under the knee
+    check(below >= 1 && below <= 3, `剪：大腿只留到膝盖下 ${below} 像素（腿宽 5 的一半）`);
+    // (b) joints where the standing picture bends, not where the AI's cell ended
+    check(!jointsOff(jr, 1).length, `关节高度：按站立图定，不按 AI 的格子（${showJoints(jr)}；差 1 像素以内）`);
+    check(r.match >= 0.95, `拼回站立姿势：像 ${(r.match * 100).toFixed(1)}%（第 ${r.pass} 遍）`);
+  } else check(false, `整条胳膊腿：没搭出来（${r?.warnings?.join("；")}）`);
+}
+
+// ─── 10. nothing throws on bad input ────────────────────────────────────────────
 {
   const r = rng(17);
   const noise = new Uint8ClampedArray(200 * 200 * 4).map(() => r() * 255);

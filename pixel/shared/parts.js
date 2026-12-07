@@ -58,26 +58,50 @@ const partName = id => PART_SPEC[id]?.name || id;
 
 // ─── prompt ────────────────────────────────────────────────────────────────────
 
-const NEAR_TEXT = {
+/**
+ * Joint heights above the feet line as shares of the standing height, measured on the 16-bit knight
+ * (a20261207_0795e561: hip 16.5, knee 8.5, shoulder 32.5, elbow 25.5, hand 19.5 of 54). Short chibi limbs:
+ * image models draw "normal" long limbs when a part is drawn on its own, so the prompt says the lengths.
+ */
+export const DEFAULT_JOINTS = Object.freeze({ hip: 0.305, knee: 0.157, shoulder: 0.6, elbow: 0.472, hand: 0.361 });
+
+/** limb lengths in art pixels (and shares of the height) from joint heights { hip, knee, shoulder, elbow, hand } */
+export function limbLengths(height, joints = null) {
+  const H = Math.max(1, height || 54);
+  const j = joints && joints.hip > 0 && joints.knee > 0 ? joints : Object.fromEntries(Object.entries(DEFAULT_JOINTS).map(([k, v]) => [k, v * H]));
+  const fist = Math.max(2, Math.round(H * 0.045));
+  const out = {
+    thigh: j.hip - j.knee, lowerLeg: j.knee, legs: j.hip,
+    upperArm: j.shoulder - j.elbow, forearm: j.elbow - j.hand + fist
+  };
+  for (const k of Object.keys(out)) out[k] = Math.max(1, Math.round(out[k]));
+  return { ...out, H };
+}
+
+const share = (n, H) => `${Math.max(1, Math.round(n / H * 100))} % of the character's height`;
+const nearText = (id, L) => ({
   head: "HEAD with the hair and headgear, in profile facing right, cut off at the neck",
   torso: "TORSO alone: chest, belly and hips with the clothes and armor; no head, no arms, no legs, no cape",
   cape: "CAPE alone, hanging straight down, the whole cape (also the part the body hides); if the character has no cape, leave this cell empty",
-  arm_front_upper: "NEAR UPPER ARM, shoulder to elbow, hanging straight down",
-  arm_front_lower: "NEAR FOREARM, elbow down to a closed fist, hanging straight down, the fist at the bottom",
-  leg_front_upper: "NEAR THIGH, hip to knee, straight down",
-  leg_front_lower: "NEAR LOWER LEG, knee down to the foot, straight down, the foot at the bottom with the toes pointing right"
-};
-const FAR_WORDS = { arm_back_upper: "FAR UPPER ARM", arm_back_lower: "FAR FOREARM with a closed fist", leg_back_upper: "FAR THIGH", leg_back_lower: "FAR LOWER LEG with the foot" };
+  arm_front_upper: `NEAR UPPER ARM ONLY: from the shoulder down to the elbow and no further (about ${L.upperArm} art pixels, ${share(L.upperArm, L.H)}), hanging straight down; no forearm, no hand`,
+  arm_front_lower: `NEAR FOREARM: it continues where the upper arm ends, from the elbow down to a closed fist (about ${L.forearm} art pixels with the fist), hanging straight down, the fist at the bottom`,
+  leg_front_upper: `NEAR THIGH ONLY: from the hip down to the knee and no further (about ${L.thigh} art pixels, ${share(L.thigh, L.H)}), straight down; no lower leg, no foot`,
+  leg_front_lower: `NEAR LOWER LEG: it continues where the thigh ends, from the knee down to the sole (about ${L.lowerLeg} art pixels with the foot), straight down, the foot at the bottom with the toes pointing right`
+})[id];
+const FAR_WORDS = { arm_back_upper: "FAR UPPER ARM ONLY", arm_back_lower: "FAR FOREARM with a closed fist", leg_back_upper: "FAR THIGH ONLY", leg_back_lower: "FAR LOWER LEG with the foot" };
 
 /**
  * The prompt of one parts-sheet request. Picture 1 = the standing picture (refPicture). One picture back.
- * view: the view sentence (DIRECTIONS.right.prompt); height: the standing picture's height in art pixels.
+ * view: the view sentence (DIRECTIONS.right.prompt); height: the standing picture's height in art pixels;
+ * joints: joint heights above the feet in art pixels (buildRig's `joints`, e.g. from an earlier sheet of the same
+ * character) to say the limb lengths; without them DEFAULT_JOINTS (shares of the height) are used.
  */
-export function partsPrompt({ view = DIRECTIONS.right.prompt, height = 0, bg = "", note = "", grid = PARTS_GRID } = {}) {
+export function partsPrompt({ view = DIRECTIONS.right.prompt, height = 0, bg = "", note = "", grid = PARTS_GRID, joints = null } = {}) {
   const { cols, rows, cells } = grid;
   const num = id => cells.indexOf(id) + 1;
+  const L = limbLengths(height, joints);
   const text = id => {
-    if (NEAR_TEXT[id]) return NEAR_TEXT[id];
+    if (nearText(id, L)) return nearText(id, L);
     if (FAR_WORDS[id]) return `${FAR_WORDS[id]}: the same shape as cell ${num(FRONT_OF[id])}, slightly darker`;
     return id;
   };
@@ -103,6 +127,10 @@ export function partsPrompt({ view = DIRECTIONS.right.prompt, height = 0, bg = "
     "(behind the cape, the body or the other limb); joint ends (neck, shoulder, elbow, hip, knee) are rounded and a little longer, " +
     "so the parts overlap at the joints; nothing is cut off. " +
     `SAME pixel size, proportions and palette as picture 1: put back together, the parts make exactly the character in picture 1${tall}. ` +
+    "The arms and legs are exactly as SHORT and as thin as in picture 1, not longer: thigh + lower leg together are only as long as " +
+    `the legs in picture 1 (about ${L.legs} art pixels from the hips to the soles, ${share(L.legs, L.H)}), and the arm hangs ` +
+    "from the shoulder only down to about the hips. Each limb is split at its joint: the upper piece stops at the elbow / knee, " +
+    "the lower piece starts there. " +
     "Do NOT enlarge small parts to fill their cells: a forearm stays much smaller than the torso. " +
     "Wide empty gaps: no part touches another part or the edge of the picture. " +
     "No weapon, shield, tool or item at all, even if picture 1 shows one: the hands are empty fists. " +
@@ -181,26 +209,47 @@ function sheetMask(raw, W, H) {
 }
 
 /**
- * grid lines / floor lines / a frame drawn by the model: thin bands of rows or columns filled over 70 % of the
- * picture (a thick band is a big drawing, e.g. one whole character, and stays)
+ * grid lines / floor lines / a frame drawn by the model: thin bands of rows or columns where one UNBROKEN run covers
+ * over 70 % of the picture. Parts stacked in one column of cells fill a column too, but with gaps between them, so
+ * they don't count; a thick band is a big drawing (one whole character) and stays. A line is only erased where it
+ * crosses empty space (both sides of it background): where it runs through a part, the part is left whole.
  */
 function clearLines(mask, W, H) {
-  const rowN = new Int32Array(H), colN = new Int32Array(W);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (mask[y * W + x]) { rowN[y]++; colN[x]++; }
-  const bands = (cnt, len, full, thin) => {
+  const longest = (len, at) => {
+    let best = 0, run = 0;
+    for (let i = 0; i < len; i++) { if (at(i)) { run++; if (run > best) best = run; } else run = 0; }
+    return best;
+  };
+  const rowRun = new Int32Array(H), colRun = new Int32Array(W);
+  for (let y = 0; y < H; y++) rowRun[y] = longest(W, x => mask[y * W + x]);
+  for (let x = 0; x < W; x++) colRun[x] = longest(H, y => mask[y * W + x]);
+  const bands = (run, len, full, thin) => {
     const out = [];
     for (let i = 0; i < len;) {
-      if (cnt[i] <= full) { i++; continue; }
+      if (run[i] <= full) { i++; continue; }
       let j = i;
-      while (j + 1 < len && cnt[j + 1] > full) j++;
+      while (j + 1 < len && run[j + 1] > full) j++;
       if (j - i + 1 <= thin) out.push([i, j]);
       i = j + 1;
     }
     return out;
   };
-  const rows = bands(rowN, H, W * 0.7, Math.max(3, H * 0.02)), cols = bands(colN, W, H * 0.7, Math.max(3, W * 0.02));
-  for (const [a, b] of rows) mask.fill(0, a * W, (b + 1) * W);
-  for (const [a, b] of cols) for (let y = 0; y < H; y++) for (let x = a; x <= b; x++) mask[y * W + x] = 0;
+  const rows = bands(rowRun, H, W * 0.7, Math.max(3, H * 0.02)), cols = bands(colRun, W, H * 0.7, Math.max(3, W * 0.02));
+  let src = mask.slice();
+  const m = 2;
+  const empty = (x, y) => x < 0 || y < 0 || x >= W || y >= H || !src[y * W + x];
+  // rows: erase column x of the band when the pixels just above and just below the band are background
+  for (const [a, b] of rows) for (let x = 0; x < W; x++) {
+    let clear = true;
+    for (let k = 1; k <= m && clear; k++) clear = empty(x, a - k) && empty(x, b + k);
+    if (clear) for (let y = a; y <= b; y++) mask[y * W + x] = 0;
+  }
+  if (rows.length) src = mask.slice();   // where two lines cross, the row line is gone by now
+  for (const [a, b] of cols) for (let y = 0; y < H; y++) {
+    let clear = true;
+    for (let k = 1; k <= m && clear; k++) clear = empty(a - k, y) && empty(b + k, y);
+    if (clear) for (let x = a; x <= b; x++) mask[y * W + x] = 0;
+  }
   return rows.length + cols.length;
 }
 
@@ -363,10 +412,10 @@ function cleanRegion(reg, q, pal) {
   const sample = snap => {
     const c = sampleGrid(reg.rgba, reg.w, reg.h, { pixelSize: q, snap });
     const b = contentBounds(c.rgba, c.w, c.h);
-    return { c, err: b ? Math.abs(b.w - ew) + Math.abs(b.h - eh) : Infinity };
+    return { c, err: b ? Math.abs(b.w - ew) + Math.abs(b.h - eh) : Infinity, ok: b && b.w === Math.round(ew) && b.h === Math.round(eh) };
   };
   let s = sample(true);
-  if (s.err > 1.2) { const t = sample(false); if (t.err < s.err - 0.5) s = t; }
+  if (!s.ok) { const t = sample(false); if (t.err < s.err - 0.5) s = t; }
   const c = s.c;
   if (pal && pal.length) mapToPalette(c.rgba, pal);
   else for (let i = 3; i < c.rgba.length; i += 4) c.rgba[i] = c.rgba[i] >= 128 ? 255 : 0;
@@ -678,6 +727,7 @@ const FIT_ORDER = ["torso", "head", "leg_front_upper", "leg_front_lower", "arm_f
 // the pixels decide where a part goes; these weak pulls only decide when the pixels don't care (hidden parts):
 const JOINT_COST = 0.25;   // pixel mismatches per (pixel off the joint)², beyond the slack
 const PAIR_COST = 0.5;     // per (pixel)² that a far part sits elsewhere on its parent than its near twin
+const TARGET_COST = 3;     // per (pixel)² that a limb joint is off the height found in the standing picture, beyond ½ px
 
 const u32 = rgba => new Uint32Array(new Uint8ClampedArray(rgba).buffer);
 
@@ -721,7 +771,7 @@ export function buildRig(cut, refFrame, opts = {}) {
       if (child === "head") return { x: g.top, y: 0, slack: Math.max(1.5, P.h * 0.15) };
       if (child === "cape") return { x: g.back + 1, y: 1, slack: Math.max(2, P.w * 0.5) };
       if (child.startsWith("arm_")) return { x: g.top, y: rr, slack: Math.max(2, P.h * (child.endsWith("_upper") ? 0.2 : 0.5)) };
-      return { x: g.pivot.x, y: P.h - 1 - rr, slack: Math.max(2, P.w * (child.endsWith("_upper") ? 0.3 : 0.6)) };
+      return { x: g.pivot.x, y: P.h - 1, slack: Math.max(2, P.w * (child.endsWith("_upper") ? 0.3 : 0.6)) };   // hip: the top of the legs
     }
     return { x: g.end.x, y: g.end.y, slack: Math.max(1.5, g.lw * 0.6) };
   };
@@ -750,11 +800,12 @@ export function buildRig(cut, refFrame, opts = {}) {
   const comp = new Uint32Array(CW * CH);
   let img = {};
   for (const id of ids) img[id] = { u: u32(parts[id].rgba), w: parts[id].w, h: parts[id].h };
-  const paint = (pos, owner) => {
+  const paint = (pos, owner, skip) => {
     comp.fill(0);
     if (owner) owner.fill(-1);
     for (let zi = 0; zi < zOrder.length; zi++) {
       const id = zOrder[zi], P = img[id], o = pos[id];
+      if (!o || (skip && skip.has(id))) continue;
       for (let y = 0; y < P.h; y++) {
         const Y = o.y + y;
         if (Y < 0 || Y >= CH) continue;
@@ -784,6 +835,7 @@ export function buildRig(cut, refFrame, opts = {}) {
     }
     return { bad, n, same };
   };
+  const targetRow = {};   // id → canvas row its pivot belongs on (filled in step 2)
   const jointCost = (pos, Gx = G) => {
     let s = 0;
     for (const id of ids) {
@@ -800,17 +852,24 @@ export function buildRig(cut, refFrame, opts = {}) {
       const dy = (pos[back].y + Gx[back].pivot.y - pb.y) - (pos[front].y + Gx[front].pivot.y - pf.y);
       s += PAIR_COST * (dx * dx + dy * dy);
     }
+    // limb joints stay on the heights taken from the standing picture (hip, knee, shoulder, elbow)
+    for (const [id, row] of Object.entries(targetRow)) {
+      if (!parts[id] || !pos[id]) continue;
+      const d = Math.abs(pos[id].y + Gx[id].pivot.y - row);
+      if (d > 0.5) s += TARGET_COST * (d - 0.5) ** 2;
+    }
     return s;
   };
   const cost = (pos, Gx = G) => { paint(pos); return compare().bad + jointCost(pos, Gx); };
 
-  // 1. every part on its own: where it looks most like the standing picture
+  // 1. the body column: the head's top is the standing picture's top, the torso hangs right under the head (it is
+  //    the most reliable piece for where the hips are), the cape goes where it looks most alike
   const refAt = (X, Y) => (X >= 0 && Y >= 0 && X < CW && Y < CH ? refU[Y * CW + X] : 0);
-  const slide = id => {
+  const slide = (id, win = {}) => {
     const P = img[id];
     let x0 = pad - P.w + 1, x1 = pad + ref.w - 1, y0 = pad - P.h + 1, y1 = pad + ref.h - 1;
     if (id === "head") { y0 = pad - 3; y1 = pad + 3; }
-    if (id.startsWith("leg_") && id.endsWith("_lower")) { y0 = pad + ref.by - 2 - (P.h - 1); y1 = pad + ref.by + 1 - (P.h - 1); }
+    if (win.y0 !== undefined) { y0 = Math.max(y0, win.y0); y1 = Math.max(y0, Math.min(y1, win.y1)); }
     let best = { s: -Infinity, x: x0, y: y0 };
     for (let Y = y0; Y <= y1; Y++) for (let X = x0; X <= x1; X++) {
       let s = 0;
@@ -824,21 +883,106 @@ export function buildRig(cut, refFrame, opts = {}) {
     }
     return { x: best.x, y: best.y };
   };
-  let pos = {};
-  for (const id of ids) pos[id] = slide(id);
-  // parts that landed far from their joint start at the joint (hidden far limbs, look-alike pieces)
-  const toJoint = id => {
-    for (const c of children[id] || []) {
-      const a = attach(c);
-      const jx = pos[id].x + a.x, jy = pos[id].y + a.y;
-      const d = Math.hypot(jx - (pos[c].x + G[c].pivot.x), jy - (pos[c].y + G[c].pivot.y));
-      if (d > a.slack * 2 + 2) pos[c] = { x: Math.round(jx - G[c].pivot.x), y: Math.round(jy - G[c].pivot.y) };
-      toJoint(c);
-    }
-  };
-  toJoint("torso");
+  const pos = {};
+  if (parts.head) pos.head = slide("head");
+  {
+    const hb = pos.head ? pos.head.y + parts.head.h - 1 : null;
+    pos.torso = slide("torso", hb === null ? {} : { y0: Math.round(hb - parts.torso.h * 0.45), y1: hb + 2 });
+  }
+  if (parts.cape) pos.cape = slide("cape");
 
-  // 2. coordinate descent on the whole picture: move each part a few pixels at a time, with its children
+  // 2. the joints come from the standing picture, not from where the AI ended its cells: feet = the lowest row,
+  //    hip = the top of the legs (the torso's lowest row), knee halfway hip → feet, shoulder half an arm's width
+  //    under the torso's top, hand found by trying heights (the arm hung from the shoulder and compared with the
+  //    picture, pulled toward about hip height), elbow halfway shoulder → hand
+  const J = { feet: pad + ref.by };
+  J.hip = Math.max(pad + Math.round(ref.h * 0.25), Math.min(J.feet - 3, pos.torso.y + parts.torso.h - 1));
+  J.knee = Math.round((J.hip + J.feet) / 2);
+  const rOf = g => Math.max(1, Math.round((g.lw - 1) / 2));
+  const armG = G.arm_front_upper || G.arm_back_upper;
+  J.shoulder = Math.min(J.hip - 2, pos.torso.y + (armG ? rOf(armG) : 1));
+  const hipX = pos.torso.x + G.torso.pivot.x, shoulderX = pos.torso.x + G.torso.top;
+  // limbs are cut to their joints: the AI often draws a whole arm in the upper-arm cell or a long lower leg
+  const orig = {}, origG = {};
+  for (const id of ids) { orig[id] = parts[id]; origG[id] = G[id]; }
+  const rowX = (P, y, fallback) => {
+    let s = 0, n = 0;
+    for (let k = Math.max(0, y - 1); k <= Math.min(P.h - 1, y + 1); k++) for (let x = 0; x < P.w; x++) if (P.rgba[(k * P.w + x) * 4 + 3] >= 128) { s += x; n++; }
+    return n ? Math.round(s / n) : fallback;
+  };
+  const LIMBS = {
+    leg_front_upper: ["hip", "knee"], leg_front_lower: ["knee", "feet"], leg_back_upper: ["hip", "knee"], leg_back_lower: ["knee", "feet"],
+    arm_front_upper: ["shoulder", "elbow"], arm_front_lower: ["elbow", "hand"], arm_back_upper: ["shoulder", "elbow"], arm_back_lower: ["elbow", "hand"]
+  };
+  const pieceInfo = {};
+  /**
+   * limb `id` cut to its joints (canvas rows jTop → jBottom): an upper limb keeps its top down to the lower joint +
+   * r (r = half its width: the round end that covers the joint when it bends), a lower limb keeps its bottom up to
+   * r above the upper joint (the shin's sole stands on the feet row, the forearm's fist sits on the hand row).
+   * The pivot goes on the upper joint, `end` on the lower joint.
+   */
+  const limbPiece = (id, jTop, jBottom) => {
+    const P = orig[id], g = origG[id], r = rOf(g), len = jBottom - jTop, upper = /_upper$/.test(id);
+    let y0 = 0, y1 = P.h - 1, jointRow;
+    if (upper) { jointRow = g.pivot.y; y1 = Math.min(P.h - 1, jointRow + len + r); }
+    else {
+      const arm = id.startsWith("arm_");
+      jointRow = (arm ? g.fist.y : P.h - 1) - ((arm ? J.hand : J.feet) - jTop);
+      y0 = Math.max(0, jointRow - r);
+    }
+    let Q = P, ox = 0, oy = 0;
+    if (y0 > 0 || y1 < P.h - 1) {
+      const c = crop(P.rgba, P.w, P.h, { x: 0, y: y0, w: P.w, h: y1 - y0 + 1 }), b = contentBounds(c.rgba, c.w, c.h);
+      if (b) { const k = crop(c.rgba, c.w, c.h, b); Q = { id, rgba: k.rgba, w: k.w, h: k.h }; ox = b.x; oy = y0 + b.y; }
+    }
+    const gq = geometry(Q, id);
+    const py = Math.max(0, Math.min(Q.h - 1, jointRow - oy));
+    gq.pivot = { x: rowX(Q, py, gq.pivot.x), y: py };
+    if (upper) { const ey = Math.max(0, Math.min(Q.h - 1, jointRow + len - oy)); gq.end = { x: rowX(Q, ey, gq.end.x), y: ey }; }
+    pieceInfo[id] = { from: P.h, to: Q.h, cut: Q === P ? null : upper ? "bottom" : "top", short: upper ? jointRow + len > P.h - 1 : jointRow < 0, r };
+    return { part: Q, g: gq };
+  };
+  const placeLimb = id => {
+    const [a, b] = LIMBS[id], piece = limbPiece(id, J[a], J[b]), par = parentOf[id];
+    parts[id] = piece.part; G[id] = piece.g; img[id] = { u: u32(piece.part.rgba), w: piece.part.w, h: piece.part.h };
+    const jx = par === "torso" ? (id.startsWith("leg_") ? hipX : shoulderX) : pos[par].x + G[par].end.x;
+    pos[id] = { x: Math.round(jx - G[id].pivot.x), y: J[a] - G[id].pivot.y };
+    targetRow[id] = J[a];
+  };
+  for (const id of ["leg_front_upper", "leg_front_lower", "leg_back_upper", "leg_back_lower"]) if (parts[id]) placeLimb(id);
+  const armIds = ["arm_front_upper", "arm_front_lower", "arm_back_upper", "arm_back_lower"].filter(id => parts[id]);
+  const placeArms = hand => { J.hand = hand; J.elbow = Math.round((J.shoulder + hand) / 2); for (const id of armIds) placeLimb(id); };
+  {
+    const span = J.hip - J.shoulder, prior = J.hip - Math.round(span * 0.1);
+    if (parts.arm_front_upper && parts.arm_front_lower) {
+      const lo = J.shoulder + Math.max(3, Math.round(span * 0.45)), hi = Math.max(lo, J.hip + Math.round((J.feet - J.hip) * 0.25));
+      const skip = new Set(["arm_back_upper", "arm_back_lower"]);
+      let best = null;
+      for (let hand = lo; hand <= hi; hand++) {
+        placeArms(hand);
+        for (let dx = -3; dx <= 3; dx++) {
+          pos.arm_front_upper.x += dx; pos.arm_front_lower.x += dx;
+          paint(pos, null, skip);
+          const c = compare().bad + (hand - prior) ** 2;
+          pos.arm_front_upper.x -= dx; pos.arm_front_lower.x -= dx;
+          if (!best || c < best.c - 1e-9) best = { c, hand, dx };
+        }
+      }
+      placeArms(best.hand);
+      for (const id of armIds) pos[id].x += best.dx;
+    } else placeArms(prior);
+  }
+  const NAMES = { hip: "胯", knee: "膝盖", shoulder: "肩", elbow: "肘", hand: "手", feet: "脚底" };
+  for (const id of Object.keys(LIMBS)) {
+    const pi = pieceInfo[id];
+    if (!pi || !parts[id]) continue;
+    const [a, b] = LIMBS[id];
+    if (pi.cut === "bottom") warnings.push(`${partName(id)}画长了（画过了${NAMES[b]}），剪到${NAMES[b]}下 ${pi.r} 像素：${pi.from} → ${pi.to} 行`);
+    if (pi.cut === "top") warnings.push(`${partName(id)}画长了（从${NAMES[a]}上面就开始了），剪到${NAMES[a]}上 ${pi.r} 像素：${pi.from} → ${pi.to} 行`);
+    if (pi.short) warnings.push(`${partName(id)}比站立图上的短，够不着${pi.cut === "top" || /_lower$/.test(id) ? NAMES[a] : NAMES[b]}`);
+  }
+
+  // 3. coordinate descent on the whole picture: move each part a few pixels at a time, with its children
   //    (keeps the limb together) or alone (fixes one joint without breaking the next)
   const descend = (Gx = G) => {
     let cur = cost(pos, Gx);
@@ -865,7 +1009,7 @@ export function buildRig(cut, refFrame, opts = {}) {
   };
   let cur = descend();
 
-  // 3. how close the rest pose is
+  // 4. how close the rest pose is
   const owner = new Int16Array(CW * CH);
   paint(pos, owner);
   const res = compare();
@@ -886,7 +1030,7 @@ export function buildRig(cut, refFrame, opts = {}) {
     }
   }
 
-  // 4. parts the AI drew at another size: try each visible part at other whole sizes, pivot kept about in place.
+  // 5. parts the AI drew at another size: try each visible part at other whole sizes, pivot kept about in place.
   //    Pixels only (the children don't follow a resized part, so the joints would always vote for "no change")
   const suggest = {};
   if (opts.suggest !== false) {
@@ -919,31 +1063,29 @@ export function buildRig(cut, refFrame, opts = {}) {
     paint(pos);
   }
 
-  // 5. the rig. Hips, knees, elbows and the neck turn where the two pieces actually overlap in the fitted standing
-  //    pose (AI pieces overlap less than a full limb width); `at` follows from the fitted places, so the rest pose
-  //    is the same whichever pivot is chosen. Shoulders keep the geometric pivot (the arm lies on the torso)
+  // 6. the rig. Limb pivots sit on the joints found in step 2 (the pieces were cut around them); the neck turns in
+  //    the middle of where the head overlaps the torso. `at` follows from the fitted places, so the rest pose is the
+  //    same whichever pivot is chosen
   const GF = { ...G };
-  for (const id of ids) {
-    const par = parentOf[id];
-    if (!par || !(id === "head" || /_lower$/.test(id) || /^leg_.*_upper$/.test(id))) continue;
-    const P = parts[id], Q = parts[par], st = rowStats(P), top = pos[id].y;
-    let y;
-    if (id === "head") {
-      const bottom = top + P.h - 1, torsoTop = pos[par].y;
-      y = bottom >= torsoTop ? Math.round((Math.max(torsoTop, top) + bottom) / 2) - top : P.h - 1;
-      y = Math.max(Math.floor(P.h * 0.5), Math.min(P.h - 1, y));
-      GF[id] = { ...G[id], pivot: { x: G[id].pivot.x, y } };
-      continue;
-    }
-    const r = Math.max(0, Math.round((G[id].lw - 1) / 2)), parBottom = pos[par].y + Q.h - 1;
-    const o1 = Math.min(parBottom, top + 2 * r);
-    y = o1 >= top ? Math.round((top + o1) / 2) - top : 0;
-    y = Math.max(0, Math.min(Math.floor(P.h * 0.5), y));
-    let sx = 0, n = 0;
-    for (let k = Math.max(0, y - 1); k <= Math.min(P.h - 1, y + 1); k++) { sx += st.sumx[k]; n += st.count[k]; }
-    GF[id] = { ...G[id], pivot: { x: n ? Math.round(sx / n) : G[id].pivot.x, y } };
+  if (parts.head) {
+    const P = parts.head, top = pos.head.y, bottom = top + P.h - 1, torsoTop = pos.torso.y;
+    let y = bottom >= torsoTop ? Math.round((Math.max(torsoTop, top) + bottom) / 2) - top : P.h - 1;
+    y = Math.max(Math.floor(P.h * 0.5), Math.min(P.h - 1, y));
+    GF.head = { ...G.head, pivot: { x: G.head.pivot.x, y } };
   }
   const rig = makeRig(parts, GF, pos, parentOf, zOrder, ref.by + 1, warnings);
+  // joint heights above the feet line (pixel centres, like rig.js), and the limbs that were cut
+  const up = row => J.feet + 0.5 - row;
+  const pivotRow = id => (parts[id] ? pos[id].y + GF[id].pivot.y : null);
+  const joints = {
+    hip: parts.leg_front_upper ? up(pivotRow("leg_front_upper")) : null,
+    knee: parts.leg_front_lower ? up(pivotRow("leg_front_lower")) : null,
+    shoulder: parts.arm_front_upper ? up(pivotRow("arm_front_upper")) : null,
+    elbow: parts.arm_front_lower ? up(pivotRow("arm_front_lower")) : null,
+    hand: parts.arm_front_lower ? up(pos.arm_front_lower.y + G.arm_front_lower.fist.y) : null,
+    torso: up(pivotRow("torso"))
+  };
+  const trims = Object.entries(pieceInfo).filter(([id, p]) => parts[id] && p.cut).map(([id, p]) => ({ id, cut: p.cut, from: p.from, to: p.to }));
   // the rest pose, aligned like the standing frame (ax, by)
   paint(pos);
   const restRgba = new Uint8ClampedArray(comp.buffer.slice(0));
@@ -956,7 +1098,7 @@ export function buildRig(cut, refFrame, opts = {}) {
     if (pp.visible >= 0.5 && pp.match !== null && pp.match < 0.5) warnings.push(`${partName(id)}和站立图上那块不太像（${Math.round(pp.match * 100)}%）`);
   }
   for (const [id, fct] of Object.entries(suggest)) warnings.push(`${partName(id)}像是画${fct > 1 ? "小" : "大"}了，放大到 ${Math.round(fct * 100)}% 更像站立图`);
-  return { rig, rest, match, same, perPart, suggest, warnings, cost: cur };
+  return { rig, rest, match, same, perPart, suggest, joints, trims, warnings, cost: cur };
 }
 
 /**
