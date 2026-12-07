@@ -22,6 +22,8 @@ export function kind(spec) {
     /** may frame i of n of a template be off the ground? */
     inAir: () => false,
     looksLike: () => ({ score: 0, why: "" }),
+    /** a score from here on is only ever given to its own kind (measured against all others): then nobody else's score counts */
+    certain: 2,
     ...spec
   };
   k.label = Object.freeze(Object.fromEntries(spec.parts.map((p, i) => [p.id, i + 1])));

@@ -662,6 +662,7 @@ function placements(rig, pose = {}) {
     const tl = placeSprite(spr, P);
     map.set(p.id, { part: p, id: p.id, z: zOf(p), angle, P, spr, x: tl.x, y: tl.y, ...(form ? { form } : {}) });
   }
+  SHAPERS[rig?.body]?.(rig, pose, map);   // kinds that redraw their parts in a pose (a bent band, thin legs)
   const list = [...map.values()].filter(pl => pl.spr.w > 0).map((pl, i) => ({ pl, i }))
     .sort((u, v) => u.pl.z - v.pl.z || u.i - v.i).map(u => u.pl);
   return { list, map, main };
@@ -1640,3 +1641,296 @@ export const templateTools = { chain, pivotOf, boxOf, turn, wrapDeg, num, DEG, s
  * part put on a place in the world (putLeg, putPart), whole pixels for a figure of this size (pxOf), nothing below the ground (notUnder) …
  */
 export const poseTools = { chain, placements, pivotOf, atOf, boxOf, turn, wrapDeg, num, DEG, pxOf, shifts, putLeg, putPart, offGround, notUnder, soleOf, ankleOf, edgeOf };
+
+// ─── kinds that redraw their parts in a pose ───────────────────────────────────
+
+/**
+ * A long body (bodies/snake.js) is a chain of segments: front8 … front1, body, back1 … back6, tail. Turned one by one like stiff cards they would show
+ * corners, gaps and a broken outline. So the whole chain is drawn as one bent band: a smooth line through the joints as they stand and one through the
+ * joints as they are posed; every pixel beside the posed line is the one at the same place beside the standing line. Then the edge is drawn again as
+ * thick as it was, as in sized(). Whole pixels, only colours that are there. A body that lies on itself (z = BAND_PILE) is no band, only what leaves it.
+ * Each segment gets its piece of the band as its picture; where the band lies over itself, z decides as always. Nothing posed = nothing touched.
+ */
+const BAND = ["front8", "front7", "front6", "front5", "front4", "front3", "front2", "front1", "body", "back1", "back2", "back3", "back4", "back5", "back6", "tail"];
+export const BAND_PILE = 4.05;
+const bandCache = new WeakMap();
+
+function bandOf(rig, pose, map) {
+  const have = BAND.filter(id => map.has(id));
+  if (!have.length) return;
+  // turned or moved against each other at all? (all of them by the same whole pixels: the pictures are right as they are)
+  const fk = forwardKinematics(rig, pose), rest = forwardKinematics(rig, {}), by = id => [fk[id].x - rest[id].x, fk[id].y - rest[id].y], whole = v => Math.abs(v - Math.round(v)) < 1e-6;
+  const sized = id => { const v = pose && pose.size && pose.size[id]; return Boolean(v && (Math.round(num(v.w)) || Math.round(num(v.h)))); };
+  const still = ids => { const o = by(ids[0]); return whole(o[0]) && whole(o[1]) && ids.every(id => { const q = by(id); return !wrapDeg(fk[id].angle) && !sized(id) && Math.abs(q[0] - o[0]) < 1e-6 && Math.abs(q[1] - o[1]) < 1e-6; }); };
+  const head = map.get("head"), pile = map.has("body") && Math.abs(zOf(map.get("body").part) - BAND_PILE) < 1e-6;
+  // the head and what hangs on it: where the line ends, not where rounding joint after joint got to
+  if (head && fk.head) {
+    const pv = pivotOf(head.part), fx = frac(pv.x), fy = frac(pv.y), dx = roundPx(fk.head.x - fx) + fx - head.P.x, dy = roundPx(fk.head.y - fy) + fy - head.P.y, on = new Set(["head"]);
+    if (dx || dy) { for (let k = 0; k < 3; k++) for (const m of map.values()) if (on.has(m.part.parent)) on.add(m.id); for (const id of on) { const m = map.get(id); map.set(id, { ...m, P: { x: m.P.x + dx, y: m.P.y + dy }, x: m.x + dx, y: m.y + dy }); } }
+  }
+  const run = (ids, root) => {
+    if (!ids.length || (still(ids) && (!root || !wrapDeg(fk[root].angle)))) return;
+    const B = bandRest(rig, map, ids, root, rest), X = Math.round(fk[ids[0]].x), Y = Math.round(fk[ids[0]].y), at = B.stations.map(s => stationAt(s, fk, X, Y));
+    // (another size across the way it goes = thicker or thinner there; along it the joints are farther apart, forwardKinematics did that)
+    const fat = ids.map((id, i) => { const v = pose && pose.size && pose.size[id], p = map.get(id).part; if (!v) return 1; const k = B.upright[i] ? (p.w + Math.round(num(v.w))) / p.w : (p.h + Math.round(num(v.h))) / p.h; return Math.max(0.3, Math.min(3, k)); });
+    const key = at.map(q => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join("|") + (root ? `~${wrapDeg(fk[root].angle).toFixed(1)}` : "") + fat.join();
+    let pics = B.drawn.get(key);
+    if (!pics) { pics = drawBand(B, at, fat, root ? wrapDeg(fk[root].angle) : 0); if (B.drawn.size > 160) B.drawn.delete(B.drawn.keys().next().value); B.drawn.set(key, pics); }
+    for (const id of ids) {
+      const m = map.get(id), pv = pivotOf(m.part), s = pics.get(id), fx = frac(pv.x), fy = frac(pv.y);
+      map.set(id, { ...m, P: { x: roundPx(fk[id].x - fx) + fx, y: roundPx(fk[id].y - fy) + fy }, spr: s || NOTHING, x: s ? X + s.x : m.x, y: s ? Y + s.y : m.y });
+    }
+  };
+  if (pile) { run(have.filter(id => id.startsWith("front")), "body"); run(have.filter(id => id.startsWith("back") || id === "tail"), "body"); }
+  else run(have, null);
+}
+const NOTHING = { rgba: new Uint8ClampedArray(0), w: 0, h: 0, ox: 0, oy: 0, fx: 0, fy: 0 };
+/** a place that is fixed to a part, in a pose; counted from the pixel (X, Y) */
+const stationAt = (s, fk, X, Y) => { const [x, y] = turn(s.dx, s.dy, fk[s.id].angle); return { x: fk[s.id].x + x - X, y: fk[s.id].y + y - Y }; };
+
+/** the line through some points: samples about half a pixel apart, the same number between two points for the standing and the posed line */
+function bandLine(q, counts, before, after, t0 = null) {
+  const n = q.length, len = i => Math.hypot(q[i + 1].x - q[i].x, q[i + 1].y - q[i].y) || 1e-6, dir = i => { const l = len(i); return { x: (q[i + 1].x - q[i].x) / l, y: (q[i + 1].y - q[i].y) / l }; };
+  // which way it goes at every point: between the two sides, more like the shorter one; at the ends as if it went on bending
+  const t = q.map((_, i) => { if (!i || i === n - 1) return null; const a = dir(i - 1), b = dir(i), u = len(i - 1), v = len(i); return { x: (a.x * v + b.x * u) / (u + v), y: (a.y * v + b.y * u) / (u + v) }; });
+  const end = (d, m) => (m ? { x: 1.5 * d.x - 0.5 * m.x, y: 1.5 * d.y - 0.5 * m.y } : d);
+  t[n - 1] = end(dir(n - 2), n > 2 ? t[n - 2] : null); t[0] = t0 || end(dir(0), t[1] || null);
+  const X = [], Y = [], A = [], put = (x, y, dx, dy) => { X.push(x); Y.push(y); A.push(Math.atan2(dy, dx)); }, unit = v => { const l = Math.hypot(v.x, v.y) || 1; return { x: v.x / l, y: v.y / l }; };
+  const s = unit(t[0]), e = unit(t[n - 1]);
+  for (let k = before; k > 0; k--) put(q[0].x - s.x * k / 2, q[0].y - s.y * k / 2, s.x, s.y);
+  for (let i = 0; i < n - 1; i++) {
+    const l = len(i), a = q[i], b = q[i + 1], u = t[i], v = t[i + 1];
+    for (let k = 0; k < counts[i] + (i === n - 2 ? 1 : 0); k++) {
+      const f = k / counts[i], f2 = f * f, f3 = f2 * f, h1 = 2 * f3 - 3 * f2 + 1, h2 = f3 - 2 * f2 + f, h3 = 3 * f2 - 2 * f3, h4 = f3 - f2, g1 = 6 * f2 - 6 * f, g2 = 3 * f2 - 4 * f + 1, g4 = 3 * f2 - 2 * f;
+      put(h1 * a.x + h2 * l * u.x + h3 * b.x + h4 * l * v.x, h1 * a.y + h2 * l * u.y + h3 * b.y + h4 * l * v.y, g1 * (a.x - b.x) / l + g2 * u.x + g4 * v.x, g1 * (a.y - b.y) / l + g2 * u.y + g4 * v.y);
+    }
+  }
+  for (let k = 1; k <= after; k++) put(q[n - 1].x + e.x * k / 2, q[n - 1].y + e.y * k / 2, e.x, e.y);
+  return { X, Y, A, n: X.length };
+}
+
+/** what doesn't change with the pose: the line as it stands, whose pixel is where beside it (kept as long as the pictures and joints are the same ones) */
+function bandRest(rig, map, ids, root, rest) {
+  const all = root ? [...ids, root] : ids, parts = all.map(id => map.get(id).part), headPart = map.get("head") && map.get("head").part, first = ids[0];
+  const key = parts.concat(headPart || []).map(p => { const a = pivotOf(p), b = atOf(p); return `${p.id},${p.w},${p.h},${a.x},${a.y},${b.x},${b.y},${p.parent},${zOf(p)}`; }).join(";") + `|${rest[first].x},${rest[first].y}`;
+  let kept = bandCache.get(parts[0].rgba);
+  if (!kept) { kept = []; bandCache.set(parts[0].rgba, kept); }
+  const had = kept.find(k => k.key === key && k.pics.length === parts.length && k.pics.every((r, i) => r === parts[i].rgba));
+  if (had) return had;
+  // ── the pictures where they stand, counted from the first joint ──
+  const X0 = Math.round(rest[first].x), Y0 = Math.round(rest[first].y), tl = parts.map(p => { const pv = pivotOf(p); return { x: Math.round(rest[p.id].x - pv.x) - X0, y: Math.round(rest[p.id].y - pv.y) - Y0 }; });
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  parts.forEach((p, i) => { x0 = Math.min(x0, tl[i].x); y0 = Math.min(y0, tl[i].y); x1 = Math.max(x1, tl[i].x + p.w); y1 = Math.max(y1, tl[i].y + p.h); });
+  x0--; y0--; x1++; y1++;
+  const w = x1 - x0, h = y1 - y0, layer = parts.map((p, i) => { const k = keysCached(p.rgba, p.w, p.h), m = new Uint32Array(w * h); for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) if (k[y * p.w + x]) m[(y + tl[i].y - y0) * w + x + tl[i].x - x0] = k[y * p.w + x]; return m; });
+  // ── the points the line goes through: the neck, every joint, the end of the tail ──
+  const up = id => id.startsWith("front"), far = (id, from) => { // the pixel of a part farthest from a point, seen from its joint
+    const i = all.indexOf(id), J = rest[id]; let best = null, bv = -1;
+    for (let k = 0; k < w * h; k++) if (layer[i][k]) { const x = k % w + 0.5 + x0 + X0, y = Math.floor(k / w) + 0.5 + y0 + Y0, v = (x - from.x) ** 2 + (y - from.y) ** 2; if (v > bv) { bv = v; best = { id, dx: x - J.x, dy: y - J.y }; } }
+    return best || { id, dx: 0, dy: 1 };
+  }, stations = [], joint = id => ({ id, dx: 0, dy: 0 }), next = id => ids[ids.indexOf(id) + 1];
+  const start = ids[0], last = ids[ids.length - 1];
+  if (!root || up(start)) stations.push(headPart && headPart.parent === start && rest.head ? { id: start, dx: rest.head.x - rest[start].x, dy: rest.head.y - rest[start].y, head: true } : far(start, start === "body" && next(start) ? rest[next(start)] : rest[start]));
+  for (const id of ids) {
+    if (id !== "body" || root) { stations.push(joint(id)); continue; }
+    // the joint of the middle one counts when it is on the way
+    const a = stations[stations.length - 1], A = { x: rest[a.id].x + a.dx, y: rest[a.id].y + a.dy }, b = next(id) ? rest[next(id)] : null, J = rest[id];
+    if (!b) { const d = Math.hypot(J.x - A.x, J.y - A.y), e = far(id, A); stations.push(d > 0.55 * Math.hypot(J.x + e.dx - A.x, J.y + e.dy - A.y) ? joint(id) : e); continue; }
+    const l = Math.hypot(b.x - A.x, b.y - A.y) || 1, t = ((J.x - A.x) * (b.x - A.x) + (J.y - A.y) * (b.y - A.y)) / (l * l), off = Math.abs((J.x - A.x) * (b.y - A.y) - (J.y - A.y) * (b.x - A.x)) / l;
+    if (t > 0.25 && t < 0.75 && off < 0.3 * l) stations.push(joint(id));
+  }
+  if (last !== "body" && !up(last)) stations.push(far(last, rest[last]));
+  // (two points on one spot say nothing about a direction)
+  const R = stations.map(s => ({ x: rest[s.id].x + s.dx - X0, y: rest[s.id].y + s.dy - Y0 })), keep = R.map((q, i) => i === 0 || Math.hypot(q.x - R[i - 1].x, q.y - R[i - 1].y) > 0.75), st = stations.filter((_, i) => keep[i]), Q = R.filter((_, i) => keep[i]);
+  if (Q.length < 2) { st.push({ id: st[0].id, dx: st[0].dx - 1, dy: st[0].dy }); Q.push({ x: Q[0].x - 1, y: Q[0].y }); }
+  const counts = Q.slice(1).map((q, i) => Math.max(2, Math.round(2 * Math.hypot(q.x - Q[i].x, q.y - Q[i].y)))), seg = [];
+  // ── which segment every sample is in, and how far out its pixels are ──
+  const rim = 2 * Math.max(3, Math.min(12, Math.round(Math.max(w, h) / 8))), line = bandLine(Q, counts, rim, rim);
+  { const of = i => { const s = st[i], e = st[i + 1]; return s.head ? start : up(e.id) ? e.id : up(s.id) && e.id === "body" ? (next(s.id) || "body") : up(s.id) ? (next(s.id) || s.id) : s.id === "body" || e.id === "body" ? "body" : s.id; }; for (let k = 0; k < rim; k++) seg.push(ids.indexOf(start)); counts.forEach((c, i) => { const id = of(i); for (let k = 0; k < c; k++) seg.push(Math.max(0, ids.indexOf(id))); }); while (seg.length < line.n) seg.push(seg[seg.length - 1]); }
+  const place = new Int16Array(ids.length * w * h).fill(-1), reach = new Float32Array(line.n);
+  ids.forEach((id, p) => {
+    const m = layer[p]; let lo = line.n, hi = -1;
+    for (let i = 0; i < line.n; i++) if (Math.abs(seg[i] - p) <= 1) { lo = Math.min(lo, i); hi = i; }
+    if (hi < 0) { lo = 0; hi = line.n - 1; }
+    for (let k = 0; k < w * h; k++) if (m[k]) {
+      const x = k % w + 0.5 + x0, y = Math.floor(k / w) + 0.5 + y0; let b = lo, bv = Infinity;
+      for (let i = lo; i <= hi; i++) { const v = (line.X[i] - x) ** 2 + (line.Y[i] - y) ** 2 + (seg[i] === p ? 0 : 0.5); if (v < bv) { bv = v; b = i; } }
+      place[p * w * h + k] = b; reach[b] = Math.max(reach[b], Math.sqrt(bv));
+    }
+  });
+  let wide = reach.map((_, i) => { let v = 0; for (let k = Math.max(0, i - 8); k <= Math.min(line.n - 1, i + 8); k++) v = Math.max(v, reach[k]); return v ? v + 0.9 : 0; });
+  // ── how far it goes to each side, without the steps of the pixels; what sticks out farther (legs, spikes) is copied as it is ──
+  const solid = (x, y, i) => { const a = Math.floor(x - x0), b = Math.floor(y - y0); if (a < 0 || b < 0 || a >= w || b >= h) return false; for (let p = Math.max(0, seg[i] - 1); p <= Math.min(ids.length - 1, seg[i] + 1); p++) if (layer[p][b * w + a]) return true; return false; };
+  const sides = [-1, 1].map(s => {
+    const raw = new Float32Array(line.n);
+    for (let i = 0; i < line.n; i++) { const nx = -Math.sin(line.A[i]) * s, ny = Math.cos(line.A[i]) * s; let d = 0; while (d <= wide[i] && solid(line.X[i] + nx * d, line.Y[i] + ny * d, i)) d += 0.25; raw[i] = Math.max(0, d - 0.125); }
+    // (legs away: the middle value of a stretch longer than one of them is wide, then the mean)
+    const mid = Float32Array.from(raw, (_, i) => { const k = Math.min(5 + Math.round(0.8 * raw[i]), i, line.n - 1 - i), q = [...raw.subarray(i - k, i + k + 1)].sort((a, b) => a - b); return Math.min(q[k], raw[i] > q[k] + 0.8 ? q[k] : Infinity); });
+    return Float32Array.from(mid, (_, i) => { const k = Math.min(4 + Math.round(0.6 * mid[i]), i, line.n - 1 - i); let t = 0, n = 0; for (let j = -k; j <= k; j++) { const g = k + 1 - Math.abs(j); t += g * mid[i + j]; n += g; } return t / n; });
+  });
+  // (a pixel of unevenness is not a spike)
+  const spur = new Uint8Array(ids.length * w * h), over = new Float32Array(w * h), owner = new Uint8Array(w * h);
+  ids.forEach((id, p) => { for (let k = 0; k < w * h; k++) { const i = place[p * w * h + k]; if (i < 0) continue; const x = k % w + 0.5 + x0 - line.X[i], y = Math.floor(k / w) + 0.5 + y0 - line.Y[i], b = -Math.sin(line.A[i]) * x + Math.cos(line.A[i]) * y; if (i < rim || i >= line.n - rim) { const e = i < rim ? rim : line.n - rim - 1; if (Math.abs(b) < 1.1 * wide[e] + 0.8 || Math.abs(b) < 0.45 * Math.hypot(line.X[i] - line.X[e], line.Y[i] - line.Y[e])) continue; over[k] = Math.max(0.01, Math.abs(b) - sides[b < 0 ? 0 : 1][e]); owner[k] = p + 1; continue; } over[k] = Math.max(0.01, Math.hypot(x, y) - sides[b < 0 ? 0 : 1][i]); owner[k] = p + 1; } });
+  const over0 = over.slice(), spikes = [];
+  for (let s = 0; s < w * h; s++) if (over[s] > 0.4 && owner[s]) {
+    const px = [s]; let most = over[s]; over[s] = -1;
+    for (let a = 0; a < px.length; a++) for (let d = -1; d <= 1; d++) for (let e = -1; e <= 1; e++) { const j = px[a] + d * w + e; if (over[j] > 0.4) { most = Math.max(most, over[j]); over[j] = -1; px.push(j); } }
+    if (most < Math.max(1.9, 0.16 * wide[place[(owner[s] - 1) * w * h + s]]) || px.length < 3) continue;
+    // a leg or a spike is moved as it is, from where it sits; a fin along the back bends with it (1 = bends, 2 = moved)
+    const of = j => place[(owner[j] - 1) * w * h + j], root0 = px.reduce((a, j) => (over0[j] < over0[a] ? j : a), px[0]), i = of(root0), foot = px.filter(j => over0[j] < over0[root0] + 1.3), span = (foot.length > 1 ? foot : px).map(of), small = Math.max(...span) - Math.min(...span) <= Math.max(14, 2.4 * wide[i]);
+    for (const j of px) spur[(owner[j] - 1) * w * h + j] = small ? 2 : 1;
+    if (small) spikes.push({ i, px: px.map(j => ({ p: owner[j] - 1, k: j, x: j % w + 0.5 + x0 - line.X[i], y: Math.floor(j / w) + 0.5 + y0 - line.Y[i] })) });
+  }
+  // (how far out to look for pixels: what is moved whole doesn't count, and it must not change faster than the way to the next place, or a pixel would
+  // be beside two places at once)
+  reach.fill(0);
+  for (let p = 0; p < ids.length; p++) for (let k = 0; k < w * h; k++) { const i = place[p * w * h + k]; if (i >= 0 && spur[p * w * h + k] < 2) reach[i] = Math.max(reach[i], Math.hypot(k % w + 0.5 + x0 - line.X[i], Math.floor(k / w) + 0.5 + y0 - line.Y[i])); }
+  wide = reach.map((_, i) => { let v = 0; for (let k = Math.max(0, i - 8); k <= Math.min(line.n - 1, i + 8); k++) v = Math.max(v, reach[k]); return v ? v + 0.9 : 0; });
+  for (let i = 1; i < line.n; i++) if (wide[i]) wide[i] = Math.max(wide[i], wide[i - 1] - 0.4);
+  for (let i = line.n - 2; i >= 0; i--) if (wide[i]) wide[i] = Math.max(wide[i], wide[i + 1] - 0.4);
+  // ── the edge of the whole band as it stands (it doesn't end where the pile begins) ──
+  const sum = new Uint8ClampedArray(w * h * 4), one = new Uint32Array(w * h);
+  layer.map((m, i) => [m, zOf(parts[i])]).sort((a, b) => a[1] - b[1]).forEach(([m]) => { for (let k = 0; k < w * h; k++) if (m[k]) one[k] = m[k]; });
+  sum.set(new Uint8ClampedArray(rgbaOf(one)));
+  const upright = ids.map((_, p) => { let x = 0, y = 0; for (let i = 0; i < line.n; i++) if (seg[i] === p) { x += Math.abs(Math.cos(line.A[i])); y += Math.abs(Math.sin(line.A[i])); } return y > x; });
+  const made = { key, pics: parts.map(p => p.rgba), ids, root, upright, stations: st, line, counts, rim, seg, wide, sides, spur, spikes, place, layer, w, h, x0, y0, edge: edgeOf(sum, w, h), drawn: new Map() };
+  if (kept.length > 5) kept.shift();
+  kept.push(made);
+  return made;
+}
+
+/** the band along another line: at = the points of B.stations in the pose → Map(id → { rgba, w, h, x, y }) */
+function drawBand(B, at, fat, baseTurn) {
+  const { line: R, rim, seg, place, layer, w, h, x0, y0, ids, edge } = B, N = w * h;
+  // (what comes out of a pile comes out of it the way it does when it stands)
+  let t0 = null, P;
+  if (B.root) {
+    const flip = ids[0].startsWith("front"), q = flip ? at.slice().reverse() : at, i = flip ? R.n - 1 - rim : rim, a = R.A[i] + (flip ? Math.PI : 0) + baseTurn * DEG;
+    t0 = { x: Math.cos(a), y: Math.sin(a) };
+    P = bandLine(q, flip ? B.counts.slice().reverse() : B.counts, rim, rim, t0);
+    if (flip) { P.X.reverse(); P.Y.reverse(); P.A = P.A.reverse().map(v => v + Math.PI); }
+  } else P = bandLine(at, B.counts, rim, rim);
+  const n = Math.min(P.n, R.n), cos = new Float64Array(n), sin = new Float64Array(n), flat = new Uint8Array(n), thick = new Float64Array(n), len = (l, i) => { const a = Math.max(0, i - 6), b = Math.min(n - 1, i + 6); let s = 0; for (let k = a; k < b; k++) s += Math.hypot(l.X[k + 1] - l.X[k], l.Y[k + 1] - l.Y[k]); return s || 1; };
+  for (let i = 0; i < n; i++) {
+    let a = P.A[i] - R.A[i]; a = Math.atan2(Math.sin(a), Math.cos(a));
+    cos[i] = Math.cos(a); sin[i] = Math.sin(a); flat[i] = Math.abs(a) < 0.012 ? 1 : 0;
+    // pulled longer it gets thinner, pushed together thicker
+    thick[i] = fat[seg[i]] * Math.max(0.72, Math.min(1.35, Math.sqrt(len(R, i) / len(P, i))));
+    if (Math.abs(thick[i] - 1) < 0.06) thick[i] = 1;
+  }
+  let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
+  for (let i = 0; i < n; i++) if (B.wide[i]) { const r = B.wide[i] * thick[i] + 1; X0 = Math.min(X0, P.X[i] - r); Y0 = Math.min(Y0, P.Y[i] - r); X1 = Math.max(X1, P.X[i] + r); Y1 = Math.max(Y1, P.Y[i] + r); }
+  X0 = Math.floor(X0) - 1; Y0 = Math.floor(Y0) - 1;
+  const W = Math.ceil(X1) + 2 - X0, H = Math.ceil(Y1) + 2 - Y0;
+  if (!(W > 0 && H > 0 && W * H < 4e6)) return new Map();
+  // ── beside which place of the line is a pixel? More than one where the band lies over itself ──
+  const cell = new Int32Array(W * H).fill(-1), cx = [], ci = [], cd = [], cl = [], link = [];
+  for (let i = 0; i < n; i++) {
+    if (!B.wide[i]) continue;
+    const r = B.wide[i] * thick[i], px = P.X[i] - X0, py = P.Y[i] - Y0, r2 = r * r;
+    for (let y = Math.max(0, Math.floor(py - r)); y <= Math.min(H - 1, py + r); y++) for (let x = Math.max(0, Math.floor(px - r)); x <= Math.min(W - 1, px + r); x++) {
+      const d = (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2;
+      if (d > r2) continue;
+      const k = y * W + x, c = cell[k];
+      if (c >= 0 && i - cl[c] <= 3) { cl[c] = i; if (d < cd[c] - 1e-9) { cd[c] = d; ci[c] = i; } }
+      else { cell[k] = cx.length; cx.push(k); ci.push(i); cd.push(d); cl.push(i); link.push(c); }
+    }
+  }
+  // ── the pixel at the same place beside the standing line ──
+  const m = cx.length, from = new Int32Array(m).fill(-1), who = new Uint8Array(m), X = new Float32Array(m), Y = new Float32Array(m), on = new Uint8Array(m);
+  const find = (x, y, i) => { // → part * N + pixel, −1 = nothing there
+    const a = Math.floor(x - x0), b = Math.floor(y - y0);
+    if (a < 0 || b < 0 || a >= w || b >= h) return -1;
+    const k = b * w + a, s = seg[i], slack = i < rim || i >= n - rim ? 5 : 2 * B.wide[i] + 4;
+    for (const p of [s, s - 1, s + 1]) if (p >= 0 && p < ids.length && layer[p][k] && Math.abs(place[p * N + k] - i) <= slack) return p * N + k;
+    return -1;
+  };
+  for (let c = 0; c < m; c++) {
+    const i = ci[c], k = cx[c], dx = k % W + 0.5 + X0 - P.X[i], dy = Math.floor(k / W) + 0.5 + Y0 - P.Y[i], C = cos[i], S = sin[i], f = 1 / thick[i], back = (x, y) => [R.X[i] + (C * x + S * y) * f, R.Y[i] + (C * y - S * x) * f];
+    const [x, y] = back(dx, dy); X[c] = x; Y[c] = y;
+    from[c] = find(x, y, i);
+    // not turned here: exactly the old pixels. Else inside its two sides, and what sticks out of them when at least half of the pixel is in it
+    if (flat[i] && thick[i] === 1) { on[c] = from[c] >= 0 && B.spur[from[c]] < 2 ? 1 : 0; continue; }
+    const t = P.A[i], off = -Math.sin(t) * dx + Math.cos(t) * dy, side = B.sides[off < 0 ? 0 : 1][i], mid = i >= rim && i < n - rim;
+    // (the nearest place of a line is straight across; what isn't belongs to another place)
+    if (mid && Math.abs(Math.cos(t) * dx + Math.sin(t) * dy) > 1.6) continue;
+    if (mid && Math.abs(off) <= side * thick[i]) { on[c] = 1; continue; }
+    let in4 = 0; for (const [a, b] of QUARTERS) { const [u, v] = back(dx + a, dy + b); const q = find(u, v, i); if (q >= 0 && (mid ? B.spur[q] === 1 : B.spur[q] < 2)) in4++; }
+    on[c] = in4 > 2 || (in4 === 2 && from[c] >= 0 && (mid ? B.spur[from[c]] === 1 : B.spur[from[c]] < 2)) ? 1 : 0;
+  }
+  // ── neighbours in the same sheet ──
+  const near = (c, k) => { for (let q = cell[k]; q >= 0; q = link[q]) if (on[q] && Math.abs(ci[q] - ci[c]) <= 5 * B.wide[ci[c]] + 8) return q; return -1; };
+  const four = [-1, 1, -W, W], eight = [...four, -W - 1, 1 - W, W - 1, W + 1], step = edge.corners ? eight : four, deep = new Uint8Array(m).fill(9);
+  // (one pixel sticking out of an even edge, or missing in it)
+  for (const round of [0, 1]) { const flip = []; for (let c = 0; c < m; c++) { const k = cx[c]; let s = 0; for (const d of eight) if (near(c, k + d) >= 0) s++; if (on[c] ? s <= 2 && from[c] >= 0 && edge.d[from[c] % N] > 1 : s >= 7) flip.push(c); } for (const c of flip) on[c] = on[c] ? 0 : 1; if (!flip.length) break; }
+  const open = B.root ? openEnd(B, P, n, rim) : null;
+  for (let d = 1; d <= edge.wide; d++) for (let c = 0; c < m; c++) if (on[c] && deep[c] === 9) {
+    const k = cx[c];
+    if (open && open(k % W + 0.5 + X0, Math.floor(k / W) + 0.5 + Y0)) continue;
+    for (const s of step) { const q = near(c, k + s); if (q < 0 ? d === 1 : deep[q] < d) { deep[c] = d; break; } }
+  }
+  // ── colours: edge from the edge, inside from the inside, the nearest one ──
+  const pick = (c, ok) => {
+    const i = ci[c], f = from[c];
+    if (f >= 0 && ok(f % N)) return f;
+    let best = -1, bv = Infinity;
+    for (let r = 0; r <= 5 && (best < 0 || r * r < 2 * bv); r++) for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a += Math.abs(b) === r ? 1 : Math.max(1, 2 * r)) {
+      const q = find(X[c] + a, Y[c] + b, i);
+      if (q < 0 || !ok(q % N)) continue;
+      const u = q % N, v = (u % w + 0.5 + x0 - X[c]) ** 2 + (Math.floor(u / w) + 0.5 + y0 - Y[c]) ** 2;
+      if (v < bv - 1e-9) { bv = v; best = q; }
+    }
+    return best;
+  };
+  const box = ids.map(() => [Infinity, Infinity, -1, -1]), src = new Int32Array(m).fill(-1);
+  for (let c = 0; c < m; c++) if (on[c]) {
+    const d = deep[c]; let q = pick(c, d <= edge.wide ? k => edge.d[k] === d : k => edge.d[k] > edge.wide);
+    if (q < 0) q = pick(c, () => true);
+    if (q < 0) { on[c] = 0; continue; }
+    src[c] = q; who[c] = Math.floor(q / N);
+    const b = box[who[c]], x = cx[c] % W, y = Math.floor(cx[c] / W);
+    b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+  }
+  // ── legs and spikes: whole, upright (or a quarter turn), where nothing of the body is ──
+  const legs = [];
+  for (const g of B.spikes) {
+    const i = g.i, q = Math.round(Math.atan2(sin[i], cos[i]) / (Math.PI / 2)), C = [1, 0, -1, 0][(q + 4) % 4], S = [0, 1, 0, -1][(q + 4) % 4], by = pushed(g, i, cos, sin, thick, C, S), sx = P.X[i] + by.dx, sy = P.Y[i] + by.dy, fx = frac(R.X[i]), fy = frac(R.Y[i]), bx = Math.round(sx - fx) + fx, bY = Math.round(sy - fy) + fy;
+    const own = k => { for (let c = cell[k]; c >= 0; c = link[c]) if (on[c] && Math.abs(ci[c] - i) <= 5 * B.wide[i] + 8) return true; return false; };
+    const put = g.px.map(u => [u, Math.floor(bx + C * u.x - S * u.y + 1e-6) - X0, Math.floor(bY + S * u.x + C * u.y + 1e-6) - Y0]), l = Math.hypot(by.x, by.y) || 1;
+    // (rounding must not tear it off: towards the body until it touches it)
+    let step = 0; const there = (x, y) => x > 0 && y > 0 && x < W - 1 && y < H - 1, touches = k => put.some(([, x, y]) => { const a = x - Math.round(k * by.x / l), b = y - Math.round(k * by.y / l); return there(a, b) && (own(b * W + a) || four.some(d => own(b * W + a + d))); });
+    while (step < 5 && !touches(step)) step++;
+    if (step === 5) continue;
+    for (const [u, px, py] of put) {
+      const x = px - Math.round(step * by.x / l), y = py - Math.round(step * by.y / l);
+      if (!there(x, y) || own(y * W + x)) continue;
+      legs.push([u.p, x, y, u.k]);
+      const b = box[u.p]; b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+    }
+  }
+  const out = new Map(), pics = box.map(b => (b[2] < 0 ? null : new Uint32Array((b[2] - b[0] + 1) * (b[3] - b[1] + 1))));
+  for (let c = 0; c < m; c++) if (src[c] >= 0 && on[c]) { const p = who[c], b = box[p]; pics[p][(Math.floor(cx[c] / W) - b[1]) * (b[2] - b[0] + 1) + cx[c] % W - b[0]] = layer[p][src[c] % N]; }
+  // ── a few pixels that hang on nothing are left out ──
+  { const full = new Uint8Array(W * H); for (let c = 0; c < m; c++) if (src[c] >= 0 && on[c]) full[cx[c]] = 1; for (const [, x, y] of legs) full[y * W + x] = 1;
+    const loose = []; let most = 0;
+    for (let k = 0; k < W * H; k++) if (full[k] === 1) { const px = [k]; full[k] = 2; for (let a = 0; a < px.length; a++) for (const d of eight) if (full[px[a] + d] === 1) { full[px[a] + d] = 2; px.push(px[a] + d); } most = Math.max(most, px.length); if (px.length < 6) loose.push(...px); }
+    if (most >= 24) for (const k of loose) { const x = k % W, y = Math.floor(k / W); pics.forEach((q, p) => { const b = box[p]; if (q && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) q[(y - b[1]) * (b[2] - b[0] + 1) + x - b[0]] = 0; }); for (let i = legs.length - 1; i >= 0; i--) if (legs[i][1] === x && legs[i][2] === y) legs.splice(i, 1); } }
+  for (const [p, x, y, k] of legs) { const b = box[p], j = (y - b[1]) * (b[2] - b[0] + 1) + x - b[0]; if (!pics[p][j]) pics[p][j] = layer[p][k]; }
+  ids.forEach((id, p) => { if (pics[p]) { const b = box[p]; out.set(id, { rgba: rgbaOf(pics[p]), w: b[2] - b[0] + 1, h: b[3] - b[1] + 1, ox: 0, oy: 0, fx: 0, fy: 0, x: X0 + b[0], y: Y0 + b[1] }); } });
+  return out;
+}
+/** how far the foot of a spike goes because the body under it turned (it itself stays upright, or turns by quarters); x, y: where the foot is, from the line */
+function pushed(g, i, cos, sin, thick, C, S) {
+  let f = g.px[0]; for (const u of g.px) if (u.x * u.x + u.y * u.y < f.x * f.x + f.y * f.y) f = u;
+  const x = (cos[i] * f.x - sin[i] * f.y) * thick[i], y = (sin[i] * f.x + cos[i] * f.y) * thick[i];
+  return { x, y, dx: x - (C * f.x - S * f.y), dy: y - (S * f.x + C * f.y) };
+}
+const QUARTERS = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
+/** is a point at the end of the band that comes out of the pile? There is no edge there */
+function openEnd(B, P, n, rim) {
+  const flip = B.ids[0].startsWith("front"), i = flip ? n - 1 - rim : rim, s = flip ? 1 : -1, r = B.wide[i] + 1, dx = Math.cos(P.A[i]) * s, dy = Math.sin(P.A[i]) * s;
+  return (x, y) => { const u = x - P.X[i], v = y - P.Y[i]; return u * dx + v * dy > -1.2 && u * u + v * v < 4 * r * r; };
+}
+
+/** rig.body → (rig, pose, map of this placements() call): may put other pictures and places into the map, never changes the rig or its sprites */
+const SHAPERS = { __proto__: null, snake: bandOf };
