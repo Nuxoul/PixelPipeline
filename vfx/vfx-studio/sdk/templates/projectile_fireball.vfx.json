@@ -1,0 +1,65 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_proj_fireball",
+  "name": "烈焰法球",
+  "category": "projectile",
+  "subtype": "法球",
+  "elements": ["fire"],
+  "pipeline": "pixel",
+  "playback": { "mode": "travel", "frames": 24, "fps": 24 },
+  "anchor": { "type": "caster_to_target", "offset": [0, 0], "scale": 1 },
+  "graph": {
+    "nodes": [
+      { "id": "n_tex_1", "type": "texture", "x": 60, "y": 60, "data": { "assetId": "flame_ribbon" } },
+      { "id": "n_el_1", "type": "element", "x": 60, "y": 230, "data": { "assetId": "fire" } },
+      { "id": "n_pal_1", "type": "palette", "x": 60, "y": 360, "data": { "assetId": "crimson" } },
+      {
+        "id": "n_proj_1",
+        "type": "projectile",
+        "x": 360,
+        "y": 70,
+        "bypass": false,
+        "data": {
+          "name": "烈焰法球弹道",
+          "shape": "orb",
+          "path": "arc",
+          "easing": "accel",
+          "start": [18, 66],
+          "end": [98, 64],
+          "arcHeight": 16,
+          "waveAmp": 0,
+          "waveCycles": 2,
+          "frameStart": 1,
+          "frameEnd": 13,
+          "headRadius": 7,
+          "trailLen": 0.48,
+          "seed": 211
+        }
+      },
+      {
+        "id": "n_body_hit",
+        "type": "body",
+        "x": 360,
+        "y": 490,
+        "bypass": false,
+        "data": {
+          "assetId": "hit_burst",
+          "frameStart": 13,
+          "offsetX": 34,
+          "offsetY": 0,
+          "scale": 0.85,
+          "seed": 217
+        }
+      }
+    ],
+    "wires": [
+      { "id": "w_1", "from": "n_tex_1", "to": "n_proj_1", "port": "texture" },
+      { "id": "w_2", "from": "n_el_1", "to": "n_proj_1", "port": "element" },
+      { "id": "w_3", "from": "n_pal_1", "to": "n_proj_1", "port": "palette" },
+      { "id": "w_4", "from": "n_pal_1", "to": "n_body_hit", "port": "palette" },
+      { "id": "w_5", "from": "n_el_1", "to": "n_body_hit", "port": "element" }
+    ]
+  },
+  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 13 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+}

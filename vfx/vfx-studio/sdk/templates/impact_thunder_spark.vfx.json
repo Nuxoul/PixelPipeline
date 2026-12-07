@@ -1,0 +1,86 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_impact_thunder",
+  "name": "雷击火花",
+  "category": "impact",
+  "subtype": "火花",
+  "elements": [
+    "lightning"
+  ],
+  "pipeline": "pixel",
+  "playback": {
+    "mode": "oneshot",
+    "frames": 20,
+    "fps": 24
+  },
+  "anchor": {
+    "type": "target",
+    "offset": [
+      0,
+      0
+    ],
+    "scale": 1
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "n_el",
+        "type": "element",
+        "x": 60,
+        "y": 90,
+        "data": {
+          "assetId": "thunder"
+        }
+      },
+      {
+        "id": "n_tr",
+        "type": "trait",
+        "x": 60,
+        "y": 230,
+        "data": {
+          "assetId": "edge_crackle"
+        }
+      },
+      {
+        "id": "n_body",
+        "type": "body",
+        "x": 350,
+        "y": 120,
+        "data": {
+          "assetId": "hit_burst",
+          "frameStart": 0,
+          "offsetX": 0,
+          "offsetY": 0,
+          "scale": 1.05
+        }
+      }
+    ],
+    "wires": [
+      {
+        "id": "w1",
+        "from": "n_el",
+        "to": "n_body",
+        "port": "element"
+      },
+      {
+        "id": "w2",
+        "from": "n_tr",
+        "to": "n_body",
+        "port": "trait"
+      }
+    ]
+  },
+  "stage": {
+    "scene": "dungeon",
+    "actor": "swordsman",
+    "target": "dummy",
+    "zoom": 2,
+    "triggerFrame": 4
+  },
+  "meta": {
+    "source": "template",
+    "prompt": null,
+    "createdAt": "2026-11-30T08:58:36.723Z",
+    "updatedAt": "2026-11-30T08:58:36.723Z"
+  }
+}

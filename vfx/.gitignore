@@ -1,0 +1,35 @@
+# OS & Editor
+.DS_Store
+._*
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Node, Python & Logs
+node_modules/
+__pycache__/
+*.pyc
+npm-debug.log*
+*.log
+*.tmp.*
+
+# Secrets & Local Runtime Data (NEVER commit)
+.env
+.env.*
+vfx-studio/projects/
+
+# Exports, Archives & Legacy Prototypes
+out/
+vfx-studio/promo/
+*.zip
+*.skill
+vfx-canvas/
+/*.ts
+/*_prompt.md
+/*_spec.json
+
+# Non-Studio / Duplicate Skill Copies (runtime only needs craft-pixel-vfx-composable/subskills)
+.agents/skills/craft-pixel-vfx-ultimate/
+.agents/skills/craft-pixel-vfx-composable/sdk/

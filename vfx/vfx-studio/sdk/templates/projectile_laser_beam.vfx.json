@@ -1,0 +1,46 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_proj_laser_beam",
+  "name": "圣光裁决激光",
+  "category": "projectile",
+  "subtype": "激光",
+  "elements": ["holy"],
+  "pipeline": "pixel",
+  "playback": { "mode": "travel", "frames": 22, "fps": 24 },
+  "anchor": { "type": "caster_to_target", "offset": [0, 0], "scale": 1 },
+  "graph": {
+    "nodes": [
+      { "id": "n_tr_1", "type": "trait", "x": 60, "y": 40, "data": { "assetId": "shock_rings", "params": {} } },
+      { "id": "n_el_1", "type": "element", "x": 60, "y": 270, "data": { "assetId": "holy" } },
+      { "id": "n_pal_1", "type": "palette", "x": 60, "y": 400, "data": { "assetId": "aurum" } },
+      {
+        "id": "n_beam_1",
+        "type": "beam",
+        "x": 360,
+        "y": 110,
+        "bypass": false,
+        "data": {
+          "name": "圣光裁决光束",
+          "start": [14, 64],
+          "end": [104, 64],
+          "width": 16,
+          "frameStart": 1,
+          "chargeFrames": 4,
+          "holdFrames": 9,
+          "fadeFrames": 5,
+          "jagged": 0.12,
+          "pulseFreq": 2.5,
+          "endFlare": true,
+          "seed": 313
+        }
+      }
+    ],
+    "wires": [
+      { "id": "w_1", "from": "n_tr_1", "to": "n_beam_1", "port": "trait" },
+      { "id": "w_2", "from": "n_el_1", "to": "n_beam_1", "port": "element" },
+      { "id": "w_3", "from": "n_pal_1", "to": "n_beam_1", "port": "palette" }
+    ]
+  },
+  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 5 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+}
