@@ -11,7 +11,9 @@
  *   --scale N                                   通用 / Unity / Godot 的最近邻放大倍数
  *   --max-frames N                              通用 / Unity / Godot 最多保留几帧
  *   --padding N                                 帧之间的空隙（像素）
- *   --roblox-layout auto|2x2|4x4|8x8
+ *   --keep-empty-frames                         不去掉开头 / 结尾的空帧（默认去掉，循环特效不去）
+ *   --roblox-layout auto|2x2|4x4|8x8|custom     custom = Roblox 自定义格子（FlipbookSizeX/Y）
+ *   --roblox-max-scale 8                        Roblox 最近邻放大倍数上限
  *   --roblox-max-texture 1024
  *   --pixels-per-stud 6
  *   --ppu 32                                    Unity Pixels Per Unit
@@ -70,10 +72,12 @@ const options = {
   scale: flags.scale ? Number(flags.scale) : 1,
   maxFrames: flags["max-frames"] ? Number(flags["max-frames"]) : 0,
   padding: flags.padding !== undefined ? Number(flags.padding) : 2,
+  trimFrames: !flags["keep-empty-frames"],
   audio: !flags["no-audio"],
   roblox: {
     layout: flags["roblox-layout"] || "auto",
     maxTexture: flags["roblox-max-texture"] ? Number(flags["roblox-max-texture"]) : 1024,
+    maxScale: flags["roblox-max-scale"] ? Number(flags["roblox-max-scale"]) : 8,
     pixelsPerStud: flags["pixels-per-stud"] ? Number(flags["pixels-per-stud"]) : 6
   },
   unity: { pixelsPerUnit: flags.ppu ? Number(flags.ppu) : 32 },

@@ -49,6 +49,23 @@
 | `vfx-studio/sdk/core/outer-rim.js`（新） | 只给形状外面的空像素描暗边，内部 1 像素小洞用周围最暗的档补上 |
 
 结果：15 个模板每个只用 5～7 种颜色（原来 7～264 种），色板外的颜色和半透明像素都是 0。
+
+### 贴图和节点小字
+
+| 文件 | 改了什么 |
+|---|---|
 | `vfx-studio/sdk/core/beam.js` | 贴图调用改成对象参数（原来传错，激光接了贴图也只多一圈固定暗色）；`s` 按像素算、每帧往目标流 6 px，去掉 `% 1` 造成的接缝 |
 | `vfx-studio/sdk/core/custom-shape.js` | 同样的贴图传参错误（自由线 / 椭圆整条一个暗色，雷电笔触画不出来）；亮刃放在弯曲外侧（新函数 `convexSign()`），椭圆亮边在外圈 |
 | `vfx-studio/app/graph-canvas.js` | 节点「色板」口旁的小字跟实际颜色一致：已着色 / 自动（元素色）/ 自动（主体色）/ 白模 |
+
+### 导出、预览、AI 自检
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/sdk/export/engine-export.js`（我们的） | 1. 四个目标都去掉首尾空帧（循环特效不去，选项 `trimFrames`）；2. 命中时间 `findHitFrames()`：通用 JSON `meta.pixelVfx.hitTime`、Roblox 配置 `HitTime` / `HitTimes` + 播放模块 `onHit`、Unity `<名字>_info.json`、Godot 根节点 `get_meta("hit_time")`；3. Roblox 贴图：格子数 = 要播的帧数（Roblox 不管格子有没有画都按顺序全播），≤16 帧 4×4、每帧最近邻放大到最大整数倍（上限 8），可选 `layout: "custom"`（Roblox 2025-10 的 Custom 布局，还是测试版，不是默认）；4. 飞行类特效跟弹头对齐差一帧的旧问题 |
+| `vfx-studio/sdk/export/node-export.mjs`（我们的） | 去掉开头空帧时音效同步切，5ms 淡入 |
+| `vfx-studio/sdk/cli/engine-export.mjs`（我们的） | `--keep-empty-frames`、`--roblox-layout custom`、`--roblox-max-scale` |
+| `vfx-studio/app/pp/engine-export-modal.js`（我们的） | 「首尾空帧」下拉、「自定义格子」；结果显示贴图大小、格子数、删了几帧、命中时间 |
+| `vfx-studio/app/pp/ref-figure.js`、`ref-figure.css`（新） | 预览里的参考人物（默认 54px，16–160 可调，带标尺，设置存 localStorage `pp.refFigure.v1`） |
+| `vfx-studio/app/stage-panel.js` | 预览设置加「参考人物 [显示] [身高]」；所有预览模式都画参考人物（受击 / 地面 / 环绕 / 弹道里代替木桩）；只画在预览画面上，导出不经过 |
+| `vfx-studio/ai/sandbox-worker.mjs` | AI 写完特效后的自检加四条，不过就把原因发回 AI 重写：太大（> 108px）、空的时刻 > 40%、最暗一级 > 55%、孤立单点 > 15% |

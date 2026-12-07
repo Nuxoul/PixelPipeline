@@ -17,6 +17,7 @@ const DEFAULTS = {
   scale: 1,
   maxFrames: 0,
   padding: 2,
+  trimFrames: true,
   roblox: { layout: "auto", maxTexture: 1024, pixelsPerStud: 6 },
   unity: { pixelsPerUnit: 32 },
   godot: { resDir: "res://pixel_vfx" }
@@ -86,6 +87,9 @@ function buildDialog(file, saved) {
       <label class="pp-row"><span>四周空白</span>
         <select name="trim">${opt("center", saved.trim, "裁掉（以中心为准，挂点不偏）")}${opt("none", saved.trim, "不裁，保持 128×128")}</select>
       </label>
+      <label class="pp-row"><span>首尾空帧</span>
+        <select name="trimFrames">${opt("true", saved.trimFrames !== false, "去掉（时间从第一帧有画面算起，音效一起挪）")}${opt("false", saved.trimFrames !== false, "保留")}</select>
+      </label>
       <div class="pp-grid">
         <label><span>放大倍数</span><input name="scale" type="number" min="1" max="16" value="${saved.scale}" /></label>
         <label><span>最多帧数（0=全部）</span><input name="maxFrames" type="number" min="0" max="999" value="${saved.maxFrames}" /></label>
@@ -94,7 +98,7 @@ function buildDialog(file, saved) {
       <div class="pp-note">放大倍数和帧数只管通用 / Unity / Godot；Roblox 会自己按格子挑。</div>
       <fieldset class="pp-set"><legend>Roblox</legend>
         <div class="pp-grid">
-          <label><span>格子</span><select name="r_layout">${opt("auto", saved.roblox.layout, "自动")}${opt("2x2", saved.roblox.layout, "2×2（4 帧）")}${opt("4x4", saved.roblox.layout, "4×4（16 帧）")}${opt("8x8", saved.roblox.layout, "8×8（64 帧）")}</select></label>
+          <label><span>格子</span><select name="r_layout">${opt("auto", saved.roblox.layout, "自动")}${opt("2x2", saved.roblox.layout, "2×2（4 格）")}${opt("4x4", saved.roblox.layout, "4×4（16 格）")}${opt("8x8", saved.roblox.layout, "8×8（64 格）")}${opt("custom", saved.roblox.layout, "自定义格子（正好放下所有帧，要新版 Roblox）")}</select></label>
           <label><span>贴图最大边长</span><select name="r_max">${opt(1024, saved.roblox.maxTexture, "1024")}${opt(512, saved.roblox.maxTexture, "512")}${opt(256, saved.roblox.maxTexture, "256")}</select></label>
           <label><span>多少像素 = 1 格</span><input name="r_pps" type="number" min="0.5" max="64" step="0.5" value="${saved.roblox.pixelsPerStud}" /></label>
         </div>
@@ -128,6 +132,7 @@ function readForm(root) {
     scale: Number(v("scale").value) || 1,
     maxFrames: Number(v("maxFrames").value) || 0,
     padding: Number(v("padding").value) || 0,
+    trimFrames: v("trimFrames").value !== "false",
     roblox: { layout: v("r_layout").value, maxTexture: Number(v("r_max").value), pixelsPerStud: Number(v("r_pps").value) || 6 },
     unity: { pixelsPerUnit: Number(v("u_ppu").value) || 32 },
     godot: { resDir: v("g_dir").value.trim() || "res://pixel_vfx" }
@@ -139,7 +144,8 @@ function renderResult(box, data) {
   lines.push(`<div><b>已导出</b> ${data.files.length} 个文件 → <code>${esc(data.outDir)}</code></div>`);
   for (const t of data.summary.targets) {
     if (t.target === "roblox") {
-      lines.push(`<div>Roblox：${t.layout}，${t.texture}×${t.texture}，每格 ${t.cell}px，放大 ${t.scale} 倍，${t.frames} 帧，约 ${Number(t.sizeStuds).toFixed(1)} 格大（${t.layers.join(" / ")}）</div>`);
+      const [tw, th] = t.textureSize || [t.texture, t.texture];
+      lines.push(`<div>Roblox：${esc(t.layout)}，${tw}×${th}，每格 ${t.cell}px，放大 ${t.scale} 倍，${t.cells || t.frames} 格 ${t.frames} 帧，约 ${Number(t.sizeStuds).toFixed(1)} 格大（${t.layers.join(" / ")}）</div>`);
       for (const w of t.warnings || []) lines.push(`<div class="pp-warn">· ${esc(w)}</div>`);
     } else if (t.target === "unity") {
       lines.push(`<div>Unity：${t.frames} 帧，${t.fps} 帧/秒，PPU ${t.ppu}</div>`);
@@ -149,6 +155,10 @@ function renderResult(box, data) {
       lines.push(`<div>通用：${t.sheets.map(s => `${esc(s.image)}（${s.size[0]}×${s.size[1]}）`).join("、")}</div>`);
     }
   }
+  const s = data.summary;
+  const hitT = s.targets.find(t => t.target === "roblox")?.hitTime ?? s.targets[0]?.hitTime ?? -1;
+  if (s.trimmedStart || s.trimmedEnd) lines.push(`<div>去掉了开头 ${s.trimmedStart} 帧、结尾 ${s.trimmedEnd} 帧空帧（${s.sourceFrames} → ${s.frames} 帧）</div>`);
+  lines.push(`<div>命中时间：${hitT >= 0 ? `${hitT} 秒（顿帧 / 震屏用，已写进配置）` : "没有（循环或没有冲击帧）"}</div>`);
   lines.push(`<div class="pp-note">每个目标的文件夹里都有 README.txt，写了怎么用。</div>`);
   box.innerHTML = lines.join("");
   box.classList.remove("hidden");

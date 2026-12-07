@@ -6,6 +6,7 @@ import { clamp } from "../sdk/core/math.js";
 import { ANCHOR_LABELS } from "../sdk/core/categories.js";
 import { STAGE_SCENES, drawStageBackdrop } from "../sdk/stage/scenes.js";
 import { drawTrainingDummy } from "../sdk/character/dummy.js";
+import { drawRefFigure, loadRefSettings, mountRefControls } from "./pp/ref-figure.js"; // PixelPipeline: reference character
 
 export class StagePanel {
   constructor(opts) {
@@ -33,6 +34,10 @@ export class StagePanel {
     this._vfxScratchCtx = this._vfxScratch.getContext("2d");
 
     this._initControls();
+    // PixelPipeline: reference character (preview only) — on by default, height + show/hide kept in localStorage
+    this.ref = loadRefSettings();
+    const sec = this.zoomSel?.closest(".sp-sec");
+    if (sec) mountRefControls(sec, this.zoomSel.closest(".sp-row"), next => { this.ref = next; });
   }
 
   _initControls() {
@@ -109,7 +114,8 @@ export class StagePanel {
     ctx.fillRect(clamp(progress, 0, 1) * ww, 0, 1.5, wh);
   }
 
-  renderFrameToCanvas(ctx, cw, ch, frameIndex, nowSec = 0) {
+  // PixelPipeline: opts.overlay === false leaves out the reference character (preview-only overlay)
+  renderFrameToCanvas(ctx, cw, ch, frameIndex, nowSec = 0, opts = {}) {
     const store = this.cb.getStore();
     const rt = this.cb.getFileRuntime();
     if (!store || !rt?.render) return false;
@@ -149,12 +155,34 @@ export class StagePanel {
       if (hitPt) hitTrigger = hitPt.frame;
     }
 
+    // PixelPipeline: reference character at the effect's own pixel scale (zoom), replaces the dummy when shown
+    const ref = opts.overlay === false ? null : (this.ref?.show ? this.ref : null);
+    const ex = fx => vfxDrawX + fx * W * zoom;
+    const ey = fy => (ch - H * zoom) * 0.5 + fy * H * zoom;   // un-shifted: ground effects are drawn lower, the hero is not
+    const hitFx = trig => {
+      const dt = curF - trig;
+      return { flash: dt >= 0 && dt <= 2, recoil: dt >= 0 && dt < 10 ? Math.round(Math.sin((dt / 10) * Math.PI) * 3) : 0 };
+    };
+
     const backPixels = rt.render.frames[curF].back;
     if (backPixels) {
       this._vfxScratchCtx.putImageData(new ImageData(backPixels, W, H), 0, 0);
       ctx.drawImage(this._vfxScratch, Math.round(vfxDrawX), Math.round(vfxDrawY), Math.round(W * zoom), Math.round(H * zoom));
     }
 
+    if (ref) {
+      // caster / weapon effects: the hero swings / casts at 42% across; target-type effects: the hero is the target
+      if (isProjectile) {
+        drawRefFigure(ctx, ex(0.015), ey(0.825), zoom, ref.height, { facing: 1, label: true });
+        drawRefFigure(ctx, ex(0.825), ey(0.825), zoom, ref.height, { facing: -1, ...hitFx(hitTrigger) });
+      } else if (anchor === "target" || anchor === "ground") {
+        drawRefFigure(ctx, ex(0.5), ey(0.825), zoom, ref.height, { facing: 1, label: true, ...hitFx(triggerFrame) });
+      } else if (anchor === "body") {
+        drawRefFigure(ctx, ex(0.5), ey(0.825), zoom, ref.height, { facing: 1, label: true });
+      } else {
+        drawRefFigure(ctx, ex(0.42), ey(0.82), zoom, ref.height, { facing: 1, label: true });
+      }
+    }
     if (isProjectile) {
       ctx.save();
       ctx.scale(cw / logicalW, ch / logicalH);
@@ -166,8 +194,10 @@ export class StagePanel {
       ctx.stroke();
       ctx.fillStyle = "rgba(255,255,255,0.38)";
       ctx.fillRect(mx - 1, my - 1, 2, 2);
-      drawTrainingDummy(ctx, logicalW * 0.76, logicalH * 0.76, curF, hitTrigger);
+      if (!ref) drawTrainingDummy(ctx, logicalW * 0.76, logicalH * 0.76, curF, hitTrigger);
       ctx.restore();
+    } else if (ref) {
+      // PixelPipeline: the reference character stands in for the dummy
     } else if (anchor === "body") {
       ctx.save();
       ctx.scale(cw / logicalW, ch / logicalH);
