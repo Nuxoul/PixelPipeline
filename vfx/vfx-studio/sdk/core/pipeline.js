@@ -23,10 +23,36 @@ export const WHITE_BOX_PALETTE = "mono";
 const NEEDS_FIELDS_TRAITS = new Set(["edge_crackle", "fbm_erosion"]);
 const STATEFUL_TRAITS = new Set(["afterimage"]);
 
+// PixelPipeline: palette / element / body colours all end up as `.rgb` (7-step ramp; compositor clamps shorter ones).
+const isRamp = rgb => Array.isArray(rgb) && rgb.length > 0;
+
+/**
+ * Which palette colours a layer. Order (PixelPipeline):
+ *   1. palette node wired to the layer (`paletteId`, also "mono" = explicit white-box)
+ *   2. palette node wired to the layer's element (`elementPaletteId`)
+ *   3. the element's own colours (fire -> fire ramp ...)
+ *   4. the body's `defaultPalette`
+ *   5. "mono" — only when nothing above provides a colour.
+ * White-box preview stays grey because it sets `paletteId: "mono"` and `elementId: null`.
+ */
 export function resolveLayerPalette(layer, registry) {
   if (layer.paletteId) {
     const p = registry.get("palette", layer.paletteId);
-    if (p) return p.rgb;
+    if (isRamp(p?.rgb)) return p.rgb;
+  }
+  // PixelPipeline: fall back to the element's / body's own colours instead of going grey
+  if (layer.elementId) {
+    if (layer.elementPaletteId) {
+      const ep = registry.get("palette", layer.elementPaletteId);
+      if (isRamp(ep?.rgb)) return ep.rgb;
+    }
+    const el = registry.get("element", layer.elementId);
+    if (isRamp(el?.rgb)) return el.rgb;
+  }
+  if (layer.bodyId) {
+    const body = registry.get("body", layer.bodyId);
+    const bp = body?.defaultPalette ? registry.get("palette", body.defaultPalette) : null;
+    if (isRamp(bp?.rgb)) return bp.rgb;
   }
   return registry.get("palette", WHITE_BOX_PALETTE).rgb;
 }
@@ -308,11 +334,15 @@ export function renderClip(project, registry, layerCache = null) {
  * Ultra-fast single-frame preview for interactive curve/target/slider dragging.
  * Only renders `targetFrame` (plus up to 3 warm-up frames for stateful trail traits).
  */
-export function renderClipFrame(project, registry, targetFrame) {
+export function renderClipFrame(project, registry, targetFrame, opts = {}) {
   const { width: W, height: H } = project.stage;
   const N = project.clip.frameCount;
   const fTarget = clamp(targetFrame, 0, N - 1);
-  const layers = project.layers.filter(l => !l.hidden);
+  // PixelPipeline: honour `{ whitebox }` (app/main.js passes it while dragging) the same way the full bake does,
+  // so the drag preview stays grey now that un-paletted layers fall back to element / body colours.
+  const layers = project.layers
+    .filter(l => !l.hidden)
+    .map(l => (opts.whitebox ? { ...l, paletteId: WHITE_BOX_PALETTE, elementId: null } : l));
   const surf = new IndexSurface(W, H);
   const tmpSurf = new IndexSurface(W, H);
   const front = new Uint8ClampedArray(W * H * 4);

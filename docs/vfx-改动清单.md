@@ -34,3 +34,18 @@
 - 整个删掉：`sdk/mc3d/`（6 个文件）、`sdk/assets/mc-shaders/`、`sdk/assets/mc-postfx/`、`app/stage-3d.js`、`sdk/core/noise-baker.js`（只有 3D 用）、`sdk/templates/mc3d_*.vfx.json`（3 个）、`docs/assets/mc3d_*.gif` 和 `studio_mc3d_preview.png`。
 - 改了：`sdk/core/categories.js`（去掉两种节点和 `mc3d` 管线，加 `REMOVED_NODE_TYPES`）、`sdk/core/vfx-file.js`（去掉 3 个 mc3d 预设；加 `dropRemovedMcParts()`：去掉旧文件里的这两种节点、连到它们的线、`mc3d` 改成 `pixel`、去掉 3D 预览设置；检查文件时这两种节点只算提醒不算错）、`sdk/assets/registry.js`、`sdk/schema/vfx-file.schema.json`、`sdk/cli/vfx.mjs`（去掉 `mc3d` 命令和 `list` 里的两项）、`app/main.js`（打开文件时去掉旧节点并提示）、`app/stage-panel.js`、`app/index.html`、`app/styles.css`、`app/graph-canvas.js`、`app/graph-state.js`、`app/file-tree.js`、`app/project-fs.js`、`docs/minecraft-bridge.md`（删第七节）、`README.md`。
 - 我们自己的 `pp/engine-export-modal.js`、`sdk/export/node-export.mjs`、`sdk/cli/engine-export.mjs` 原来遇到 `mc3d` 文件就拒绝 / 跳过，也去掉了（旧文件按 2D 部分导出）。
+
+## 特效效果改进（2026-12-07）
+
+起因：用户说「特效工作台优化一下效果」。先把所有模板放在 54 像素高的人物旁边出图找毛病（`out/vfxsurvey/`），再按毛病改。代码里每处都标了 `// PixelPipeline:`；前后对比图在 `out/vfxfix/`。
+
+### 颜色和拖尾（引擎内核）
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/sdk/core/pipeline.js` | 1. `resolveLayerPalette()`：图层没接色板时依次用 元素节点接的色板 → 元素自带颜色 → 主体的 `defaultPalette`，都没有才用 `mono`（原来直接 `mono`，烈焰斩 / 核爆 / 虚空聚能 / 雷击火花是灰的）；「白模」照样显式设 `mono`，不受影响。2. `renderClipFrame()` 收第 4 个参数 `{ whitebox }`（`app/main.js` 一直在传，原来没收） |
+| `vfx-studio/sdk/core/compositor.js` | 只输出色板里的颜色、完全不透明：身后层 RGB×0.72 → 暗一档（level−1）；光照叠加 → 光照 ≥ 1.25 且 level ≥ 2 时亮一档（level+1）；外圈半透明 Bayer 发光点去掉（`glow` 参数保留但不用了）；色板不到 7 档时不再读到 undefined |
+| `vfx-studio/sdk/core/projectile.js` | 1. 拖尾按像素长度取点（每像素 2 个），不再一节一节；2. 暗边只描最外圈（新文件 `sdk/core/outer-rim.js` 的 `addOuterRim()`），不再把拖尾里的空隙填成暗竖纹；3. 贴图调用改成上游贴图要的对象参数 `sample({ s, v, rel, ... })`（原来传错，接了贴图的拖尾一直是同一个暗色）；4. 弹头画在拖尾上面，轮廓不被拖尾吃掉 |
+| `vfx-studio/sdk/core/outer-rim.js`（新） | 只给形状外面的空像素描暗边，内部 1 像素小洞用周围最暗的档补上 |
+
+结果：15 个模板每个只用 5～7 种颜色（原来 7～264 种），色板外的颜色和半透明像素都是 0。

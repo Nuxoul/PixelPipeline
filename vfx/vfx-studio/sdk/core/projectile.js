@@ -5,6 +5,7 @@
  */
 import { clamp, lerp, easeOutCubic, easeInOutCubic, fbm2, mulberry32 } from "./math.js";
 import { ArcCurve } from "./bezier.js";
+import { addOuterRim } from "./outer-rim.js";
 
 export const PROJECTILE_DEFAULTS = {
   name: "弹道飞行",
@@ -78,6 +79,89 @@ function evalTangent(cfg, u, arcCurve = null) {
   const dy = by - ay;
   const l = Math.max(1e-4, Math.hypot(dx, dy));
   return [dx / l, dy / l];
+}
+
+// PixelPipeline: path length (px) that maps to texture s = 1. Ribbon slashes are ~150-220 px long over s 0..1,
+// so this keeps texture features (flame tongues, crystal teeth) about the same pixel size on projectile tails.
+const TEX_S_PX = 160;
+
+// PixelPipeline: cumulative pixel-length table of the flight path over u in [0, uMax]
+function buildArcTable(cfg, uMax, arcCurve) {
+  const um = clamp(uMax, 0, 1);
+  let rough = 0;
+  let [ax, ay] = evalProjectilePoint(cfg, 0, arcCurve);
+  for (let i = 1; i <= 32; i++) {
+    const [bx, by] = evalProjectilePoint(cfg, um * i / 32, arcCurve);
+    rough += Math.hypot(bx - ax, by - ay);
+    ax = bx; ay = by;
+  }
+  const n = Math.min(2048, Math.max(16, Math.ceil(rough * 3)));
+  const us = new Float32Array(n + 1);
+  const ls = new Float32Array(n + 1);
+  [ax, ay] = evalProjectilePoint(cfg, 0, arcCurve);
+  let acc = 0;
+  for (let i = 1; i <= n; i++) {
+    const u = um * i / n;
+    const [bx, by] = evalProjectilePoint(cfg, u, arcCurve);
+    acc += Math.hypot(bx - ax, by - ay);
+    us[i] = u;
+    ls[i] = acc;
+    ax = bx; ay = by;
+  }
+  return { n, us, ls, total: acc };
+}
+
+function lengthAtU(tbl, u) {
+  const { n, us, ls } = tbl;
+  if (u <= 0 || n < 1) return 0;
+  if (u >= us[n]) return ls[n];
+  let lo = 0, hi = n;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (us[mid] <= u) lo = mid; else hi = mid;
+  }
+  const f = us[hi] > us[lo] ? (u - us[lo]) / (us[hi] - us[lo]) : 0;
+  return ls[lo] + (ls[hi] - ls[lo]) * f;
+}
+
+function uAtLength(tbl, l) {
+  const { n, us, ls } = tbl;
+  if (l <= 0 || n < 1) return 0;
+  if (l >= ls[n]) return us[n];
+  let lo = 0, hi = n;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (ls[mid] <= l) lo = mid; else hi = mid;
+  }
+  const f = ls[hi] > ls[lo] ? (l - ls[lo]) / (ls[hi] - ls[lo]) : 0;
+  return us[lo] + (us[hi] - us[lo]) * f;
+}
+
+// PixelPipeline: per-surface scratch copy of the trail so the warhead can be drawn over it
+const scratch = new WeakMap();
+function stashLevels(surf) {
+  const n = surf.w * surf.h;
+  let sc = scratch.get(surf);
+  if (!sc || sc.level.length !== n) {
+    sc = { level: new Uint8Array(n), flowX: new Float32Array(n), flowY: new Float32Array(n), ucoord: new Float32Array(n) };
+    scratch.set(surf, sc);
+  }
+  sc.level.set(surf.level);
+  sc.flowX.set(surf.flowX);
+  sc.flowY.set(surf.flowY);
+  sc.ucoord.set(surf.ucoord);
+  surf.level.fill(0);
+  return sc;
+}
+function restoreUnder(surf, sc) {
+  const { level, flowX, flowY, ucoord } = surf;
+  for (let i = 0; i < level.length; i++) {
+    if (level[i] || !sc.level[i]) continue;
+    level[i] = sc.level[i];
+    flowX[i] = sc.flowX[i];
+    flowY[i] = sc.flowY[i];
+    ucoord[i] = sc.ucoord[i];
+  }
 }
 
 function drawWarhead(surf, shape, cx, cy, tx, ty, r, frame, seed) {
@@ -208,38 +292,54 @@ export function renderProjectileFrame(surf, layer, tex, frame, motionCurve = nul
   const seed = layer.seed || cfg.seed || 203;
 
   // 1. Render tapered ribbon trail from tail to head
-  const samples = Math.max(14, Math.ceil(trailLen * 64));
+  // PixelPipeline: step along the path by PIXEL length (2 stamps per px, ~2 per px across) instead of a fixed
+  // number of u-steps, so long / fast tails stay one continuous body instead of separate stamped slices.
+  const tbl = buildArcTable(cfg, uHead, arcCurve);
+  const lTail = lengthAtU(tbl, uTail);
+  const lHead = tbl.total;
+  const trailPx = Math.max(0, lHead - lTail);
+  const samples = Math.max(14, Math.ceil(trailPx * 2));
   for (let i = 0; i <= samples; i++) {
-    const k = i / samples; // 0 = tail tip, 1 = right behind head
-    const u = lerp(uTail, uHead, k);
+    const k = i / samples; // 0 = tail tip, 1 = right behind head (by pixel length)
+    const lAt = lTail + trailPx * k;
+    const u = uAtLength(tbl, lAt);
     const [px, py] = evalProjectilePoint(cfg, u, arcCurve);
     const [tx, ty] = evalTangent(cfg, u, arcCurve);
     const nx = -ty;
     const ny = tx;
     const halfW = headR * 0.85 * Math.pow(k, 0.75);
-    const wSteps = Math.max(1, Math.ceil(halfW * 1.5));
+    const wSteps = Math.max(1, Math.ceil(halfW * 2));
 
     for (let j = -wSteps; j <= wSteps; j++) {
       const vNorm = j / Math.max(1, wSteps); // -1..1
-      const v01 = (vNorm + 1) * 0.5;
       const sx = px + nx * halfW * vNorm;
       const sy = py + ny * halfW * vNorm;
-      const n = fbm2(k * 6 - frame * 0.35, vNorm * 2.5, seed, 2);
 
       let lv = 0;
       if (tex && typeof tex.sample === "function") {
-        const sampled = tex.sample(k, v01, {
+        // PixelPipeline: textures take ONE context object ({ s, v, rel, cross, life, erode, reveal, seed },
+        // same as ribbon.js / the AI texture template). The old positional call `sample(k, v01, {...})`
+        // left s / v undefined, so every textured tail came out as one flat dark level.
+        // v is folded so the texture's bright leading edge (v = 1) runs down the tail's spine and its
+        // torn trailing edge (v = 0) sits on both outer sides -> symmetric streak.
+        const sampled = tex.sample({
+          s: lAt / TEX_S_PX,
+          v: 1 - Math.abs(vNorm),
+          rel: k,
+          cross: halfW * 2,
           life: rawU,
-          frame,
+          erode: 0,
+          reveal: 1,
           seed,
+          frame,
           u: k,
-          v: v01,
           dist: Math.abs(vNorm)
         });
         if (sampled > 0) {
           lv = Math.round(clamp(sampled * (0.45 + 0.6 * k), 1, 5));
         }
       } else {
+        const n = fbm2(k * 6 - frame * 0.35, vNorm * 2.5, seed, 2);
         const core = 1 - Math.abs(vNorm);
         const density = core * (0.45 + 0.65 * k) - (1 - k) * 0.25 * n;
         if (density > 0.14) {
@@ -251,22 +351,33 @@ export function renderProjectileFrame(surf, layer, tex, frame, motionCurve = nul
         surf.put(sx, sy, lv, tx, ty, k, 0);
       }
     }
+  }
 
-    // Occasional spark flecks trailing off the ribbon
-    if (i % 4 === 0 && k > 0.12 && k < 0.92) {
-      const rVal = fbm2(i * 1.7, frame * 0.9, seed + 51, 2);
-      if (rVal > 0.56) {
-        const side = rVal > 0.72 ? 1 : -1;
-        const off = halfW * (1.2 + (rVal - 0.5) * 2.4) * side;
-        surf.put(px + nx * off, py + ny * off, k > 0.5 ? 5 : 3, tx, ty, k, 0);
-      }
-    }
+  // Occasional spark flecks trailing off the ribbon
+  // PixelPipeline: kept on the old coarse u-steps so the fleck pattern / count is unchanged
+  const fleckSamples = Math.max(14, Math.ceil(trailLen * 64));
+  for (let i = 0; i <= fleckSamples; i += 4) {
+    const k = i / fleckSamples;
+    if (k <= 0.12 || k >= 0.92) continue;
+    const rVal = fbm2(i * 1.7, frame * 0.9, seed + 51, 2);
+    if (rVal <= 0.56) continue;
+    const u = lerp(uTail, uHead, k);
+    const [px, py] = evalProjectilePoint(cfg, u, arcCurve);
+    const [tx, ty] = evalTangent(cfg, u, arcCurve);
+    const halfW = headR * 0.85 * Math.pow(k, 0.75);
+    const side = rVal > 0.72 ? 1 : -1;
+    const off = halfW * (1.2 + (rVal - 0.5) * 2.4) * side;
+    surf.put(px - ty * off, py + tx * off, k > 0.5 ? 5 : 3, tx, ty, k, 0);
   }
 
   // 2. Render warhead on top of trail
+  // PixelPipeline: really "on top" — warhead pixels replace trail pixels (put() alone is max-blend, so a bright
+  // continuous tail used to swallow the head's darker outline and the arrow / bolt / orb lost its shape).
   const [hx, hy] = evalProjectilePoint(cfg, uHead, arcCurve);
   const [htx, hty] = evalTangent(cfg, uHead, arcCurve);
+  const keep = stashLevels(surf);
   drawWarhead(surf, cfg.shape || "orb", hx, hy, htx, hty, headR, frame, seed);
+  restoreUnder(surf, keep);
 
   // Subtle muzzle flash on launch frames
   if (frame <= fStart + 2) {
@@ -276,7 +387,9 @@ export function renderProjectileFrame(surf, layer, tex, frame, motionCurve = nul
     surf.addLight(mx, my, headR * 1.8 * mScale, 0.6 * mScale);
   }
 
-  surf.addDarkRim(2);
+  // PixelPipeline: dark rim only around the outer silhouette (was addDarkRim(2), which also filled
+  // every gap inside the trail with lv 1 and drew dark stripes across it)
+  addOuterRim(surf, 2);
 
   const impact = frame === fEnd ? 1 : (frame === fEnd - 1 ? 0.45 : 0);
   return {
