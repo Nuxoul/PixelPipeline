@@ -27,7 +27,7 @@ import * as SL from "/shared/slice.js";
 
 const TEMPLATES = [["walk", "走路"], ["idle", "待机（喘气）"], ["swing", "挥砍"], ["death", "倒地"]];
 const JOINT_NAMES = {
-  cape: "披风挂的地方", torso: "腰（全身的根）", head: "脖子",
+  cape: "披风 / 长发挂的地方", torso: "腰（全身的根）", head: "脖子",
   arm_back_upper: "肩", arm_front_upper: "肩", arm_back_lower: "肘", arm_front_lower: "肘",
   leg_back_upper: "胯", leg_front_upper: "胯", leg_back_lower: "膝盖", leg_front_lower: "膝盖",
   held: "手握着的地方"
@@ -188,6 +188,8 @@ async function show() {
   const my = token;
   if (!S.data.stand) return showNoStand();
   if (!S.data.rig) return showNoRig();
+  if (S.data.slice) await SL.ready();
+  if (my !== token) return;
   await cutAgain();
   if (my !== token) return;
   await loadDoc();
@@ -594,7 +596,7 @@ const setSeen = k => localStorage.setItem(SEEN_LS, JSON.stringify([...seenList()
  */
 function betterCut() {
   const s = S, sl = s.data.slice;
-  if (!s.doc.slice || !sl || (sl.v || 1) >= SL.CUT_VERSION || sl.own || seenList().includes(`cut${SL.CUT_VERSION}:${s.id}`)) return null;
+  if (!s.doc.slice || !sl || (sl.v || 1) >= SL.cutVersion() || sl.own || seenList().includes(`cut${SL.cutVersion()}:${s.id}`)) return null;
   try {
     const joints = SL.guessJoints(s.stand), lab = SL.guessLabels(s.stand, joints), had = labelsNow(), c = new Map();
     let n = 0, all = 0;
@@ -613,7 +615,7 @@ function takeBetter() {
   syncNews();
   toast("换成新分的了，还没保存。不满意按 Ctrl+Z 就回到原来的", "ok");
 }
-function leaveBetter() { setSeen(`cut${SL.CUT_VERSION}:${S.id}`); S.better = null; syncNews(); }
+function leaveBetter() { setSeen(`cut${SL.cutVersion()}:${S.id}`); S.better = null; syncNews(); }
 
 const unsureKey = u => `ok:${S.id}:${u.text}:${Math.min(...u.px)}:${u.px.length}`;
 /** places in the cut that look wrong, without the ones he said are right (while the brush is down: as before the stroke) */
@@ -1479,7 +1481,7 @@ function slicePanel() {
     title.textContent = `动起来看：${S.data.actions.find(a => a.id === S.act)?.name || ""}`;
     if (S.live) return;   // building the skeleton for every brush step would make the brush lag
     restLine(same);
-    const rep = cutNow().report || {}, places = unsureNow(), texts = new Set((rep.unsure || []).map(u => u.text)), other = (rep.warnings || []).filter(x => !texts.has(x));
+    const rep = cutNow().report || {}, places = unsureNow(), texts = new Set((rep.unsure || []).map(u => u.text)), other = [S.data.slice?.own ? null : SL.cutNote(), ...(rep.warnings || [])].filter(x => x && !texts.has(x));
     const key = [...other, ...places.map(unsureKey)].join("|");
     if (warn.dataset.key === key) return;
     warn.dataset.key = key;
@@ -1717,7 +1719,7 @@ function handsFollow(had, lab) {
     if (!now || near(before, now)) continue;
     S.found ||= SL.guessJoints(S.stand);
     // (an older automatic cut: its joints are the program's too as long as they are the saved ones)
-    if (near(J[id], before) || near(J[id], S.found[id]) || ((sl?.v || 1) < SL.CUT_VERSION && !sl?.own && near(J[id], sl?.joints?.[id]))) J[id] = now;
+    if (near(J[id], before) || near(J[id], S.found[id]) || ((sl?.v || 1) < SL.cutVersion() && !sl?.own && near(J[id], sl?.joints?.[id]))) J[id] = now;
   }
 }
 

@@ -1,11 +1,12 @@
 // node pixel/test/slice.test.mjs — standing picture → rig without AI (shared/slice.js), on made-up figures whose parts are known
-import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf } from "../shared/slice.js";
+import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf, ready } from "../shared/slice.js";
 import { PART_IDS } from "../shared/parts.js";
 import { frameFromRegion } from "../shared/character.js";
 import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation, handFor, bakeAnimation } from "../shared/rig.js";
 import { oldAnimationFor } from "../shared/rig-old.js";
 import { standingPicture } from "./parts-figure.mjs";
 import { chibi, side, soldiers } from "./slice-figures.mjs";
+await ready();
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };

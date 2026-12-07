@@ -408,11 +408,12 @@ function sliceStand(ctx, id, dir, b) {
   const labels = given ? S.cleanLabels(stand, given, joints) : S.guessLabels(stand, joints);
   const { rig, report } = S.rigFromLabels(stand, labels, joints);
   if (!rig) throw fail(422, report.warnings[0] || "站立图切不开");
+  if (!given && S.cutNote()) report.warnings.unshift(S.cutNote());
   // which automatic cut it is, and is there anything of his in it (own: pixels painted, joints moved)? A cut that only comes back
   // as it was keeps what is known about it
   const old = readRig(dir), had = loadSlice(dir, old, stand), found = S.guessJoints(stand), same = a => a.every((v, i) => v === labels[i]);
   const at = J => S.SLICE_JOINTS.every(({ id: k }) => (!J?.[k] && !joints[k]) || (J?.[k] && joints[k] && Math.hypot(J[k].x - joints[k].x, J[k].y - joints[k].y) < 0.01));
-  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: S.CUT_VERSION, own: !at(found) || (Boolean(given) && !same(S.guessLabels(stand, found))) };
+  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: S.cutVersion(), own: !at(found) || (Boolean(given) && !same(S.guessLabels(stand, found))) };
   replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept } });
   return { ...rigView(ctx, id), report };
 }
@@ -521,6 +522,7 @@ export async function handleRigApi(req, res, url, ctx) {
   const asset = store.readAsset(id);
   if (!asset) { sendJson(res, 404, { ok: false, error: "找不到这个素材" }); return true; }
   const dir = store.assetDir(id);
+  if (sub === "slice" || readRig(dir)?.slice) await S.ready();   // (the net is only loaded when there is a cut to make or to show)
 
   if (!sub && method === "GET") { sendJson(res, 200, rigView(ctx, id)); return true; }
 

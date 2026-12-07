@@ -806,6 +806,9 @@ function offGround(rig, pose, ids = ["cape", "skirt"]) {
   return pose;
 }
 
+/** whatever else is still below the ground lifts the whole figure (a pose that isn't stays exactly as it is) */
+const notUnder = (rig, pose) => { const up = groundPose(rig, pose); return up.y < num(pose.y) ? up : pose; };
+
 /** the near arm carrying a weapon: elbow bent, the fist in front of the belly, so the blade doesn't cover the face */
 const GUARD = { fu: 88, fl: 38 };
 const carry = (lift, by = 0) => ({ arm_front_upper: liftDir(GUARD.fu + by, lift), arm_front_lower: liftDir(GUARD.fl, lift) });
@@ -915,7 +918,7 @@ function swingCut(rig, opts) {
       pose = putFoot(rig, pose, "back", foot(k.far));
       return putFoot(rig, pose, "front", foot(k.near));
     }), robe ? ["cape"] : undefined);
-    return held || robe ? robeUp(rig, held ? carryHeld(rig, pose, held, null, 0, blade && !asDrawn ? k.wp - held.dir : 0) : pose) : pose;
+    return notUnder(rig, held || robe ? robeUp(rig, held ? carryHeld(rig, pose, held, null, 0, blade && !asDrawn ? k.wp - held.dir : 0) : pose) : pose);
   });
   return { id: "swing", fps: 14, loop: false, frames };
 }
@@ -948,6 +951,12 @@ function lieDown(rig, pose, legs, more = p => p) {
   const g = gap(pose, ["torso"]);
   if (g === null) return groundPose(rig, pose);
   pose = { ...pose, y: num(pose.y) + g - px(1) };
+  // a wide hat behind the head: the head lies on it, turned up as little as brings its edge to the line
+  for (let t = 0, h = pose; t <= 55; t += 5) {
+    h = t ? { ...pose, rot: { ...pose.rot, head: normAngle(num(pose.rot && pose.rot.head) + t) } } : pose;
+    if ((gap(h, ["head"]) ?? 0) >= -px(7) - 1) { pose = h; break; }
+    if (t === 55) pose = { ...pose, rot: { ...pose.rot, head: normAngle(num(pose.rot && pose.rot.head) + 45) } };
+  }
   for (const [id, ids, up, down] of [["head", ["head"], 7, 4], ["arm_front_upper", ["arm_front_upper", "arm_front_lower"], 8, 2]]) {
     const v = gap(pose, ids);
     if (v !== null) pose = move(pose, id, "torso", clamp(v, up, down));
@@ -1009,7 +1018,7 @@ function deathCut(rig) {
       }
     });
     if (f.f || !rest.has("leg_front_lower")) return f.lie ? lieDown(rig, tuckCape(rig, build), f.lie > 1) : tuckCape(rig, build);
-    return offGround(rig, putFoot(rig, putFoot(rig, build(0), "back", foot(f.far)), "front", foot(f.near)));
+    return notUnder(rig, offGround(rig, putFoot(rig, putFoot(rig, build(0), "back", foot(f.far)), "front", foot(f.near))));   // (short legs: the knee)
   });
   return { id: "death", fps: 10, loop: false, frames };
 }

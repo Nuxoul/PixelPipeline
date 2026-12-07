@@ -293,10 +293,10 @@ try {
     const prev = () => json(hero, "char/rig/rig.prev.json");
     check(prev().sheet.raw === was && prev().parts.every(p => has(hero, p.file)), "原来的骨骼留在 rig.prev.json");
     // corrected by hand and saved again
-    check(r.body.slice.v === 2 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
+    check(r.body.slice.v === 3 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
     r = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] });
     check(r.body.slice.own === false, "原样存一遍：还是没动过");
-    const mine = [...lab], at = mine.indexOf(6), j = { ...r.body.slice.joints, hip_back: null, knee_back: null, hand_front: { x: 10.5, y: 20.5 } };
+    const mine = [...lab].map(x => (x === 4 || x === 5 ? x + 3 : x)), at = mine.indexOf(6), j = { ...r.body.slice.joints, hip_back: null, knee_back: null, hand_front: { x: 10.5, y: 20.5 } };
     mine[at] = 9;
     r = await call("POST", `${rigApi}/slice`, { joints: j, labels: mine });
     v = await view();

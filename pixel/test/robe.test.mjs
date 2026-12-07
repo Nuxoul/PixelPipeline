@@ -1,10 +1,11 @@
 // node pixel/test/robe.test.mjs — figures in long robes and figures that hold something in the picture itself (shared/slice.js,
 // shared/rig.js), and: no template may ever fail, whatever parts are missing
-import { SLICE_PARTS, guessJoints, guessLabels, rigFromLabels } from "../shared/slice.js";
+import { SLICE_PARTS, guessJoints, guessLabels, rigFromLabels, ready } from "../shared/slice.js";
 import { STANDARD_PARTS, renderPose, restInfo, animationFor, posePlacements, canvasForAnimation, bakeAnimation, isCut, isRobe, groundPose } from "../shared/rig.js";
 import { oldAnimationFor } from "../shared/rig-old.js";
 import { cleanPose } from "../lib/rig-routes.mjs";
 import { chibi, side, mage, gown, guard, fencer } from "./slice-figures.mjs";
+await ready();
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };
