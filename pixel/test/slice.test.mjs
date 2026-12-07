@@ -1,11 +1,11 @@
 // node pixel/test/slice.test.mjs — standing picture → rig without AI (shared/slice.js), on made-up figures whose parts are known
-import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels } from "../shared/slice.js";
+import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf } from "../shared/slice.js";
 import { PART_IDS } from "../shared/parts.js";
 import { frameFromRegion } from "../shared/character.js";
 import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation, handFor, bakeAnimation } from "../shared/rig.js";
 import { oldAnimationFor } from "../shared/rig-old.js";
 import { standingPicture } from "./parts-figure.mjs";
-import { chibi, side } from "./slice-figures.mjs";
+import { chibi, side, soldiers } from "./slice-figures.mjs";
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };
@@ -67,7 +67,7 @@ for (const [name, g, want, least] of [
 }
 
 /** how the templates move: what makes a walk slide, a blow flip over, breathing hop */
-function motion(name, rig, H) {
+function motion(name, rig, H, up = 2) {
   const by = restInfo(rig).by, n = (a, b) => Math.round((b - a) * 100) / 100;
   /** the sole of a lower leg: first and last column of its two lowest rows, pixels above the line */
   const sole = (pose, side) => {
@@ -111,7 +111,7 @@ function motion(name, rig, H) {
   // lying: the whole length rests on the ground, not one arm or the cape that holds the rest up
   const rests = bakeAnimation(rig, de).frames.slice(-2).map(({ all: q }) => { let n = 0, on = 0; for (let x = 0; x < q.w; x++) for (let y = q.h - 1; y >= 0; y--) if (q.rgba[(y * q.w + x) * 4 + 3] >= 128) { n++; if (q.by - y <= 3) on++; break; } return on / n; });
   const high = de.frames.slice(-2).map(p => { const m = posePlacements(rig, p).map, by = restInfo(rig).by; return Math.max(...["torso", "head", "leg_front_lower"].map(k => m.get(k)).filter(v => v && v.spr.w).map(v => by - (v.y + v.spr.h - 1))); });
-  check(rests.every(v => v >= 0.7) && high.every(v => v <= 2), `${name}：躺下以后整个人贴着地（${rests.map(v => Math.round(v * 100) + "%").join(" ")}，头 / 身体 / 近侧腿最多离地 ${Math.max(...high)} 像素）`);
+  check(rests.every(v => v >= 0.7) && high.every(v => v <= up), `${name}：躺下以后整个人贴着地（${rests.map(v => Math.round(v * 100) + "%").join(" ")}，头 / 身体 / 近侧腿最多离地 ${Math.max(...high)} 像素）`);
 
   // the legs are never pulled out of the hips
   const pull = Math.max(...[...w, ...sw, ...de.frames].flatMap(p => Object.entries(p.shift || {}).filter(([k]) => /^leg_/.test(k)).map(([, s]) => Math.hypot(s.x, s.y))));
@@ -164,7 +164,10 @@ for (const [name, f] of [["大头短腿", chibi.f], ["正侧面", side.f], ["没
   motion(name, rig, f.h);
   if (name === "大头短腿") {
     // rig-old.js must go on giving the numbers of version 1, or files saved then count as changed by hand
-    const v1 = ["walk", "idle", "swing", "death"].map(k => oldAnimationFor(rig, k, { weapon: { aim: -45, reach: 33 } }).frames.map(p => [p.x, p.y, p.rot, p.shift || 0, p.weaponBehind || 0]));
+    // (joints and parts as given: what the guess finds may get better)
+    const J1 = { neck: [22.5, 23.5], waist: [25.5, 38.5], shoulder_front: [16.5, 28.5], elbow_front: [14.5, 33.5], hand_front: [14.5, 43.5], shoulder_back: [33.5, 30.5], elbow_back: [33.5, 35.5], hand_back: [34.5, 40.5], hip_front: [23.5, 41.5], knee_front: [18.5, 54.5], hip_back: [26.5, 41.5], knee_back: [31.5, 54.5], cape: [19.5, 26.5] };
+    for (const k of Object.keys(J1)) J1[k] = { x: J1[k][0], y: J1[k][1] };
+    const old1 = rigFromLabels(f, chibi.truth, J1).rig, v1 = ["walk", "idle", "swing", "death"].map(k => oldAnimationFor(old1, k, { weapon: { aim: -45, reach: 33 } }).frames.map(p => [p.x, p.y, p.rot, p.shift || 0, p.weaponBehind || 0]));
     const sum = hash([...JSON.stringify(v1, (k, v) => (typeof v === "number" ? Math.round(v * 100) / 100 + 0 : v))].map(c => c.charCodeAt(0)));
     check(sum === V1_SUM, `老模板的数字没变（${sum}）`);
     const turns = animationFor(rig, "walk").frames.concat(animationFor(rig, "swing").frames).map(p => Math.round(posePlacements(rig, p).map.get("head").angle));
@@ -173,6 +176,41 @@ for (const [name, f] of [["大头短腿", chibi.f], ["正侧面", side.f], ["没
 }
 
 check(/描边/.test(rigFromLabels(flat, guessLabels(flat, guessJoints(flat)), guessJoints(flat)).report.warnings.join()) && !rigFromLabels(chibi.f, chibi.truth, guessJoints(chibi.f)).report.warnings.length, "没有描边的图：提醒自己看一下；有描边的不啰嗦");
+
+// ─── hands, bracers, kilts: the same soldier in many clothes ───
+const ink = (f, i) => f.rgba[i * 4] === 34 && f.rgba[i * 4 + 1] === 26 && f.rgba[i * 4 + 2] === 32;
+const share = (g, lab, id) => { let a = 0, b = 0; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L[id] && !ink(g.f, i)) { b++; if (lab[i] === L[id]) a++; } return b ? a / b : 1; };
+for (const [name, g] of soldiers) {
+  const { f } = g, J = guessJoints(f), t = performance.now(), lab = guessLabels(f, J), ms = performance.now() - t, w = checkCut(f, lab, J);
+  const parts = ["arm_front_lower", "arm_back_lower", "skirt", "cape", "torso", "leg_front_lower", "leg_back_lower"].map(id => [id, share(g, lab, id)]).filter(e => e[1] < 0.9);
+  // the near hand is the lower end of the forearm
+  let y1 = 0; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L.arm_front_lower) y1 = Math.max(y1, Math.floor(i / f.w));
+  const px = []; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L.arm_front_lower && !ink(f, i) && Math.floor(i / f.w) > y1 - 0.1 * f.h) px.push(i);
+  const hx = px.reduce((s, i) => s + i % f.w + 0.5, 0) / px.length, hy = px.reduce((s, i) => s + Math.floor(i / f.w) + 0.5, 0) / px.length, off = Math.hypot(J.hand_front.x - hx, J.hand_front.y - hy) / f.h;
+  check(!parts.length && px.every(i => lab[i] === L.arm_front_lower) && off < 0.05, `${name}：手归前臂、战裙是一整块、握点在手里（差身高的 ${Math.round(off * 100)}%）${parts.map(e => ` ${e[0]} ${Math.round(e[1] * 100)}%`).join("")}`);
+  check(!w.length && ms < 300, `${name}：分对了就不啰嗦（${ms.toFixed(0)} 毫秒）${w.map(u => u.text).join("；")}`);
+}
+{
+  const [, g] = soldiers[0], { f } = g, J = guessJoints(f), lab = guessLabels(f, J), { rig, report } = rigFromLabels(f, lab, J);
+  check(restDiff(rig, f) === 0 && !report.warnings.length && ["leg_front_upper", "leg_back_upper"].every(id => rig.parts.some(p => p.id === id)), `战裙盖住大腿：站着一模一样，裙子下面补了大腿`);
+  motion("战裙", rig, f.h, 3);   // (the plume under the head lifts him one pixel more)
+  // blown up like a screenshot: the same cut
+  const k = 3, big = { w: f.w * k, h: f.h * k, rgba: new Uint8ClampedArray(f.w * f.h * k * k * 4) };
+  for (let i = 0; i < big.w * big.h; i++) { const s = Math.floor(Math.floor(i / big.w) / k) * f.w + Math.floor(i % big.w / k); big.rgba.set(f.rgba.subarray(s * 4, s * 4 + 4), i * 4); }
+  const lb = guessLabels(big, guessJoints(big));
+  check(lb.every((v, i) => v === lab[Math.floor(Math.floor(i / big.w) / k) * f.w + Math.floor(i % big.w / k)]), "放大 3 倍的图：分得一样");
+
+  // the hand painted to the thigh: it is named, one click brings it back with its outline, the joint follows
+  const hand = []; for (let i = 0; i < lab.length; i++) if (lab[i] === L.arm_front_lower && Math.hypot(i % f.w + 0.5 + g.x0 - 19, Math.floor(i / f.w) + 0.5 + g.y0 - 52) <= 3.8) hand.push(i);
+  const wrong = lab.slice(); for (const i of hand) wrong[i] = L.leg_front_upper;
+  const told = rigFromLabels(f, wrong, J).report, skin = hand.filter(i => !ink(f, i));
+  check(told.unsure.length === 1 && /近侧的手/.test(told.warnings.join()) && skin.every(i => told.unsure[0].px.includes(i)), `手分错了会说出来，并指出是哪些像素（${told.warnings.join("；")}）`);
+  const at = skin[Math.floor(skin.length / 2)], piece = pieceAt(f, wrong, at, L.arm_front_lower), fixed = wrong.slice(); for (const i of piece) fixed[i] = L.arm_front_lower;
+  const left = hand.filter(i => fixed[i] !== L.arm_front_lower).length, extra = piece.filter(i => g.truth[i] !== L.arm_front_lower).length;
+  check(left === 0 && extra <= 2, `填充点一下：整只手连描边都换过来（${piece.length} 个像素，漏 ${left}，多 ${extra}）`);
+  const h0 = handOf(f, wrong, J, "front"), h1 = handOf(f, fixed, J, "front");
+  check(Math.hypot(h1.x - J.hand_front.x, h1.y - J.hand_front.y) < 1.6 && h1.y - h0.y > 0.04 * f.h, `手的关节跟着前臂的末端走（${h0.y} → ${h1.y}）`);
+}
 
 // ─── painted by hand ───
 {

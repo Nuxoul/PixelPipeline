@@ -79,3 +79,35 @@ const legs = [
 export const guard = figure(70, 75, [["held", WOOD, bar(49, 6, 47, 64, 1.7)], ["arm_back_lower", SKIN, bar(40, 33, 47.5, 34, 3.2)], ...legs, ["arm_front_lower", PALE, bar(19, 38, 19, 44, 4)], ["arm_front_upper", GOLD, ball(21, 29, 6, 5)]]);
 /** two legs, a sword in the far hand, pointing forward and up */
 export const fencer = figure(80, 75, [["held", STEEL, bar(49, 35, 70, 14, 2.2)], ["arm_back_lower", SKIN, bar(40, 37, 48, 36, 3.4)], ...legs, ["arm_front_lower", PALE, bar(19, 38, 19, 44, 4)], ["arm_front_upper", GOLD, ball(21, 29, 6, 5)]]);
+
+// ── bare hands, bracers, kilts ──
+const CLOTH = [176, 40, 36], LEATHER = [133, 88, 56], STEELD = [120, 112, 124], TRIM = [226, 178, 92], DARKSKIN = [112, 72, 52], TANLEATHER = [236, 184, 142], EYE = [248, 246, 240];
+/**
+ * A soldier: plumed helmet with an open face, pauldron, upper arm in cloth, bracer, hand, belt, knee-long kilt over both legs, cape.
+ * o: cloth, kilt, cape, skin, glove (colour of the hands when not bare), bracer, boots, arm (bare forearm), helm (closed), far (a far arm)
+ */
+export const soldier = (o = {}) => {
+  const c = { cloth: CLOTH, kilt: CLOTH, cape: NAVY, skin: SKIN, bracer: STEELD, boots: LEATHER, ...o }, hand = c.glove || c.skin, k = c.k || 1, s = f => (x, y) => f(x / k, y / k);
+  const r = figure(Math.round(50 * k), Math.round(72 * k), [
+    ...(c.cape ? [["cape", c.cape, (x, y) => y > 28 && y < 62 && x > 15 - (y - 28) * 0.28 && x < 20]] : []),
+    ["arm_back_lower", c.bracer, bar(37, 41, 38, 46, 2.8)], ["arm_back_lower", hand, ball(38.5, 50, 3.4)], ["arm_back_upper", STEELD, bar(34.5, 31, 36.5, 38, 2.8)],
+    ["leg_back_lower", c.boots, any(bar(31, 58, 31, 66, 3), box(28, 64, 38, 69))], ["leg_front_lower", c.boots, any(bar(20, 58, 20, 66, 3), box(17, 64, 26, 69))],
+    ["torso", STEEL, (x, y) => y > 26 && y < 45 && x > 17 && x < 34],
+    ["skirt", c.kilt, (x, y) => y > 43.5 && y < 59 && x > 18 - (y - 43) * 0.12 && x < 33 + (y - 43) * 0.12],
+    ["torso", LEATHER, (x, y) => y > 41 && y < 46 && x > 17 && x < 34],
+    ["head", CLOTH, ball(22, 10, 13, 8)], ["head", STEELD, ball(27, 15, 9, 11)], ["head", c.helm ? STEELD : c.skin, (x, y) => ball(31, 20, 5.5, 5.5)(x, y)],
+    ["arm_front_lower", c.arm ? c.skin : c.bracer, bar(18, 41, 18.5, 47, 3.2)], ["arm_front_lower", hand, ball(19, 52, 3.8)],
+    ["arm_front_upper", c.cloth, bar(19, 33, 18, 38, 3.2)], ["arm_front_upper", TRIM, ball(19.5, 30, 6, 4)]
+  ].map(([id, col, f]) => [id, col, s(f)]));
+  if (!c.helm) for (const [x, y] of [[32, 19], [32, 20]]) r.f.rgba.set([...EYE, 255], ((Math.floor(y * k) - r.y0) * r.f.w + Math.floor(x * k) - r.x0) * 4);
+  return r;
+};
+/** [name, figure, where the near hand is, where the far hand is] */
+export const soldiers = [
+  ["露着手、护腕、到膝盖的战裙", soldier()],
+  ["皮手套", soldier({ glove: LEATHER })], ["铁手套", soldier({ glove: STEELD })],
+  ["深色皮肤", soldier({ skin: DARKSKIN })], ["和皮肤一个颜色的皮靴、护腕", soldier({ boots: TANLEATHER, bracer: TANLEATHER })],
+  ["没有披风", soldier({ cape: null })], ["光着前臂", soldier({ arm: true })], ["全脸头盔", soldier({ helm: true })], ["全脸头盔、皮手套", soldier({ helm: true, glove: LEATHER })],
+  ["绿衣服、紫披风", soldier({ cloth: [60, 130, 70], kilt: [60, 130, 70], cape: [110, 60, 120] })], ["灰战裙", soldier({ kilt: [150, 146, 140] })],
+  ["画得大一点", soldier({ k: 1.6 })], ["画得小一点", soldier({ k: 0.72 })]
+];

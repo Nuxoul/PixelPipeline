@@ -293,12 +293,16 @@ try {
     const prev = () => json(hero, "char/rig/rig.prev.json");
     check(prev().sheet.raw === was && prev().parts.every(p => has(hero, p.file)), "原来的骨骼留在 rig.prev.json");
     // corrected by hand and saved again
+    check(r.body.slice.v === 2 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
+    r = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] });
+    check(r.body.slice.own === false, "原样存一遍：还是没动过");
     const mine = [...lab], at = mine.indexOf(6), j = { ...r.body.slice.joints, hip_back: null, knee_back: null, hand_front: { x: 10.5, y: 20.5 } };
     mine[at] = 9;
     r = await call("POST", `${rigApi}/slice`, { joints: j, labels: mine });
     v = await view();
     check(r.status === 200 && Buffer.from(v.slice.labels, "base64")[at] === 9 && v.slice.joints.hip_back === null && v.slice.joints.hand_front.x === 10.5 && !v.rig.parts.some(p => p.id === "leg_back_upper"), "改过的划分和关节点：存下来，读回来一样");
     check(prev().sheet.raw === was, "再切一次：更早的那副骨骼还留着，没被盖掉");
+    check(v.slice.own === true, "涂过、挪过关节：记下是他改的");
     r = await call("POST", `${rigApi}/slice`, { joints: j, labels: Buffer.from(mine).toString("base64") });
     check(r.status === 200 && r.body.slice.labels === v.slice.labels, "划分也能用 base64 给");
     const keep0 = bytes(hero, "char/rig/rig.json") + bytes(hero, "char/rig/labels.png");

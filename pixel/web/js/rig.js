@@ -458,10 +458,10 @@ async function loadDoc() {
   // (not when he holds something in the picture already)
   if (!doc.weapon && !rig.parts.some(p => p.id === "held") && !Object.keys(rig.anims || {}).length && s.data.weapons.some(w => w.id === known)) doc.weapon = known;
   Object.assign(s, {
-    doc, undo: [], redo: [], live: null, cuts: new Map(), lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, broken: new Map(), pictures: new Map(), derived: new Map(), base: rig,
+    doc, undo: [], redo: [], live: null, cuts: new Map(), found: null, lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, broken: new Map(), pictures: new Map(), derived: new Map(), base: rig,
     mode: s.keep?.mode || "pose", act: s.keep?.act && s.data.actions.some(a => a.id === s.keep.act) ? s.keep.act : s.data.actions[0]?.id,
     frame: 0, sel: "arm_front_upper", hover: null, hidden: new Set(), playing: false, legsStay: true, test: 0,
-    tool: "brush", brush: 1, fillBy: "part", prevOn: true, prevShown: -1, prevDirty: true, prevFrames: null,
+    tool: "brush", brush: 1, fillBy: "piece", better: null, prevOn: true, prevShown: -1, prevDirty: true, prevFrames: null,
     view: { z: 6, ox: 0, oy: 0, auto: true },
     opt: { layer: "all", left: false, onion: false, weapon: true, joints: true, ref: true, ghost: 100, tintOn: true, tint: 50, ...JSON.parse(localStorage.getItem(VIEW_LS) || "{}") }
   });
@@ -478,6 +478,7 @@ async function loadDoc() {
   for (const [k, a] of Object.entries(rig.anims || {})) if (!doc.anims[k]) s.otherAnims = { ...(s.otherAnims || {}), [k]: a };
   s.standAt = doc.slice ? { x: 0, y: 0, canvas: rgbaToCanvas(s.stand.rgba, s.stand.w, s.stand.h) } : alignStand();
   s.saved = docKey();
+  s.better = betterCut();
 }
 
 /**
@@ -579,6 +580,47 @@ function sameAsSaved() {
     }
     return true;
   });
+}
+
+// ── is there a better automatic cut / places to look at ──
+
+const SEEN_LS = "pp.rig.seen", seenList = () => { try { return JSON.parse(localStorage.getItem(SEEN_LS)) || []; } catch { return []; } };
+const setSeen = k => localStorage.setItem(SEEN_LS, JSON.stringify([...seenList().filter(x => x !== k), k].slice(-200)));
+
+/**
+ * His saved cut never changes by itself. When it is an older automatic one he hasn't painted on, and the program would cut the
+ * figure differently now, he is told (a cut from before that was written down: only when places in it look wrong that don't in
+ * the new one). → { joints, labels, n: pixels that differ, parts: names } or null
+ */
+function betterCut() {
+  const s = S, sl = s.data.slice;
+  if (!s.doc.slice || !sl || (sl.v || 1) >= SL.CUT_VERSION || sl.own || seenList().includes(`cut${SL.CUT_VERSION}:${s.id}`)) return null;
+  try {
+    const joints = SL.guessJoints(s.stand), lab = SL.guessLabels(s.stand, joints), had = labelsNow(), c = new Map();
+    let n = 0, all = 0;
+    for (let i = 0; i < lab.length; i++) { if (lab[i]) all++; if (lab[i] !== had[i]) { n++; c.set(lab[i], (c.get(lab[i]) || 0) + 1); } }
+    if (n < Math.max(8, 0.015 * all)) return null;
+    if (sl.own !== false && SL.checkCut(s.stand, had, s.doc.slice.joints).length <= SL.checkCut(s.stand, lab, joints).length) return null;
+    return { joints, labels: packLabels(lab), n, parts: [...c].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => SL.SLICE_PARTS[v - 1].name) };
+  } catch (err) { console.error(err); return null; }
+}
+function takeBetter() {
+  const b = S.better;
+  if (!b) return;
+  S.better = null;
+  if (S.mode !== "slice") setMode("slice");
+  edit(d => { d.slice = { joints: clone(b.joints), labels: b.labels }; });
+  syncNews();
+  toast("换成新分的了，还没保存。不满意按 Ctrl+Z 就回到原来的", "ok");
+}
+function leaveBetter() { setSeen(`cut${SL.CUT_VERSION}:${S.id}`); S.better = null; syncNews(); }
+
+const unsureKey = u => `ok:${S.id}:${u.text}:${Math.min(...u.px)}:${u.px.length}`;
+/** places in the cut that look wrong, without the ones he said are right (while the brush is down: as before the stroke) */
+function unsureNow() {
+  if (!S.doc.slice) return [];
+  const all = (S.live ? S.lastCut : cutNow())?.report?.unsure || [], seen = all.length ? seenList() : [];
+  return all.filter(u => !seen.includes(unsureKey(u)));
 }
 
 const countsNow = () => { const n = new Array(SL.SLICE_PARTS.length + 1).fill(0); for (const v of labelsNow()) n[v]++; return n; };
@@ -1098,13 +1140,20 @@ const actionNames = ids => ids.map(k => `「${S.data.actions.find(a => a.id === 
 /** a line over the editor: the templates move differently now / what is baked is older than the skeleton */
 function syncNews() {
   if (!U) return;
-  const { fresh, mine, stale } = S.news, bad = S.data.actions.filter(a => S.broken.has(S.doc.anims[a.id]?.template) && !S.doc.anims[a.id].frames).map(a => a.id), show = fresh.length || mine.length || stale.length || bad.length;
+  const { fresh, mine, stale } = S.news, bad = S.data.actions.filter(a => S.broken.has(S.doc.anims[a.id]?.template) && !S.doc.anims[a.id].frames).map(a => a.id), show = fresh.length || mine.length || stale.length || bad.length || S.better;
   U.news.classList.toggle("hidden", !show);
   if (!show) { U.news.replaceChildren(); return; }
   const btn = (act, cls, text, onclick) => h("button", { class: `btn sm ${cls}`, "data-act": act, onclick }, text);
   if (bad.length) {
     U.news.replaceChildren(h("div", { class: "callout warn rig-notice", "data-notice": "broken" }, icon("warn", 15),
       h("span", { class: "grow" }, h("b", {}, `${actionNames(bad)}的动作模板在这个人物上出错了`), "，先用站着的样子代替。别的都能照常用；可以自己摆姿势，或者到「分部件」里看看是不是哪块分错了。")));
+    return;
+  }
+  // (first this one: it changes the parts, and with them everything the others are about)
+  if (S.better) {
+    U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": "better-cut" }, icon("info", 15),
+      h("span", { class: "grow" }, h("b", {}, "自动分部件比以前准了。"), `这个人物是以前分的，没有动它；重新分的话有 ${S.better.n} 个像素不一样（${S.better.parts.join("、")}）。`),
+      btn("better-go", "primary", "换成新分的", takeBetter), btn("better-no", "ghost", "不用", leaveBetter)));
     return;
   }
   U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": fresh.length || mine.length ? "templates" : "stale" }, icon("info", 15),
@@ -1230,6 +1279,7 @@ function syncTop() {
   U.state.textContent = S.saving ? "正在保存…" : d ? "● 有改动没保存" : "已保存";
   U.saveBtn.disabled = Boolean(S.saving);
   U.saveBtn.classList.toggle("is-dirty", d);
+  if (S.doc.slice && !S.live) { const b = U.modeSeg.el.querySelector('[data-seg="mode:slice"]'), n = unsureNow().length; b.classList.toggle("has-unsure", n > 0); b.title = n ? `有 ${n} 处可能分错了，点进去看看` : "站立图上哪块像素归哪个部件，分错了涂一下"; }
   const a = S.doc.anims[S.act];
   for (const b of U.tabs.children) {
     b.classList.toggle("on", b.dataset.action === S.act);
@@ -1419,7 +1469,7 @@ function slicePanel() {
   const chip = h("div", { class: "rig-chip" });
   U.syncs.push(() => chip.replaceChildren(h("i", { style: { background: sliceColor(S.sel) } }), S.tool === "pick" ? "点图上的一块，就选中它的部件" : S.tool === "joint" ? h("span", {}, "关节：", h("b", {}, S.jointSel === "grip" ? "握点（拿武器的手）" : S.jointSel ? `${partName(S.jointSel)} · ${jointName(S.jointSel)}` : "点一个圆点")) : h("span", {}, "涂成：", h("b", {}, partName(S.sel)))));
   const size = segmented([[1, "1"], [2, "2"], [3, "3"]], () => S.brush, v => { S.brush = v; requestDraw(); }, "brush");
-  const by = segmented([["part", "同一个部件", "连着的、现在归同一个部件的像素"], ["color", "同一种颜色", "连着的、颜色一样的像素"]], () => S.fillBy, v => { S.fillBy = v; requestDraw(); }, "fill");
+  const by = segmented([["piece", "一整块", "描边围着的一整块，连它的描边：点一下手，整只手就换过来"], ["part", "同一个部件", "连着的、现在归同一个部件的像素"], ["color", "同一种颜色", "连着的、颜色一样的像素"]], () => S.fillBy, v => { S.fillBy = v; requestDraw(); }, "fill");
   U.syncs.push(size.sync);
   const opts = S.tool === "brush" ? h("div", { class: "rig-num" }, h("span", {}, "笔刷大小"), size.el, h("span", { class: "muted" }, "像素"))
     : S.tool === "fill" ? h("div", { class: "rig-num" }, h("span", {}, "换掉连着的"), by.el)
@@ -1429,10 +1479,15 @@ function slicePanel() {
     title.textContent = `动起来看：${S.data.actions.find(a => a.id === S.act)?.name || ""}`;
     if (S.live) return;   // building the skeleton for every brush step would make the brush lag
     restLine(same);
-    const w = cutNow().report?.warnings || [], key = w.join("|");
+    const rep = cutNow().report || {}, places = unsureNow(), texts = new Set((rep.unsure || []).map(u => u.text)), other = (rep.warnings || []).filter(x => !texts.has(x));
+    const key = [...other, ...places.map(unsureKey)].join("|");
     if (warn.dataset.key === key) return;
     warn.dataset.key = key;
-    warn.replaceChildren(...(w.length ? [h("div", { class: "callout warn rig-cut-warn" }, icon("warn", 13), h("div", {}, w.map(x => h("div", {}, x))))] : []));
+    warn.replaceChildren(...(other.length || places.length ? [h("div", { class: "callout warn rig-cut-warn" }, icon("warn", 13), h("div", {},
+      other.map(x => h("div", {}, x)),
+      places.map((u, i) => h("div", { class: "rig-unsure", "data-unsure": i, title: "图上黄色虚线圈着的就是这里", onmouseenter: () => { S.lookAt = unsureKey(u); requestDraw(); }, onmouseleave: () => { S.lookAt = null; requestDraw(); } },
+        h("span", { class: "grow" }, h("b", {}, `${i + 1} `), u.text), h("button", { class: "btn ghost xs", type: "button", "data-act": "unsure-ok", onclick: () => { setSeen(unsureKey(u)); S.lookAt = null; syncPanel(); syncTop(); requestDraw(); } }, "没错"))),
+      places.length ? h("div", { class: "muted xs" }, "左边选对部件，用「填充」点一下圈着的地方就改好了") : null))] : []));
   });
   return [
     h("div", { class: "rig-group" }, h("div", { class: "rig-panel-title" }, title, h("span", { class: "muted xs" }, "下面可以换动作")), U.preview),
@@ -1559,6 +1614,20 @@ function drawSlice(g, gy, k) {
   cellOutline(g, (x, y) => at(x, y) === v, all, "rgba(10, 12, 17, 0.85)", 4 * k);
   cellOutline(g, (x, y) => at(x, y) === v, all, COLORS.sel, 1.75 * k);
 
+  // places that look wrong: a yellow dashed line around them, with the number of the line on the right
+  const odd = unsureNow();
+  odd.forEach((u, n) => {
+    const set = new Set(u.px), inside = (x, y) => x >= 0 && y >= 0 && x < f.w && y < f.h && set.has(y * f.w + x), strong = S.lookAt === unsureKey(u);
+    cellOutline(g, inside, all, "rgba(10, 12, 17, 0.85)", 5 * k);
+    g.setLineDash([5 * k, 4 * k]);
+    cellOutline(g, inside, all, strong ? "#fff" : "#ffd43b", (strong ? 3.5 : 2.5) * k);
+    g.setLineDash([]);
+    const top = u.px.reduce((a, i) => Math.min(a, i)), q = toScreen(top % f.w, Math.floor(top / f.w)), r = 8 * k;
+    g.beginPath(); g.arc(q.x - r, q.y - r, r, 0, 7); g.fillStyle = "#ffd43b"; g.fill();
+    g.fillStyle = "#10131a"; g.font = `700 ${11 * k}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(n + 1), q.x - r, q.y - r + k); g.textAlign = "start";
+  });
+  g.canvas.dataset.unsure = odd.length;
+
   // joints: big while they can be dragged, else only small marks
   const pts = S.opt.joints || jt ? sliceJoints() : [];
   const dot = (p, r, fill, ring) => { const q = toScreen(p.x, p.y); g.beginPath(); g.arc(q.x, q.y, r * k, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = 1.5 * k; g.strokeStyle = ring; g.stroke(); };
@@ -1610,6 +1679,7 @@ const brushBox = w => { const n = S.brush, x0 = Math.round(w.x - n / 2), y0 = Ma
 function area(x, y) {
   const { w, h, rgba } = S.stand, lab = labelsNow(), i0 = y * w + x;
   if (!lab[i0]) return [];
+  if (S.fillBy === "piece") return SL.pieceAt(S.stand, lab, i0, SLICE_INFO.get(S.sel).v);
   const px = new Uint32Array(rgba.buffer, rgba.byteOffset, w * h), key = S.fillBy === "color" ? px : lab, want = key[i0];
   const seen = new Uint8Array(w * h), out = [i0];
   seen[i0] = 1;
@@ -1630,8 +1700,25 @@ function paint(cells, counts = countsNow()) {
     lab[i] = v;
     n++;
   }
-  if (n) S.doc.slice.labels = packLabels(lab);
+  if (n) { const had = labelsNow(); S.doc.slice.labels = packLabels(lab); handsFollow(had, lab); }
   return n;
+}
+
+/**
+ * The end of a forearm changed (its hand was painted to it, or taken away): the hand joint goes there too, unless he put that
+ * joint somewhere himself.
+ */
+function handsFollow(had, lab) {
+  const J = S.doc.slice.joints, near = (a, b) => a && b && Math.hypot(a.x - b.x, a.y - b.y) < 0.01, sl = S.data.slice;
+  for (const side of ["front", "back"]) {
+    const id = `hand_${side}`, v = SLICE_INFO.get(`arm_${side}_lower`).v;
+    if (!J[id] || near(J[id], J.held) || !lab.some((l, i) => l !== had[i] && (l === v || had[i] === v))) continue;
+    const before = SL.handOf(S.stand, had, J, side), now = SL.handOf(S.stand, lab, J, side);
+    if (!now || near(before, now)) continue;
+    S.found ||= SL.guessJoints(S.stand);
+    // (an older automatic cut: its joints are the program's too as long as they are the saved ones)
+    if (near(J[id], before) || near(J[id], S.found[id]) || ((sl?.v || 1) < SL.CUT_VERSION && !sl?.own && near(J[id], sl?.joints?.[id]))) J[id] = now;
+  }
 }
 
 /** pixels the brush covers on the way from a to b */
@@ -1677,7 +1764,7 @@ function sliceDown(e, p) {
   else if (S.tool === "fill") {
     if (!t.id) return false;
     S.drag = { kind: "none" };
-    if (t.id === S.sel && S.fillBy === "part") { toast(`这块已经是「${partName(t.id)}」了：先在左边选要变成哪个部件`); return true; }
+    if (t.id === S.sel && S.fillBy !== "color") { toast(`这块已经是「${partName(t.id)}」了：先在左边选要变成哪个部件`); return true; }
     edit(() => paint(area(t.x, t.y)));
   } else {
     S.prevFrames = framesOf();

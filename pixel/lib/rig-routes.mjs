@@ -1,7 +1,8 @@
 /**
  * 2D skeleton (rig) API (/api/rig/...). Format: shared/rig-spec.md; contract: docs/骨骼编辑器-接口约定.md.
  *   GET  /api/rig/<id>          { ok, rig: null | {...rig.json, parts: [{..., url}]}, stand, actions, weapons,
- *                               slice: null | { joints, labels: base64 of w · h bytes, w, h } }
+ *                               slice: null | { joints, labels: base64 of w · h bytes, w, h, v: which automatic cut (slice.js CUT_VERSION),
+ *                               own: did he paint on it (null = not known: saved before this was written down) } }
  *   PUT  /api/rig/<id>          body { rig: {..., parts: [{..., png?}]}, anims?, weapon? } → saves (a part's PNG is only
  *                               rewritten when `png` is given) → same shape as GET
  *   POST /api/rig/<id>/slice    body { joints?, labels?: [numbers] | base64 } → the rig cut from the standing picture (slice.js;
@@ -125,7 +126,7 @@ function loadSlice(dir, rig, stand = loadStand(dir)) {
   if (im.w !== stand.w || im.h !== stand.h) return null;
   const labels = new Uint8Array(im.w * im.h);
   for (let i = 0; i < labels.length; i++) labels[i] = im.rgba[i * 4];
-  return { joints: rig.slice.joints, labels: S.cleanLabels(stand, labels, rig.slice.joints), w: im.w, h: im.h };
+  return { joints: rig.slice.joints, labels: S.cleanLabels(stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null };
 }
 
 // ─── GET shape ─────────────────────────────────────────────────────────────────
@@ -352,7 +353,7 @@ function replaceRig(dir, next, old, { sheet = null, slice = null } = {}) {
     version: R.RIG_VERSION, view: "right", height: next.height, weaponZ: next.weaponZ ?? R.DEFAULT_WEAPON_Z,
     grip: next.grip || null, parts,
     anims: old?.anims || {}, weapon: old?.weapon ?? null,
-    sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG },
+    sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG, v: slice.v, own: slice.own },
     updatedAt: new Date().toISOString()
   };
   writeJson(path.join(dir, RIG_JSON), rig);
@@ -407,7 +408,12 @@ function sliceStand(ctx, id, dir, b) {
   const labels = given ? S.cleanLabels(stand, given, joints) : S.guessLabels(stand, joints);
   const { rig, report } = S.rigFromLabels(stand, labels, joints);
   if (!rig) throw fail(422, report.warnings[0] || "站立图切不开");
-  replaceRig(dir, rig, readRig(dir), { slice: { joints, labels, w: stand.w, h: stand.h } });
+  // which automatic cut it is, and is there anything of his in it (own: pixels painted, joints moved)? A cut that only comes back
+  // as it was keeps what is known about it
+  const old = readRig(dir), had = loadSlice(dir, old, stand), found = S.guessJoints(stand), same = a => a.every((v, i) => v === labels[i]);
+  const at = J => S.SLICE_JOINTS.every(({ id: k }) => (!J?.[k] && !joints[k]) || (J?.[k] && joints[k] && Math.hypot(J[k].x - joints[k].x, J[k].y - joints[k].y) < 0.01));
+  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: S.CUT_VERSION, own: !at(found) || (Boolean(given) && !same(S.guessLabels(stand, found))) };
+  replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept } });
   return { ...rigView(ctx, id), report };
 }
 

@@ -192,7 +192,11 @@ main:has(.rig-editor) {
 .rig-chip { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-2); min-height: 20px; }
 .rig-chip > i { width: 16px; height: 16px; border-radius: 4px; flex: none; }
 .rig-chip b { color: var(--text); }
-.rig-cut-warn { padding: 6px 9px; max-height: 92px; overflow-y: auto; }
+.rig-cut-warn { padding: 6px 9px; max-height: 132px; overflow-y: auto; }
+.rig-unsure { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; }
+.rig-unsure:hover { color: var(--text); }
+.rig-unsure .btn { flex: none; }
+.rig-seg button.has-unsure::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: #ffd43b; vertical-align: middle; }
 .ok-text { color: var(--ok); }
 .warn-text { color: var(--warn); }
 
