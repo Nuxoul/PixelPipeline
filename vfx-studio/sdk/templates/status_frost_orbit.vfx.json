@@ -1,0 +1,60 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_status_frost_orbit",
+  "name": "寒霜光环",
+  "category": "status",
+  "subtype": "冰冻",
+  "elements": ["ice"],
+  "pipeline": "pixel",
+  "playback": { "mode": "loop", "frames": 24, "fps": 24 },
+  "anchor": { "type": "body", "offset": [0, 0], "scale": 1 },
+  "graph": {
+    "nodes": [
+      { "id": "n_el_1", "type": "element", "x": 60, "y": 100, "data": { "assetId": "ice" } },
+      { "id": "n_pal_1", "type": "palette", "x": 60, "y": 240, "data": { "assetId": "azure" } },
+      {
+        "id": "n_emit_ring",
+        "type": "emitter",
+        "x": 360,
+        "y": 60,
+        "bypass": false,
+        "data": {
+          "name": "寒霜底座光环",
+          "pattern": "orbit",
+          "count": 8,
+          "radius": 30,
+          "squash": 0.36,
+          "cycles": 1,
+          "size": 2.2,
+          "center": [64, 86],
+          "seed": 443
+        }
+      },
+      {
+        "id": "n_emit_crys",
+        "type": "emitter",
+        "x": 360,
+        "y": 460,
+        "bypass": false,
+        "data": {
+          "name": "浮游凝结冰晶",
+          "pattern": "frost",
+          "count": 10,
+          "radius": 24,
+          "squash": 0.72,
+          "cycles": 1,
+          "size": 2.6,
+          "center": [64, 66],
+          "seed": 449
+        }
+      }
+    ],
+    "wires": [
+      { "id": "w_1", "from": "n_pal_1", "to": "n_emit_ring", "port": "palette" },
+      { "id": "w_2", "from": "n_pal_1", "to": "n_emit_crys", "port": "palette" },
+      { "id": "w_3", "from": "n_el_1", "to": "n_emit_crys", "port": "element" }
+    ]
+  },
+  "stage": { "scene": "plains", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 0 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+}

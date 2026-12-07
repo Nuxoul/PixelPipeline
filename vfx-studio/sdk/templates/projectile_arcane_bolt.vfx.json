@@ -1,0 +1,48 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_proj_arcane_bolt",
+  "name": "奥术追踪弹",
+  "category": "projectile",
+  "subtype": "子弹",
+  "elements": ["arcane"],
+  "pipeline": "pixel",
+  "playback": { "mode": "travel", "frames": 22, "fps": 24 },
+  "anchor": { "type": "caster_to_target", "offset": [0, 0], "scale": 1 },
+  "graph": {
+    "nodes": [
+      { "id": "n_tr_1", "type": "trait", "x": 60, "y": 40, "data": { "assetId": "afterimage", "params": {} } },
+      { "id": "n_el_1", "type": "element", "x": 60, "y": 270, "data": { "assetId": "void" } },
+      { "id": "n_pal_1", "type": "palette", "x": 60, "y": 400, "data": { "assetId": "amethyst" } },
+      {
+        "id": "n_proj_1",
+        "type": "projectile",
+        "x": 360,
+        "y": 110,
+        "bypass": false,
+        "data": {
+          "name": "奥术追踪弹",
+          "shape": "bolt",
+          "path": "wave",
+          "easing": "easeOut",
+          "start": [18, 66],
+          "end": [100, 64],
+          "arcHeight": 0,
+          "waveAmp": 13,
+          "waveCycles": 2,
+          "frameStart": 1,
+          "frameEnd": 15,
+          "headRadius": 5.5,
+          "trailLen": 0.45,
+          "seed": 239
+        }
+      }
+    ],
+    "wires": [
+      { "id": "w_1", "from": "n_tr_1", "to": "n_proj_1", "port": "trait" },
+      { "id": "w_2", "from": "n_el_1", "to": "n_proj_1", "port": "element" },
+      { "id": "w_3", "from": "n_pal_1", "to": "n_proj_1", "port": "palette" }
+    ]
+  },
+  "stage": { "scene": "dungeon", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 15 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+}

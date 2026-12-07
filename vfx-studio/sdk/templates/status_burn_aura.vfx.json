@@ -1,0 +1,43 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_status_burn_aura",
+  "name": "灼烧状态",
+  "category": "status",
+  "subtype": "燃烧",
+  "elements": ["fire"],
+  "pipeline": "pixel",
+  "playback": { "mode": "loop", "frames": 24, "fps": 24 },
+  "anchor": { "type": "body", "offset": [0, 0], "scale": 1 },
+  "graph": {
+    "nodes": [
+      { "id": "n_tr_1", "type": "trait", "x": 60, "y": 40, "data": { "assetId": "fbm_erosion", "params": {} } },
+      { "id": "n_el_1", "type": "element", "x": 60, "y": 270, "data": { "assetId": "fire" } },
+      { "id": "n_pal_1", "type": "palette", "x": 60, "y": 400, "data": { "assetId": "crimson" } },
+      {
+        "id": "n_emit_burn",
+        "type": "emitter",
+        "x": 360,
+        "y": 110,
+        "bypass": false,
+        "data": {
+          "name": "升腾灼烧火星",
+          "pattern": "rise",
+          "count": 22,
+          "radius": 22,
+          "squash": 1.0,
+          "cycles": 1,
+          "size": 2.4,
+          "center": [64, 68],
+          "seed": 433
+        }
+      }
+    ],
+    "wires": [
+      { "id": "w_1", "from": "n_tr_1", "to": "n_emit_burn", "port": "trait" },
+      { "id": "w_2", "from": "n_el_1", "to": "n_emit_burn", "port": "element" },
+      { "id": "w_3", "from": "n_pal_1", "to": "n_emit_burn", "port": "palette" }
+    ]
+  },
+  "stage": { "scene": "dungeon", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 0 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+}

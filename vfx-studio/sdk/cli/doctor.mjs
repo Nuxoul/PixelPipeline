@@ -1,0 +1,443 @@
+/**
+ * Cross-platform Environment Doctor & Auto-Setup CLI (Zero Dependencies · Windows / macOS / Linux)
+ * Usage:
+ *   node vfx-studio/sdk/cli/vfx.mjs doctor [--fix] [--install-cli=claude|codex|gemini] [--json]
+ *   npm run doctor
+ *   npm run setup
+ */
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createRegistry } from "../assets/registry.js";
+
+const IS_WIN = process.platform === "win32";
+const IS_MAC = process.platform === "darwin";
+
+const CLI_NPM_PACKAGES = {
+  claude: "@anthropic-ai/claude-code",
+  codex: "@openai/codex",
+  gemini: "@google/gemini-cli"
+};
+
+export function findCommandPath(cmd) {
+  const locator = IS_WIN ? "where" : "which";
+  try {
+    const raw = execFileSync(locator, [cmd], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true
+    });
+    const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (!lines.length) return "";
+    if (!IS_WIN) return lines[0];
+    for (const ext of [".exe", ".cmd", ".bat", ".com"]) {
+      const hit = lines.find(p => p.toLowerCase().endsWith(ext));
+      if (hit) return hit;
+    }
+    return lines[0];
+  } catch {
+    return "";
+  }
+}
+
+export function findFfmpegExecutable() {
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+  const onPath = findCommandPath("ffmpeg");
+  if (onPath) return onPath;
+
+  const extraCandidates = IS_WIN
+    ? [
+        path.join(process.env.LOCALAPPDATA || "", "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
+        path.join(os.homedir(), "scoop", "shims", "ffmpeg.exe"),
+        path.join(process.env.ProgramData || "C:\\ProgramData", "chocolatey", "bin", "ffmpeg.exe"),
+        "C:\\ffmpeg\\bin\\ffmpeg.exe"
+      ]
+    : ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"];
+
+  for (const p of extraCandidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return "";
+}
+
+function probeFfmpeg(binPath) {
+  try {
+    const verOut = execFileSync(binPath, ["-version"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 8000,
+      windowsHide: true
+    });
+    const firstLine = (verOut.split(/\r?\n/)[0] || "").trim();
+    const version = (firstLine.match(/ffmpeg version\s+(\S+)/i) || [])[1] || "detected";
+    const encOut = execFileSync(binPath, ["-hide_banner", "-encoders"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 8000,
+      windowsHide: true
+    });
+    return {
+      ok: true,
+      version,
+      hasHevcAlpha: /\bhevc_videotoolbox\b/.test(encOut),
+      hasH264: /\blibx264\b/.test(encOut)
+    };
+  } catch {
+    return { ok: false, version: "", hasHevcAlpha: false, hasH264: false };
+  }
+}
+
+function runInstaller(bin, args, { quiet = false } = {}) {
+  const needsShell = IS_WIN && !/\.(exe|com)$/i.test(bin);
+  const res = spawnSync(needsShell ? path.basename(bin) : bin, args, {
+    stdio: quiet ? ["ignore", "pipe", "pipe"] : "inherit",
+    shell: needsShell,
+    windowsHide: quiet
+  });
+  return {
+    ok: res.status === 0,
+    status: res.status,
+    error: res.error?.message || (quiet ? String(res.stderr || "").trim() : "")
+  };
+}
+
+function tryAutoInstallFfmpeg({ quiet = false } = {}) {
+  if (IS_WIN) {
+    if (findCommandPath("winget")) {
+      const cmd = ["install", "-e", "--id", "Gyan.FFmpeg", "--accept-package-agreements", "--accept-source-agreements"];
+      if (!quiet) console.log("  -> 正在通过 winget 自动安装 ffmpeg (Gyan.FFmpeg)...");
+      return { manager: "winget", ...runInstaller("winget", cmd, { quiet }) };
+    }
+    if (findCommandPath("scoop")) {
+      if (!quiet) console.log("  -> 正在通过 scoop 自动安装 ffmpeg...");
+      return { manager: "scoop", ...runInstaller("scoop", ["install", "ffmpeg"], { quiet }) };
+    }
+    if (findCommandPath("choco")) {
+      if (!quiet) console.log("  -> 正在通过 Chocolatey 自动安装 ffmpeg...");
+      return { manager: "choco", ...runInstaller("choco", ["install", "ffmpeg", "-y"], { quiet }) };
+    }
+    return {
+      manager: "none",
+      ok: false,
+      error: "未检测到 winget / scoop / choco，请手动安装 ffmpeg 或执行 winget install Gyan.FFmpeg"
+    };
+  }
+
+  if (IS_MAC) {
+    const brew = findCommandPath("brew") || (fs.existsSync("/opt/homebrew/bin/brew") ? "/opt/homebrew/bin/brew" : "");
+    if (brew) {
+      if (!quiet) console.log("  -> 正在通过 Homebrew 自动安装 ffmpeg...");
+      return { manager: "brew", ...runInstaller(brew, ["install", "ffmpeg"], { quiet }) };
+    }
+    return { manager: "none", ok: false, error: "未检测到 Homebrew，请先安装 brew 后执行 brew install ffmpeg" };
+  }
+
+  // Linux
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  if (findCommandPath("apt-get")) {
+    if (!isRoot) return { manager: "apt-get", ok: false, error: "请运行: sudo apt-get update && sudo apt-get install -y ffmpeg" };
+    runInstaller("apt-get", ["update"], { quiet });
+    return { manager: "apt-get", ...runInstaller("apt-get", ["install", "-y", "ffmpeg"], { quiet }) };
+  }
+  if (findCommandPath("dnf")) {
+    if (!isRoot) return { manager: "dnf", ok: false, error: "请运行: sudo dnf install -y ffmpeg" };
+    return { manager: "dnf", ...runInstaller("dnf", ["install", "-y", "ffmpeg"], { quiet }) };
+  }
+  if (findCommandPath("pacman")) {
+    if (!isRoot) return { manager: "pacman", ok: false, error: "请运行: sudo pacman -S --noconfirm ffmpeg" };
+    return { manager: "pacman", ...runInstaller("pacman", ["-S", "--noconfirm", "ffmpeg"], { quiet }) };
+  }
+  return { manager: "none", ok: false, error: "请使用系统包管理器安装 ffmpeg" };
+}
+
+function tryInstallLocalCli(cliId, { quiet = false } = {}) {
+  const pkg = CLI_NPM_PACKAGES[cliId];
+  if (!pkg) return { ok: false, error: `不支持的 CLI 名称 "${cliId}"，可选: claude | codex | gemini` };
+  const npmBin = findCommandPath("npm");
+  if (!npmBin) return { ok: false, error: "未检测到 npm，无法自动安装 CLI" };
+  if (!quiet) console.log(`  -> 正在全局安装 ${cliId} (${pkg})...`);
+  const res = runInstaller(npmBin, ["install", "-g", pkg], { quiet });
+  return { ...res, pkg };
+}
+
+function checkPortAvailable(port) {
+  return new Promise(resolve => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once("error", err => resolve({ free: false, code: err?.code || "ERR" }));
+    srv.once("listening", () => {
+      srv.close(() => resolve({ free: true, code: "" }));
+    });
+    srv.listen(port, "127.0.0.1");
+  });
+}
+
+function parseDoctorArgs(argv) {
+  let fix = false;
+  let json = false;
+  let installCli = "";
+  let port = Number(process.env.PORT || 4180);
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--fix" || a === "--install" || a === "-y") fix = true;
+    else if (a === "--json") json = true;
+    else if (a.startsWith("--install-cli=")) installCli = a.slice("--install-cli=".length).trim().toLowerCase();
+    else if (a === "--install-cli" && argv[i + 1]) installCli = String(argv[++i]).trim().toLowerCase();
+    else if (a.startsWith("--port=")) port = Number(a.slice("--port=".length)) || port;
+  }
+  return { fix, json, installCli, port };
+}
+
+export async function runDoctor(argv = []) {
+  const opts = parseDoctorArgs(argv);
+  const cliDir = path.dirname(fileURLToPath(import.meta.url));
+  const sdkRoot = path.resolve(cliDir, "..");
+  const studioDir = path.resolve(sdkRoot, "..");
+  const hasStudioServer = fs.existsSync(path.join(studioDir, "server.mjs"));
+  const repoRoot = hasStudioServer ? path.resolve(studioDir, "..") : process.cwd();
+
+  const checks = [];
+  const add = (id, label, status, detail, hint = "") => {
+    checks.push({ id, label, status, detail, ...(hint ? { hint } : {}) });
+  };
+
+  // 1. Node.js Runtime (>= 20)
+  const nodeVer = process.versions.node;
+  const nodeMajor = Number(nodeVer.split(".")[0]) || 0;
+  if (nodeMajor >= 20) {
+    add("node", "Node.js 运行时", "OK", `v${nodeVer} (${process.platform}/${process.arch})`);
+  } else {
+    const hint = IS_WIN
+      ? "winget install -e --id OpenJS.NodeJS.LTS"
+      : (IS_MAC ? "brew install node@22" : "nvm install 22");
+    add("node", "Node.js 运行时", "FAIL", `当前 v${nodeVer}，需要 >= 20.0.0`, `升级命令: ${hint}`);
+  }
+
+  // 2. Root package.json ESM module type
+  const pkgPath = path.join(repoRoot, "package.json");
+  let pkgOk = false;
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      pkgOk = parsed?.type === "module";
+    } catch {}
+  }
+  if (pkgOk) {
+    add("esm", "ESM 模块声明", "OK", `package.json 已声明 "type": "module"`);
+  } else if (opts.fix) {
+    try {
+      let existing = {};
+      if (fs.existsSync(pkgPath)) {
+        try { existing = JSON.parse(fs.readFileSync(pkgPath, "utf8")); } catch {}
+      }
+      const next = {
+        name: existing.name || "anormal-vfx-pix",
+        private: true,
+        ...existing,
+        type: "module"
+      };
+      fs.writeFileSync(pkgPath, JSON.stringify(next, null, 2) + "\n", "utf8");
+      add("esm", "ESM 模块声明", "FIXED", `已自动写入 package.json ("type": "module")`);
+    } catch (err) {
+      add("esm", "ESM 模块声明", "FAIL", `写入 package.json 失败: ${err.message}`);
+    }
+  } else {
+    add("esm", "ESM 模块声明", "WARN", "缺少 package.json 的 \"type\": \"module\"（Node 20 LTS 下会报错）", "运行 npm run setup 自动修复");
+  }
+
+  // 3. Projects runtime directory & write permission
+  if (hasStudioServer) {
+    const projectsDir = path.join(studioDir, "projects");
+    if (!fs.existsSync(projectsDir)) {
+      if (opts.fix) {
+        fs.mkdirSync(projectsDir, { recursive: true });
+        add("projects_dir", "工程数据目录", "FIXED", `已创建 ${path.relative(repoRoot, projectsDir)}`);
+      } else {
+        add("projects_dir", "工程数据目录", "WARN", "vfx-studio/projects 尚未初始化（启动服务时会自动创建）");
+      }
+    } else {
+      try {
+        fs.accessSync(projectsDir, fs.constants.W_OK);
+        add("projects_dir", "工程数据目录", "OK", `${path.relative(repoRoot, projectsDir)} 可读写`);
+      } catch {
+        add("projects_dir", "工程数据目录", "FAIL", `${projectsDir} 无写入权限`);
+      }
+    }
+  }
+
+  // 4. SDK Registry & Sub-Skills Integrity
+  try {
+    const reg = createRegistry();
+    const counts = {
+      bodies: reg.list("body").length,
+      textures: reg.list("texture").length,
+      traits: reg.list("trait").length,
+      elements: reg.list("element").length,
+      palettes: reg.list("palette").length
+    };
+    add(
+      "sdk_registry",
+      "核心引擎资产库",
+      "OK",
+      `零外部依赖就绪 (${counts.bodies} 主体 / ${counts.textures} 笔触 / ${counts.traits} 修饰 / ${counts.elements} 元素 / ${counts.palettes} 色板)`
+    );
+  } catch (err) {
+    add("sdk_registry", "核心引擎资产库", "FAIL", `加载失败: ${err.message}`);
+  }
+
+  const subskillsDir = path.join(repoRoot, ".agents", "skills", "craft-pixel-vfx-composable", "subskills");
+  const requiredSkills = ["body-design", "texture-design", "trait-design", "element-design", "audio-design"];
+  const missingSkills = requiredSkills.filter(s => !fs.existsSync(path.join(subskillsDir, s, "SKILL.md")));
+  if (!missingSkills.length) {
+    add("subskills", "AI Sub-Skills 规范", "OK", `全部 ${requiredSkills.length} 套子规范完整`);
+  } else {
+    add("subskills", "AI Sub-Skills 规范", "WARN", `缺少子规范: ${missingSkills.join(", ")}`, "请确认仓库已完整克隆 (.agents/skills/)");
+  }
+
+  // 5. ffmpeg (Optional: for 1024px MP4 export; auto-installable with --fix)
+  let ffmpegBin = findFfmpegExecutable();
+  if (!ffmpegBin && opts.fix) {
+    const inst = tryAutoInstallFfmpeg({ quiet: opts.json });
+    ffmpegBin = findFfmpegExecutable();
+    if (ffmpegBin) {
+      const info = probeFfmpeg(ffmpegBin);
+      const codecNote = IS_MAC
+        ? (info.hasHevcAlpha ? "支持 HEVC Alpha 透明 MP4" : "支持 H.264 MP4")
+        : (info.hasH264 ? "支持 H.264 高清 MP4（透明素材推荐 PNG 序列帧）" : "已安装");
+      add("ffmpeg", "ffmpeg (MP4 导出)", "FIXED", `已通过 ${inst.manager} 自动安装 (${info.version || ffmpegBin}) · ${codecNote}`);
+    } else {
+      add(
+        "ffmpeg",
+        "ffmpeg (MP4 导出)",
+        "WARN",
+        `自动安装未完成: ${inst.error || "安装后请重启终端再试"}`,
+        "PNG 序列帧与 WAV 导出无需 ffmpeg；如需 MP4 可手动安装 ffmpeg 并加入 PATH"
+      );
+    }
+  } else if (ffmpegBin) {
+    const info = probeFfmpeg(ffmpegBin);
+    if (info.ok) {
+      const codecNote = IS_MAC
+        ? (info.hasHevcAlpha ? "支持 HEVC Alpha 透明 MP4" : "支持 H.264 MP4")
+        : (info.hasH264 ? "Windows/Linux 自动适配 H.264 高清 MP4（透明素材请导出 PNG 序列帧）" : "可用");
+      add("ffmpeg", "ffmpeg (MP4 导出)", "OK", `${info.version} (${ffmpegBin}) · ${codecNote}`);
+    } else {
+      add("ffmpeg", "ffmpeg (MP4 导出)", "WARN", `找到 ${ffmpegBin} 但无法执行`, "请检查 ffmpeg 安装是否完整");
+    }
+  } else {
+    add(
+      "ffmpeg",
+      "ffmpeg (MP4 导出)",
+      "WARN",
+      "未检测到 ffmpeg（仅影响导出 1024px MP4，PNG 序列帧与 WAV 导出不受影响）",
+      "运行 npm run setup 可自动安装 ffmpeg"
+    );
+  }
+
+  // 6. AI Generation Channel (Local CLI + OpenAI-compatible HTTP API)
+  if (opts.installCli) {
+    const res = tryInstallLocalCli(opts.installCli, { quiet: opts.json });
+    if (!res.ok) {
+      add("ai_cli_install", `安装 ${opts.installCli} CLI`, "WARN", res.error || `安装失败 (退出码 ${res.status})`);
+    } else {
+      add("ai_cli_install", `安装 ${opts.installCli} CLI`, "FIXED", `已全局安装 ${res.pkg}，请按提示完成登录`);
+    }
+  }
+
+  const foundClis = ["claude", "codex", "gemini"]
+    .map(id => ({ id, path: findCommandPath(id) }))
+    .filter(x => Boolean(x.path));
+
+  let hasOpenAiKey = false;
+  let hasAnthropicKey = false;
+  let aiProvider = "";
+  let aiModel = "";
+  let anthropicModel = "";
+  const aiCfgPath = path.join(studioDir, "projects", ".ai-config.json");
+  if (fs.existsSync(aiCfgPath)) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(aiCfgPath, "utf8"));
+      hasOpenAiKey = Boolean(cfg?.apiKey && String(cfg.apiKey).trim());
+      hasAnthropicKey = Boolean(cfg?.anthropicApiKey && String(cfg.anthropicApiKey).trim());
+      aiProvider = cfg?.provider || "";
+      aiModel = cfg?.model || "";
+      anthropicModel = cfg?.anthropicModel || "";
+    } catch {}
+  }
+
+  if (foundClis.length || hasOpenAiKey || hasAnthropicKey) {
+    const parts = [];
+    if (foundClis.length) parts.push(`本机 CLI: ${foundClis.map(c => c.id).join(", ")}`);
+    if (hasOpenAiKey) parts.push(`OpenAI 兼容 API: 已配置 (${aiModel || "custom"}${aiProvider === "openai" ? ", 当前启用" : ""})`);
+    if (hasAnthropicKey) parts.push(`Anthropic 兼容 API: 已配置 (${anthropicModel || "custom"}${aiProvider === "anthropic" ? ", 当前启用" : ""})`);
+    add("ai_channel", "AI 文生特效通道", "OK", parts.join(" | "));
+  } else {
+    add(
+      "ai_channel",
+      "AI 文生特效通道",
+      "WARN",
+      "未检测到本机 CLI 且尚未配置 OpenAI / Anthropic API（节点编排/预览/导出不受影响）",
+      "启动后点击顶部「AI 配置」填写 OpenAI/Anthropic 兼容 API，或运行 npm run setup -- --install-cli=claude"
+    );
+  }
+
+  // 7. Local Studio Port Check
+  const portCheck = await checkPortAvailable(opts.port);
+  if (portCheck.free) {
+    add("port", `工作室端口 (${opts.port})`, "OK", `127.0.0.1:${opts.port} 空闲可用`);
+  } else if (portCheck.code === "EADDRINUSE") {
+    add(
+      "port",
+      `工作室端口 (${opts.port})`,
+      "OK",
+      `127.0.0.1:${opts.port} 已有服务监听（若已是 VFX Studio 可直接访问 http://127.0.0.1:${opts.port}/app/，否则 npm start 会自动切换可用端口）`
+    );
+  } else if (portCheck.code === "EACCES") {
+    add(
+      "port",
+      `工作室端口 (${opts.port})`,
+      "WARN",
+      `127.0.0.1:${opts.port} 被系统保留 (EACCES，常见于 Windows Hyper-V / WSL2 / Docker 排除端口段)`,
+      "直接运行 npm start 会自动切换至高位可用端口；也可手动指定（PowerShell: $env:PORT=14180; npm start）"
+    );
+  } else {
+    add("port", `工作室端口 (${opts.port})`, "WARN", `端口探测返回 ${portCheck.code}，可通过 PORT=14180 指定其他端口`);
+  }
+
+  const failed = checks.filter(c => c.status === "FAIL").length;
+  const warned = checks.filter(c => c.status === "WARN").length;
+  const fixed = checks.filter(c => c.status === "FIXED").length;
+  const ok = failed === 0;
+
+  if (opts.json) {
+    console.log(JSON.stringify({ ok, platform: process.platform, node: nodeVer, fixed, warned, failed, checks }, null, 2));
+    if (!ok) process.exit(1);
+    return;
+  }
+
+  console.log("");
+  console.log(`Anormal VFX Pix 环境检查 (${process.platform} · Node v${nodeVer})`);
+  console.log("------------------------------------------------------------------------");
+  for (const c of checks) {
+    const tag = `[${c.status.padEnd(5, " ")}]`;
+    console.log(`${tag} ${c.label}: ${c.detail}`);
+    if (c.hint) console.log(`        -> ${c.hint}`);
+  }
+  console.log("------------------------------------------------------------------------");
+  if (failed > 0) {
+    console.log(`结果: 存在 ${failed} 项阻塞问题，请先按上方提示修复。`);
+    process.exit(1);
+  } else if (warned > 0) {
+    console.log(`结果: 核心环境就绪（${fixed ? `已自动修复 ${fixed} 项，` : ""}${warned} 项可选建议）。`);
+    console.log(`下一步: 运行 npm start 启动工作室，或运行 npm run setup 自动补全可选依赖。`);
+  } else {
+    console.log(`结果: 全部检查通过${fixed ? `（已自动适配 ${fixed} 项）` : ""}，运行 npm start 即可启动 http://127.0.0.1:${opts.port}/app/`);
+  }
+  console.log("");
+}

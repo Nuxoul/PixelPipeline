@@ -1,0 +1,58 @@
+{
+  "format": "vfx-file/1",
+  "id": "tpl_status_holy_shield",
+  "name": "圣光护盾",
+  "category": "status",
+  "subtype": "护盾",
+  "elements": ["holy"],
+  "pipeline": "pixel",
+  "playback": { "mode": "loop", "frames": 24, "fps": 24 },
+  "anchor": { "type": "body", "offset": [0, 0], "scale": 1 },
+  "graph": {
+    "nodes": [
+      { "id": "n_pal_1", "type": "palette", "x": 60, "y": 140, "data": { "assetId": "aurum" } },
+      {
+        "id": "n_emit_shield",
+        "type": "emitter",
+        "x": 360,
+        "y": 60,
+        "bypass": false,
+        "data": {
+          "name": "圣光球形护盾",
+          "pattern": "shield",
+          "count": 10,
+          "radius": 28,
+          "squash": 0.96,
+          "cycles": 1,
+          "size": 2.2,
+          "center": [64, 68],
+          "seed": 419
+        }
+      },
+      {
+        "id": "n_emit_orbit",
+        "type": "emitter",
+        "x": 360,
+        "y": 460,
+        "bypass": false,
+        "data": {
+          "name": "环绕圣光符粒",
+          "pattern": "orbit",
+          "count": 6,
+          "radius": 32,
+          "squash": 0.34,
+          "cycles": 1,
+          "size": 2.0,
+          "center": [64, 80],
+          "seed": 421
+        }
+      }
+    ],
+    "wires": [
+      { "id": "w_1", "from": "n_pal_1", "to": "n_emit_shield", "port": "palette" },
+      { "id": "w_2", "from": "n_pal_1", "to": "n_emit_orbit", "port": "palette" }
+    ]
+  },
+  "stage": { "scene": "cathedral", "actor": "swordsman", "target": "dummy", "zoom": 2, "triggerFrame": 0 },
+  "meta": { "source": "template", "prompt": null, "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z" }
+}

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vfx-studio.local/schema/vfx-file.schema.json",
+  "title": "VFX Studio Effect File (vfx-file/1)",
+  "description": "Pixel VFX node-graph file format shared by VFX Studio App, CLI, and Skill workflows.",
+  "type": "object",
+  "required": ["format", "id", "name", "elements", "pipeline", "playback", "anchor", "graph", "stage"],
+  "properties": {
+    "format": { "const": "vfx-file/1" },
+    "id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "category": { "type": "string" },
+    "subtype": { "type": "string" },
+    "elements": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["fire", "ice", "lightning", "dark", "holy", "poison", "physical", "arcane"]
+      }
+    },
+    "pipeline": { "type": "string", "enum": ["pixel", "mc3d"] },
+    "playback": {
+      "type": "object",
+      "required": ["mode", "frames", "fps"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["oneshot", "loop", "travel"] },
+        "frames": { "type": "integer", "minimum": 1, "maximum": 240 },
+        "fps": { "type": "integer", "minimum": 1, "maximum": 60 }
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["weapon", "caster_to_target", "target", "caster", "ground", "body"]
+        },
+        "offset": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale": { "type": "number", "minimum": 0.1, "maximum": 4 }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": ["nodes", "wires"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "x", "y", "data"],
+            "properties": {
+              "id": { "type": "string" },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter",
+                  "texture", "trait", "element", "palette", "mc_shader", "mc_postfx"
+                ]
+              },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "bypass": { "type": "boolean" },
+              "data": { "type": "object" }
+            }
+          }
+        },
+        "wires": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "from", "to", "port"],
+            "properties": {
+              "id": { "type": "string" },
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "port": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "properties": {
+        "scene": { "type": "string", "enum": ["cathedral", "plains", "dungeon", "dark"] },
+        "target": { "type": "string" },
+        "zoom": { "type": "number", "minimum": 1, "maximum": 4 },
+        "triggerFrame": { "type": "integer", "minimum": 0, "maximum": 120 },
+        "viewMode": { "type": "string", "enum": ["3d", "2d"] },
+        "cameraMode": { "type": "string", "enum": ["third", "first", "top", "free"] },
+        "mcEnv": { "type": "string", "enum": ["day_plains", "dusk_ruins", "night_arena", "dark_lab"] },
+        "debugPass": { "type": "string", "enum": ["final", "mesh_only", "bloom_extract", "depth"] }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "enum": ["user", "template", "text"] },
+        "prompt": { "type": ["string", "null"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    }
+  }
+}
