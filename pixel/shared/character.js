@@ -592,20 +592,91 @@ const stepPass = (facing, support) => `Keep the view exactly as in the reference
   "The body is upright, the arms are close to the body in mid-swing, the cape flows behind as in a walk." + STEP_CLEAN;
 
 /**
- * The poses AI draws for a walk in direction d, in order: { legs, pass }.
+ * The poses AI draws for a walk in direction d, in order: { legs, pass, guide }.
  * Front / back: two steps (the walk is step, stand, step, stand). Side and diagonal views: step, passing,
- * step, passing (each its own request).
+ * step, passing (each its own request). Pure side views draw the passing poses from a leg guide (walkGuide):
+ * left to itself the AI draws them almost standing, while it draws good wide steps on its own.
  */
 export function stepPoses(d) {
   if (d === "down") return [{ legs: stepFront("RIGHT"), pass: false }, { legs: stepFront("LEFT"), pass: false }];
   if (d === "up") return [{ legs: stepBack("LEFT"), pass: false }, { legs: stepBack("RIGHT"), pass: false }];
-  const f = STEP_FACING[d] || "RIGHT";
-  return [{ legs: stepSide(f, true), pass: false }, { legs: stepPass(f, "NEAR"), pass: true }, { legs: stepSide(f, false), pass: false }, { legs: stepPass(f, "FAR"), pass: true }];
+  const f = STEP_FACING[d] || "RIGHT", g = d === "right" || d === "left";
+  return [{ legs: stepSide(f, true), pass: false }, { legs: stepPass(f, "NEAR"), pass: true, guide: g }, { legs: stepSide(f, false), pass: false }, { legs: stepPass(f, "FAR"), pass: true, guide: g }];
 }
 /** what the legs do in each pose (English, for the {legs} slot of the step prompt) */
 export const stepLegs = d => stepPoses(d).map(p => p.legs);
 /** the body goes one pixel down on a step, not on a passing pose (4 pictures: step, passing, step, passing) */
 export const stepBob = (i, n) => (n === 4 && i % 2 === 1 ? 0 : 1);
+// ─── side walk with a leg guide ────────────────────────────────────────────────
+// Poses the AI makes up don't line up into a walk (the feet jump around). For side views the program works out
+// where both legs are in every frame of a standard walk (the standing foot slides back evenly, the other one
+// swings forward) and draws them as coloured lines over the standing picture: red = near leg, blue = far leg.
+// The AI only redraws the legs along the lines.
+
+export const GUIDE_NEAR = [255, 0, 0], GUIDE_FAR = [0, 90, 255];
+export const guidedWalk = d => d === "right" || d === "left";
+/** foot positions per frame, in leg lengths from the hip: { near: [x, lift], far: [x, lift] } (x forward) */
+export const WALK_GUIDE = [
+  { near: [0.4, 0], far: [-0.4, 0] },     // step: near leg forward
+  { near: [0, 0], far: [0.05, 0.3] },     // passing: near leg under the body, far leg lifted, swinging forward
+  { near: [-0.4, 0], far: [0.4, 0] },     // step: far leg forward
+  { near: [0.05, 0.3], far: [0, 0] }      // passing: far leg under the body, near leg lifted
+];
+
+function drawLine(img, w, h, x0, y0, x1, y1, c, t = 1) {
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+  for (let k = 0; k <= n; k++) {
+    const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+    for (let dy = 0; dy < t; dy++) for (let dx = 0; dx < t; dx++) {
+      const px = Math.round(x - (t - 1) / 2 + dx), py = Math.round(y - (t - 1) / 2 + dy);
+      if (px >= 0 && py >= 0 && px < w && py < h) img.set([...c, 255], (py * w + px) * 4);
+    }
+  }
+}
+
+/**
+ * The guide picture for frame i of a side walk: the standing frame with its legs cleared and the two legs of
+ * WALK_GUIDE[i] drawn as lines (thigh + shin with the knee bent forward, a short foot). Facing left = mirrored.
+ * hipFrac: leg length as a share of the height (big-headed characters ~0.3). Returns { rgba, w, h }.
+ */
+export function walkGuide(stand, d, i, { hipFrac = 0.3, margin = 6 } = {}) {
+  const f = d === "left" ? mirrorFrame(stand) : stand;
+  const cv = canvasFor([f], margin), p = placeFrame(f, cv), img = p.rgba, w = p.w, h = p.h;
+  const ground = cv.base, L = Math.max(4, Math.round((f.by + 1) * hipFrac)), hipX = cv.cx + 0.5, hipY0 = ground - L;
+  // clear the legs: below the hips, from a little behind the body centre to well in front of it
+  for (let y = hipY0 + 1; y <= ground; y++) for (let x = Math.round(hipX - L * 0.35); x <= Math.round(hipX + L * 0.55); x++) if (x >= 0 && x < w) img.fill(0, (y * w + x) * 4, (y * w + x) * 4 + 4);
+  const pose = WALK_GUIDE[i % WALK_GUIDE.length];
+  // the hips go down when both feet are on the ground far apart
+  const reach = Math.max(Math.abs(pose.near[0]), Math.abs(pose.far[0]));
+  const hipY = ground - L * Math.sqrt(Math.max(0.5, 1 - reach * reach)) + 0.3;
+  const t = Math.max(2, Math.round(L / 7));
+  const leg = ([fx, lift], c) => {
+    const ax = hipX + fx * L, ay = ground - lift * L;
+    const dx = ax - hipX, dy = ay - hipY, dist = Math.min(Math.hypot(dx, dy), L * 0.999), half = L / 2;
+    const bend = Math.sqrt(Math.max(0, half * half - (dist / 2) * (dist / 2)));
+    const mx = hipX + dx / 2, my = hipY + dy / 2, nx = -dy / Math.hypot(dx, dy || 1e-6), ny = dx / Math.hypot(dx, dy || 1e-6);
+    const sgn = nx >= 0 ? 1 : -1;                     // knee forward
+    const kx = mx + sgn * nx * bend, ky = my + sgn * ny * bend;
+    drawLine(img, w, h, hipX, hipY, kx, ky, c, t);
+    drawLine(img, w, h, kx, ky, ax, ay, c, t);
+    drawLine(img, w, h, ax, ay, ax + L * 0.22, ay - (lift ? L * 0.08 : 0), c, t);   // foot, toes forward
+  };
+  leg(pose.far, GUIDE_FAR);
+  leg(pose.near, GUIDE_NEAR);
+  if (d === "left") { const m = mirrorFrame({ rgba: img, w, h, ax: cv.cx, by: cv.base }); return { rgba: m.rgba, w, h }; }
+  return { rgba: img, w, h };
+}
+
+/** the prompt of a guided frame: picture 1 = guide, picture 2 = the standing character */
+export function guidePrompt({ view, height, bg = "", note = "" }) {
+  return `${view}. The FIRST picture is a pose guide: the character from the SECOND picture with its legs replaced by coloured lines — ` +
+    "the RED line is the leg nearer to the viewer, the BLUE line is the far leg; the short end of each line is the foot, toes pointing forward. " +
+    "Redraw the first picture as a finished pixel art game sprite of this character: keep the head, body, arms and cape exactly as they are; " +
+    "draw the character's real legs, armor and boots exactly along the coloured lines — same positions, same knee bends, the lifted foot off the ground — the far leg a little darker. " +
+    `No coloured lines left, nothing else changed, about ${height} art pixels tall, the same pixel size and palette. ${NO_EXTRA_ITEMS} ` +
+    `Large hard square pixels, no anti-aliasing, no blur. No glow, no shadow, no text. ${bg} ${note}`.trim();
+}
+
 /** names of the pictures of a walk, for messages and buttons */
 export const stepNames = n => (n === 4 ? ["迈步一", "收腿一", "迈步二", "收腿二"] : ["第一步", "第二步"]);
 

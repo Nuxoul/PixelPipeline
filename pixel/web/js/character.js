@@ -475,13 +475,13 @@ async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows
 }
 
 // one walking step: its own request, edited from the standing direction picture, fitted to it
-async function runStep({ prompt, stand, bob = 1 }) {
+async function runStep({ prompt, stand, bob = 1, refPictures = null }) {
   const p = ensurePicked();
   if (!p) throw new Error("没选模型");
   const ac = new AbortController();
   S.aborts.add(ac);
   try {
-    const refs = [solidRef(C.placeFrame(stand, C.canvasFor([stand], 4)))];
+    const refs = (refPictures || [C.placeFrame(stand, C.canvasFor([stand], 4))]).map(solidRef);
     const extra = S.settings.bg === "transparent" && p.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {};
     const r = await generateImages({
       serviceId: p.serviceId, model: p.model, prompt, n: 1,
@@ -498,11 +498,15 @@ async function runStep({ prompt, stand, bob = 1 }) {
 
 /** one step; drawn wrong (another view / another character) → one more try, the better of the two is kept */
 async function makeStep(d, i, extra, stand) {
-  const poses = C.stepPoses(d);
-  const prompt = stepPrompt(d, poses[i].legs, extra), bob = C.stepBob(i, poses.length);
-  const r = await runStep({ prompt, stand, bob });
+  const poses = C.stepPoses(d), pose = poses[i], bob = C.stepBob(i, poses.length);
+  // guided pose: picture 1 = the standing picture with the legs as coloured lines, picture 2 = the standing picture
+  const prompt = pose.guide
+    ? withStyle(C.guidePrompt({ view: C.DIRECTIONS[d].prompt, height: stand.by + 1, bg: bgPrompt(), note: [S.settings.note, extra].filter(s => s?.trim()).join(" ") }))
+    : stepPrompt(d, pose.legs, extra);
+  const refPictures = pose.guide ? [C.walkGuide(stand, d, i), C.placeFrame(stand, C.canvasFor([stand], 6))] : null;
+  const r = await runStep({ prompt, stand, bob, refPictures });
   if (!r.bad || S?.stop) return r;
-  const again = await runStep({ prompt, stand, bob }).catch(err => { if (/abort/i.test(err.message)) throw err; return null; });
+  const again = await runStep({ prompt, stand, bob, refPictures }).catch(err => { if (/abort/i.test(err.message)) throw err; return null; });
   return again && again.match < r.match ? again : r;
 }
 

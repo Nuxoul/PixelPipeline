@@ -3,7 +3,8 @@ import { gridFor, sizeForGrid, evenHeights, frameFromRegion,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
   directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX,
   stepFrame, stepCycle, stepLegs, isStepsAction, resizeNearest, DIRECTIONS, stepWalk,
-  actionDirection, DEFAULT_ACTIONS, PREVIOUS_ACTION_PROMPTS, actionMake, breatheCycle, stepPoses, stepBob, stepNames
+  actionDirection, DEFAULT_ACTIONS, PREVIOUS_ACTION_PROMPTS, actionMake, breatheCycle, stepPoses, stepBob, stepNames,
+  walkGuide, guidePrompt, GUIDE_NEAR, GUIDE_FAR
 } from "../shared/character.js";
 
 let fails = 0;
@@ -285,6 +286,30 @@ check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 f
   const stand = mk(9).frame, four = [mk(1), mk(2), { ...mk(3), bad: true }, mk(4)];
   const w4 = stepWalk(four, stand);
   check(w4.frames.length === 4 && w4.frames[0] === four[0].frame && w4.frames[1] === four[1].frame && w4.frames[2].rgba[0] === 9 && /^迈步二AI 画错了/.test(w4.warnings[0]), "4 张的走路按顺序排，画错的那张用站立图顶上并说是「迈步二」");
+}
+
+// 12. side walk: passing poses from a leg guide (red near leg, blue far leg over the standing picture)
+{
+  // body rows 0..27, legs (colour 120,150,90) below the hips: the bottom 30 % of the height
+  const W = 14, H = 40, img = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < 28; y++) for (let x = 3; x < 11; x++) img.set([200, 150, 90, 255], (y * W + x) * 4);
+  for (let y = 28; y < H; y++) for (let x = 5; x < 10; x++) img.set([120, 150, 90, 255], (y * W + x) * 4);
+  const stand = frameFromRegion(img, W, H);
+  const colourCount = (g, c) => { let n = 0; for (let i = 0; i < g.rgba.length; i += 4) if (g.rgba[i] === c[0] && g.rgba[i + 1] === c[1] && g.rgba[i + 2] === c[2] && g.rgba[i + 3]) n++; return n; };
+  const g1 = walkGuide(stand, "right", 1), g0 = walkGuide(stand, "right", 0);
+  // leg pixels of the standing picture (colour 120,150,90) are cleared below the hips
+  let oldLegs = 0; for (let i = 0; i < g1.rgba.length; i += 4) if (g1.rgba[i] === 120 && g1.rgba[i + 3]) oldLegs++;
+  check(colourCount(g1, GUIDE_NEAR) > 10 && colourCount(g1, GUIDE_FAR) > 10 && oldLegs === 0, `参考线：红腿 ${colourCount(g1, GUIDE_NEAR)} 格、蓝腿 ${colourCount(g1, GUIDE_FAR)} 格，原来的腿清掉了`);
+  // the lifted leg of a passing pose: its lowest guide pixel is above the ground; on a step both feet touch it
+  const lowest = (g, c) => { for (let y = g.h - 1; y >= 0; y--) for (let x = 0; x < g.w; x++) { const i = (y * g.w + x) * 4; if (g.rgba[i] === c[0] && g.rgba[i + 1] === c[1] && g.rgba[i + 2] === c[2] && g.rgba[i + 3]) return y; } return -1; };
+  check(lowest(g1, GUIDE_FAR) < lowest(g1, GUIDE_NEAR) - 2 && Math.abs(lowest(g0, GUIDE_FAR) - lowest(g0, GUIDE_NEAR)) <= 1, "收腿那张：蓝腿抬起来离地；迈步那张：两只脚都着地");
+  // facing left: the guide of the mirrored (right-facing) picture, mirrored back
+  const gl = walkGuide(stand, "left", 1), gr = walkGuide(mirrorFrame(stand), "right", 1);
+  let mirrored = gl.w === gr.w; for (let y = 0; y < gl.h && mirrored; y++) for (let x = 0; x < gl.w; x++) for (let k = 0; k < 4; k++) if (gl.rgba[(y * gl.w + x) * 4 + k] !== gr.rgba[(y * gr.w + (gr.w - 1 - x)) * 4 + k]) mirrored = false;
+  check(mirrored, "朝左的参考线 = 朝右的左右翻过来");
+  check(stepPoses("right").map(p => Boolean(p.guide)).join() === "false,true,false,true" && stepPoses("up_right").every(p => !p.guide) && stepPoses("down").every(p => !p.guide), "只有正侧面的收腿按参考线画");
+  const gp = guidePrompt({ view: DIRECTIONS.right.prompt, height: 54 });
+  check(/FIRST picture is a pose guide/.test(gp) && /RED line is the leg nearer/.test(gp) && /54 art pixels/.test(gp) && !/\{/.test(gp), "参考线的提示词：第一张是参考线，红近蓝远");
 }
 
 console.log(fails ? `${fails} 项没过` : "全部通过");
