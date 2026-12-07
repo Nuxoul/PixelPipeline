@@ -1,5 +1,7 @@
-/** 设置：AI 服务（照「添加 AI 服务」的样子）+ 我的预设 + 数据文件夹 */
+/** 设置：AI 服务与预设 + 风格模板（双标签页） */
 import { h, api, toast, esc, getPresets } from "./util.js";
+import { renderStyleManager } from "./styles.js";
+import { icon } from "./icons.js";
 
 const KIND_RULES = [
   { kind: "出图", re: /(gpt-image|dall-?e|imagen|flux|banana|midjourney|\bmj[-_]|stable-?diffusion|sdxl|\bsd3|seedream|seededit|kolors|recraft|ideogram|cogview|wanx|qwen-image|jimeng|playground|[-_/]image|image[-_]?gen)/i },
@@ -12,31 +14,64 @@ const kindOf = id => KIND_RULES.find(r => r.re.test(id))?.kind || "";
 let services = [];
 let info = null;
 
-export async function render(el) {
+export async function render(el, { query } = {}) {
   info = await api("/api/info");
   services = (await api("/api/services")).services;
+
+  const svcCountTag = h("span", { class: "tag" }, String(services.length));
+  const tabSvc = h("button", { class: "tab-btn", type: "button", role: "tab" }, icon("sliders", 14), "AI 服务与预设", svcCountTag);
+  const tabStyle = h("button", { class: "tab-btn", type: "button", role: "tab" }, icon("palette", 14), "风格模板");
+  const servicesPane = h("div", { class: "stack-lg" });
+  const styleBox = h("div", { class: "stack-lg" });
+
+  function switchTab(tab, syncUrl = false) {
+    const isStyles = tab === "styles";
+    tabSvc.classList.toggle("on", !isStyles);
+    tabSvc.setAttribute("aria-selected", String(!isStyles));
+    tabStyle.classList.toggle("on", isStyles);
+    tabStyle.setAttribute("aria-selected", String(isStyles));
+    servicesPane.classList.toggle("hidden", isStyles);
+    styleBox.classList.toggle("hidden", !isStyles);
+    if (syncUrl) {
+      const target = isStyles ? "#/settings?tab=styles" : "#/settings";
+      if (location.hash !== target) history.replaceState(null, "", target);
+    }
+  }
+  tabSvc.addEventListener("click", () => switchTab("services", true));
+  tabStyle.addEventListener("click", () => switchTab("styles", true));
+
   const list = h("div", { class: "svc-list" });
   const editor = h("div", { class: "svc-editor" });
-  el.append(
+  servicesPane.append(
     h("div", { class: "split" },
-      h("div", { class: "stack" },
+      h("div", { class: "stack-lg" },
         h("div", { class: "card" },
-          h("div", { class: "row", style: { alignItems: "center", marginBottom: "8px" } }, h("h3", { style: { margin: 0 } }, "AI 服务"), h("span", { class: "grow" }), h("button", { class: "btn sm primary", onclick: () => edit(null) }, "+ 添加服务")),
+          h("div", { class: "card-head" },
+            h("h3", {}, "AI 服务"),
+            h("span", { class: "grow" }),
+            h("button", { class: "btn sm primary", onclick: () => edit(null) }, icon("plus", 13), "添加服务")),
           list),
         await presetsCard(),
-        h("div", { class: "card" },
+        h("div", { class: "card stack" },
           h("h3", {}, "数据放在哪"),
-          h("div", { class: "muted mono", style: { wordBreak: "break-all" } }, info.dataDir),
-          h("div", { class: "muted", style: { marginTop: "6px" } }, "密钥、生成的原图、素材库、导出都在这个文件夹，不进 git。"),
-          h("button", { class: "btn sm", style: { marginTop: "8px" }, onclick: () => api("/api/open-folder", { method: "POST", body: { relDir: "library" } }).catch(e => toast(e.message, "err")) }, "打开素材库文件夹"))),
+          h("div", { class: "data-path mono" }, info.dataDir),
+          h("div", { class: "muted small" }, "密钥、生成的原图、素材库、导出都在这个文件夹，不进 git。"),
+          h("div", {}, h("button", { class: "btn sm", onclick: () => api("/api/open-folder", { method: "POST", body: { relDir: "library" } }).catch(e => toast(e.message, "err")) }, icon("folder", 13), "打开素材库文件夹")))),
       editor));
 
   function drawList(activeId) {
+    svcCountTag.textContent = String(services.length);
     list.innerHTML = "";
-    if (!services.length) list.append(h("div", { class: "muted" }, "还没有服务。点「+ 添加服务」，填接口地址和密钥。"));
+    if (!services.length) {
+      list.append(h("div", { class: "empty-state compact" },
+        h("div", { class: "empty-state-title" }, "还没有 AI 服务"),
+        h("div", { class: "empty-state-desc" }, "点右上角「添加服务」，填入接口地址和密钥即可开始出图。")));
+    }
     for (const s of services) {
       list.append(h("div", { class: `svc-item ${s.id === activeId ? "on" : ""}`, onclick: () => edit(s) },
-        h("div", {}, h("b", {}, s.name), s.hasKey ? "" : h("span", { class: "tag accent", style: { marginLeft: "6px" } }, "没填密钥")),
+        h("div", { class: "svc-item-top" },
+          h("b", { class: "grow" }, s.name),
+          s.hasKey ? h("span", { class: "tag ok" }, "已配密钥") : h("span", { class: "tag accent" }, "没填密钥")),
         h("div", { class: "muted mono small" }, s.baseUrl),
         h("div", { class: "muted small" }, `${s.format === "openai-chat" ? "Chat Completions" : "Images"} · ${s.models.length} 个模型`)));
     }
@@ -51,24 +86,31 @@ export async function render(el) {
     const name = h("input", { class: "inp", value: s.name, placeholder: "随便起，比如 lowseek 出图" });
     const url = h("input", { class: "inp mono", value: s.baseUrl, placeholder: "https://api.example.com/v1" });
     const key = h("input", { class: "inp mono", type: "password", value: "", placeholder: s.hasKey ? "已保存（留空就不改）" : "sk-..." });
-    const eye = h("button", { class: "btn sm ghost", onclick: () => { key.type = key.type === "password" ? "text" : "password"; } }, "显示");
+    const eye = h("button", { class: "btn ghost", type: "button", onclick: () => {
+      const show = key.type === "password";
+      key.type = show ? "text" : "password";
+      eye.textContent = show ? "隐藏" : "显示";
+    } }, "显示");
     const format = h("select", { class: "inp" }, ...info.formats.map(f => h("option", { value: f.id, selected: f.id === s.format }, f.name)));
     const extra = h("textarea", { class: "inp mono", rows: 4, placeholder: '{ "quality": "high", "background": "transparent" }' }, Object.keys(s.extra || {}).length ? JSON.stringify(s.extra, null, 2) : "");
-    const advanced = h("div", { class: "hidden stack" },
+    const advanced = h("div", { class: "hidden stack", style: { marginTop: "10px", padding: "12px", borderRadius: "var(--radius)", background: "var(--bg-subtle)", border: "1px solid var(--border)" } },
       h("label", { class: "field" }, h("span", {}, "每次请求额外带的参数（JSON，可空）"), extra),
       h("div", { class: "muted small" }, "比如 gpt-image 可以加 quality、background、output_format；Chat 格式的出图模型有时要加 modalities: [\"image\",\"text\"]。"));
     const search = h("input", { class: "inp", placeholder: "搜索模型 ID…" });
-    const avail = h("div", { class: "model-list" }, h("div", { class: "muted pad" }, "填好地址和密钥，点「获取列表」。"));
+    const avail = h("div", { class: "model-list" }, h("div", { class: "muted pad small" }, "填好地址和密钥，点「获取列表」。"));
     const chosen = h("div", { class: "model-list" });
     const custom = h("input", { class: "inp mono", placeholder: "输入模型 ID，如 my-model-v2" });
-    const fetchBtn = h("button", { class: "btn sm" }, "获取列表");
-    const count = h("span", { class: "tag" }, "0");
+    const fetchBtn = h("button", { class: "btn sm" }, icon("refresh", 13), "获取列表");
+    const count = h("span", { class: "tag blue" }, "0");
 
     const drawChosen = () => {
       count.textContent = String(s.models.length);
       chosen.innerHTML = "";
-      if (!s.models.length) chosen.append(h("div", { class: "muted pad" }, "还没选模型。在左边勾，或在下面手填。"));
-      for (const m of s.models) chosen.append(h("div", { class: "model-row" }, h("span", { class: "mono grow" }, m), kindOf(m) ? h("span", { class: "tag accent" }, kindOf(m)) : "", h("button", { class: "btn sm ghost", onclick: () => { s.models = s.models.filter(x => x !== m); drawChosen(); drawAvail(); } }, "移除")));
+      if (!s.models.length) chosen.append(h("div", { class: "muted pad small" }, "还没选模型。在左边勾，或在下面手填。"));
+      for (const m of s.models) chosen.append(h("div", { class: "model-row" },
+        h("span", { class: "mono grow" }, m),
+        kindOf(m) ? h("span", { class: "tag accent" }, kindOf(m)) : "",
+        h("button", { class: "btn xs ghost danger", onclick: () => { s.models = s.models.filter(x => x !== m); drawChosen(); drawAvail(); } }, "移除")));
     };
     const drawAvail = () => {
       if (!fetched.length) return;
@@ -79,9 +121,11 @@ export async function render(el) {
         const on = s.models.includes(m.id);
         avail.append(h("label", { class: `model-row ${on ? "on" : ""}` },
           h("input", { type: "checkbox", checked: on, onchange: e => { s.models = e.target.checked ? [...s.models, m.id] : s.models.filter(x => x !== m.id); drawChosen(); drawAvail(); } }),
-          h("span", { class: "mono grow" }, m.id), kindOf(m.id) ? h("span", { class: "tag accent" }, kindOf(m.id)) : "", m.owner ? h("span", { class: "muted small" }, m.owner) : ""));
+          h("span", { class: "mono grow" }, m.id),
+          kindOf(m.id) ? h("span", { class: "tag accent" }, kindOf(m.id)) : "",
+          m.owner ? h("span", { class: "muted xs" }, m.owner) : ""));
       }
-      if (!shown.length) avail.append(h("div", { class: "muted pad" }, "没有匹配的模型"));
+      if (!shown.length) avail.append(h("div", { class: "muted pad small" }, "没有匹配的模型"));
     };
     search.addEventListener("input", drawAvail);
     fetchBtn.addEventListener("click", async () => {
@@ -93,8 +137,12 @@ export async function render(el) {
         toast(`取到 ${fetched.length} 个模型（出图模型排在前面）`, "ok");
       } catch (e) {
         avail.innerHTML = "";
-        avail.append(h("div", { class: "err pad" }, `获取失败：${e.message}`));
-      } finally { fetchBtn.disabled = false; fetchBtn.textContent = "获取列表"; }
+        avail.append(h("div", { class: "err pad small" }, `获取失败：${e.message}`));
+      } finally {
+        fetchBtn.disabled = false;
+        fetchBtn.innerHTML = "";
+        fetchBtn.append(icon("refresh", 13), "获取列表");
+      }
     });
     const addCustom = () => { const v = custom.value.trim(); if (v && !s.models.includes(v)) { s.models.push(v); custom.value = ""; drawChosen(); drawAvail(); } };
     custom.addEventListener("keydown", e => { if (e.key === "Enter") addCustom(); });
@@ -124,43 +172,58 @@ export async function render(el) {
     }
 
     editor.append(h("div", { class: "card svc-card" },
-      h("div", { class: "row", style: { alignItems: "center", marginBottom: "10px" } },
-        h("h3", { style: { margin: 0 } }, isNew ? "添加 AI 服务" : "编辑 AI 服务"), h("span", { class: "grow" }),
-        h("button", { class: "btn sm ghost", onclick: () => advanced.classList.toggle("hidden") }, "高级设置"),
-        isNew ? "" : h("button", { class: "btn sm danger", onclick: remove }, "删除"),
-        h("button", { class: "btn sm primary", onclick: save }, "保存服务")),
+      h("div", { class: "card-head" },
+        h("h3", {}, isNew ? "添加 AI 服务" : `编辑 AI 服务：${s.name}`),
+        h("span", { class: "grow" }),
+        h("button", { class: "btn sm ghost", onclick: () => advanced.classList.toggle("hidden") }, icon("sliders", 13), "高级设置"),
+        isNew ? "" : h("button", { class: "btn sm danger", onclick: remove }, icon("trash", 13), "删除"),
+        h("button", { class: "btn sm primary", onclick: save }, icon("check", 13), "保存服务")),
       h("div", { class: "grid2" },
         h("label", { class: "field" }, h("span", {}, "名称"), name),
         h("label", { class: "field" }, h("span", {}, "接口地址"), url)),
       h("div", { class: "grid2", style: { marginTop: "10px" } },
-        h("div", { class: "field" }, h("span", {}, "API 密钥"), h("div", { class: "row", style: { flexWrap: "nowrap" } }, key, eye)),
+        h("div", { class: "field" }, h("span", {}, "API 密钥"), h("div", { class: "row center nowrap" }, key, eye)),
         h("label", { class: "field" }, h("span", {}, "接口格式"), format)),
       advanced,
-      h("div", { class: "muted small", style: { margin: "8px 0" } }, "Images：gpt-image、dall-e 这类走 /images/generations（带参考图时走 /images/edits）。Chat Completions：在聊天回复里带图的模型（比如一些 Gemini 出图模型的中转）。不确定就两个都试试。"),
+      h("div", { class: "callout", style: { marginTop: "12px" } },
+        icon("info", 14),
+        h("span", {}, "Images：gpt-image、dall-e 这类走 /images/generations（带参考图时走 /images/edits）。Chat Completions：在聊天回复里带图的模型（比如一些 Gemini 出图模型的中转）。不确定就两个都试试。")),
       h("div", { class: "models-two" },
         h("div", { class: "models-pane" },
-          h("div", { class: "row", style: { alignItems: "center" } }, h("b", {}, "该服务的模型"), fetchBtn, h("span", { class: "grow" })),
+          h("div", { class: "row center" }, h("b", {}, "该服务的模型"), h("span", { class: "grow" }), fetchBtn),
           search, avail),
         h("div", { class: "models-pane" },
-          h("div", { class: "row", style: { alignItems: "center" } }, h("b", {}, "模型设置"), count),
+          h("div", { class: "row center" }, h("b", {}, "已选模型"), count),
           chosen,
-          h("div", { class: "field" }, h("span", {}, "自定义"), h("div", { class: "row", style: { flexWrap: "nowrap" } }, custom, h("button", { class: "btn sm", onclick: addCustom }, "+ 添加自定义模型")))))));
+          h("div", { class: "field" }, h("span", {}, "手动添加模型"), h("div", { class: "row center nowrap" }, custom, h("button", { class: "btn", onclick: addCustom }, icon("plus", 13), "添加")))))));
     drawChosen();
   }
 
   drawList();
   if (services.length) edit(services[0]); else edit(null);
+
+  el.append(
+    h("div", { class: "tabs-bar", role: "tablist", "aria-label": "设置分类" }, tabSvc, tabStyle),
+    servicesPane,
+    styleBox);
+
+  switchTab(query?.tab === "styles" ? "styles" : "services", false);
+  await renderStyleManager(styleBox);
 }
 
 async function presetsCard() {
   const p = await getPresets(true);
-  const box = h("div", { class: "card" }, h("h3", {}, "我的预设"));
+  const body = h("div", { class: "stack-sm" });
+  const box = h("div", { class: "card stack" }, h("h3", {}, "我的预设"), body);
   const draw = () => {
-    box.querySelectorAll(".preset-row, .muted").forEach(n => n.remove());
-    if (!p.myKinds.length) box.append(h("div", { class: "muted" }, "在「出图」页设好尺寸、颜色数这些，点「存为我的预设」就会出现在这里。团队共用的预设在 pixel/presets/presets.json，改了提交 git 大家都有。"));
-    for (const k of p.myKinds) box.append(h("div", { class: "preset-row row", style: { alignItems: "center" } },
-      h("span", { class: "grow" }, `${k.name}  `, h("span", { class: "muted small" }, `${k.size?.join("×")} · ${k.colors} 色`)),
-      h("button", { class: "btn sm ghost danger", onclick: async () => {
+    body.innerHTML = "";
+    if (!p.myKinds.length) {
+      body.append(h("div", { class: "muted small" }, "在「出图」页设好尺寸、颜色数这些，点「存为我的预设」就会出现在这里。团队共用的预设在 pixel/presets/presets.json，改了提交 git 大家都有。"));
+      return;
+    }
+    for (const k of p.myKinds) body.append(h("div", { class: "preset-row row center" },
+      h("span", { class: "grow" }, h("b", {}, k.name), " ", h("span", { class: "muted xs mono" }, `${k.size?.join("×")} · ${k.colors} 色`)),
+      h("button", { class: "btn xs ghost danger", onclick: async () => {
         p.myKinds = p.myKinds.filter(x => x !== k);
         Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } }));
         draw();

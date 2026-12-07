@@ -3,9 +3,11 @@
  *   #/character            pick a character from the library, or upload a picture
  *   #/character/<assetId>  work on that character
  */
-import { h, api, toast, navigate, generateImages, modal, esc } from "./util.js";
-import { loadRgba, rgbaToDataUrl, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
+import { h, api, toast, navigate, generateImages, modal, esc, getPresets } from "./util.js";
+import { loadRgba, rgbaToDataUrl, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl, shrinkToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
+import { stylePicker } from "./styles.js";
+import { icon } from "./icons.js";
 import { pixelize } from "/shared/pixelize.js";
 import * as C from "/shared/character.js";
 
@@ -30,23 +32,48 @@ export async function render(el, { arg }) {
 
 async function renderPick(el) {
   const { assets } = await api("/api/assets");
-  const chars = assets.filter(a => a.kind === "character");
-  const others = assets.filter(a => a.kind !== "character");
+  const presets = await getPresets();
+  const isChar = a => a.kind === "character" || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions));
+  const chars = assets.filter(isChar);
+  const others = assets.filter(a => !isChar(a));
   const thumb = a => {
     const v = a.versions.find(x => x.v === a.current) || a.versions.at(-1);
     return h("div", { class: "thumb", onclick: () => navigate(`#/character/${a.id}`) },
       h("div", { class: "pic checker" }, h("img", { src: `/data/library/${a.id}/${v.file}`, class: "px" })),
-      h("div", { class: "name" }, a.name, a.animations?.length ? h("span", { class: "tag accent", style: { marginLeft: "6px" } }, `${a.animations.length} 段动画`) : null));
+      h("div", { class: "name", title: a.name }, a.name),
+      h("div", { class: "thumb-meta" },
+        a.animations?.length ? h("span", { class: "tag accent" }, `${a.animations.length} 段动画`) : h("span", { class: "tag mono" }, `${v.w}×${v.h}`)));
   };
   const file = h("input", { type: "file", accept: "image/*", style: { display: "none" } });
   file.addEventListener("change", () => file.files[0] && uploadConcept(file.files[0]));
   el.append(
+    h("div", { class: "card char-hero" },
+      h("div", { class: "stack-sm" },
+        h("h3", { style: { fontSize: "var(--fs-lg)" } }, "人物动画工作台"),
+        h("div", { class: "muted small" }, "选一张全身单人定稿，自动按方向生成逐帧动作，直接保存并导出给游戏引擎。"),
+        h("div", { class: "char-hero-steps" },
+          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "1"), "选或传定稿"),
+          h("span", { class: "char-hero-arrow" }, "→"),
+          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "2"), "生成各方向"),
+          h("span", { class: "char-hero-arrow" }, "→"),
+          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "3"), "生成动作帧"),
+          h("span", { class: "char-hero-arrow" }, "→"),
+          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "4"), "保存与导出"))),
+      h("div", { class: "row center" },
+        h("button", { class: "btn primary", onclick: () => file.click() }, icon("upload", 14), "上传一张定稿图"),
+        h("button", { class: "btn", onclick: () => navigate("#/generate") }, icon("sparkle", 14), "去出图做定稿"),
+        file)),
     h("div", { class: "card" },
-      h("h3", {}, "人物动画"),
-      h("p", { class: "muted" }, "先选一张人物定稿（全身、单个人物），再按它生成各个方向和动作。定稿可以在「出图」里做，类型选「人物（定稿）」，存进素材库。"),
-      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => file.click() }, "上传一张定稿图"), h("button", { class: "btn ghost", onclick: () => navigate("#/generate") }, "去出图做定稿"), file)),
-    h("div", { class: "card" }, h("h3", {}, `人物（${chars.length}）`), chars.length ? h("div", { class: "thumbs" }, chars.map(thumb)) : h("div", { class: "muted" }, "素材库里还没有人物。")),
-    others.length ? h("div", { class: "card" }, h("h3", {}, `其它素材（${others.length}）`), h("p", { class: "muted" }, "也可以拿这些当定稿。"), h("div", { class: "thumbs" }, others.map(thumb))) : null);
+      h("div", { class: "card-head" }, h("h3", {}, "人物定稿"), h("span", { class: "tag blue" }, `${chars.length} 个`)),
+      chars.length
+        ? h("div", { class: "thumbs" }, chars.map(thumb))
+        : h("div", { class: "empty-state compact" },
+            h("div", { class: "empty-state-ico" }, icon("character", 20)),
+            h("div", { class: "empty-state-title" }, "素材库里还没有人物"),
+            h("div", { class: "empty-state-desc" }, "可以点上方「上传一张定稿图」，或者去「出图」页把类型选成「人物（定稿）」生成一张。"))),
+    others.length ? h("div", { class: "card" },
+      h("div", { class: "card-head" }, h("h3", {}, "其它素材"), h("span", { class: "tag" }, `${others.length} 个`), h("span", { class: "muted small" }, "也可以拿这些当定稿")),
+      h("div", { class: "thumbs" }, others.map(thumb))) : null);
 }
 
 async function uploadConcept(f) {
@@ -66,7 +93,25 @@ async function uploadConcept(f) {
 
 // ─── state ─────────────────────────────────────────────────────────────────────
 
-const DEFAULT_SETTINGS = { directions: 4, mirror: true, size: "1536x1024", bg: "magenta", keepPalette: true, note: "", parallel: 2 };
+const DEFAULT_SETTINGS = { v: 2, directions: 4, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
+// action prompts of the first version → the pose-list prompts (work saved before 12-07 afternoon)
+const OLD_ACTION_PROMPTS = {
+  "a walking cycle: legs alternate, arms swing, body bobs slightly": "walk",
+  "a melee attack: wind up, strike forward, follow through, return to stance": "attack",
+  "a death animation: gets hit, staggers, falls down and lies still on the ground in the last frame": "death",
+  "an idle breathing loop: standing still, subtle up-and-down breathing motion": "idle"
+};
+function migrateSettings(st) {
+  if ((st.v || 1) >= 2) return st;
+  return { ...st, v: 2, bg: "transparent", size: "fit", layout: "grid", dirMode: "each", matchHeight: true };
+}
+function migrateActions(list) {
+  return list.map(a => {
+    const id = OLD_ACTION_PROMPTS[a.prompt];
+    const def = id && C.DEFAULT_ACTIONS.find(x => x.id === id);
+    return def ? { ...a, prompt: def.prompt } : a;
+  });
+}
 const key = (actionId, dir) => `${actionId}|${dir}`;
 const dirSet = () => C.DIRECTION_SETS[S.settings.directions] || C.DIRECTION_SETS[4];
 const mirrorSource = d => (S.settings.mirror && C.MIRROR_OF[d] && dirSet().includes(C.MIRROR_OF[d]) ? C.MIRROR_OF[d] : null);
@@ -98,12 +143,16 @@ async function loadState(id) {
   const concept = C.frameFromRegion(img.rgba, img.w, img.h);
   if (!concept) throw new Error("定稿图是空的");
   const saved = JSON.parse(localStorage.getItem(LS) || "{}");
+  // the asset's kind may bring its own directions and actions (pixel/presets/presets.json)
+  const kindPreset = (await getPresets()).kinds.find(k => k.id === asset.kind) || {};
+  const kindActions = Array.isArray(kindPreset.actions) && kindPreset.actions.every(a => a && typeof a === "object") ? kindPreset.actions : null;
   const s = {
     id, asset, concept,
     palette: C.paletteOf(concept.rgba),
-    settings: { ...DEFAULT_SETTINGS, ...(saved.settings || {}), ...(work.settings || {}) },
-    actions: (work.actions?.length ? work.actions : C.DEFAULT_ACTIONS).map(a => ({ ...a })),
-    prompts: { ...C.DEFAULT_PROMPTS, ...(work.prompts || {}) },
+    settings: migrateSettings({ ...DEFAULT_SETTINGS, ...(saved.settings || {}), ...(!work.settings && kindPreset.directions ? { directions: kindPreset.directions } : {}), ...(work.settings || {}) }),
+    actions: migrateActions((work.actions?.length ? work.actions : kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))),
+    kindActions,
+    prompts: work.prompts?.version === C.PROMPTS_VERSION ? { ...C.DEFAULT_PROMPTS, ...work.prompts } : { ...C.DEFAULT_PROMPTS },
     dirs: {}, cells: {},
     stop: false, aborts: new Set(), busy: 0, saveTimer: 0
   };
@@ -144,7 +193,7 @@ async function saveWork() {
   const cells = {};
   for (const [k, v] of Object.entries(S.cells)) {
     if (!v) continue;
-    const meta = { rawFile: v.rawFile || null, mirrored: Boolean(v.mirrored), warnings: v.warnings || [], status: v.status === "running" ? "idle" : v.status, error: v.error || "", prompt: v.prompt || "" };
+    const meta = { rawFile: v.rawFile || null, rows: v.rows || 1, mirrored: Boolean(v.mirrored), warnings: v.warnings || [], status: v.status === "running" ? "idle" : v.status, error: v.error || "", prompt: v.prompt || "" };
     if (v.frames?.length) {
       const st = C.stripFromFrames(v.frames, cv);
       Object.assign(meta, { png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: v.frames.length, cx: cv.cx, base: cv.base });
@@ -170,26 +219,40 @@ async function saveAnimations() {
   const { asset } = await api(`/api/character/${S.id}/animations`, { method: "PUT", body: { animations } });
   S.asset = asset;
   await saveWork();
+  drawAll();
   return asset;
 }
 
 // ─── generation ────────────────────────────────────────────────────────────────
 
 function bgPrompt() {
-  return C.BACKGROUNDS[S.settings.bg] || C.BACKGROUNDS.magenta;
+  return C.BACKGROUNDS[S.settings.bg] || C.BACKGROUNDS.transparent;
+}
+
+// the chosen style template goes in front of every prompt
+function withStyle(text) {
+  const st = S.style?.get();
+  return st?.prefix ? `${st.prefix.trim()} ${text}` : text;
 }
 
 function directionsPrompt() {
   const list = genDirs();
-  return C.buildPrompt(S.prompts.directions, {
+  return withStyle(C.buildPrompt(S.prompts.directions, {
     count: list.length,
     list: list.map((d, i) => `${i + 1}) ${C.DIRECTIONS[d].prompt}`).join(", "),
     bg: bgPrompt(), note: S.settings.note
-  });
+  }));
 }
 
+// one direction on its own (dirMode "each")
+function directionPrompt(d) {
+  return withStyle(C.buildPrompt(S.prompts.direction, { view: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note }));
+}
+
+const gridOf = a => C.gridFor(a.frames, S.settings.layout);
+
 function stripPrompt(a, d) {
-  return C.buildPrompt(S.prompts.strip, { count: a.frames, action: a.prompt, direction: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note });
+  return withStyle(C.buildPrompt(S.prompts.strip, { count: a.frames, layout: C.layoutWords(gridOf(a)), action: a.prompt, direction: C.DIRECTIONS[d].prompt, bg: bgPrompt(), note: S.settings.note }));
 }
 
 function ensurePicked() {
@@ -198,21 +261,36 @@ function ensurePicked() {
   return p;
 }
 
-const procOpts = refHeight => ({ palette: S.settings.keepPalette ? S.palette : null, colors: S.settings.keepPalette ? 0 : 16, refHeight });
+const procOpts = refHeight => ({ palette: S.settings.keepPalette ? S.palette : null, colors: S.settings.keepPalette ? 0 : 16, refHeight, matchHeight: S.settings.matchHeight !== false });
 
-async function runGenerate({ prompt, refFrame, count }) {
+// the concept's original AI picture (more detail than the pixel version) — second reference picture
+async function conceptRawRef() {
+  if (S.conceptRawRef !== undefined) return S.conceptRawRef;
+  const v = S.asset.versions.find(x => x.v === S.asset.current) || S.asset.versions.at(-1);
+  S.conceptRawRef = null;
+  if (v?.raw) { try { S.conceptRawRef = await shrinkToDataUrl(`/data/library/${S.id}/${v.raw}`, 1024); } catch { /* no raw picture */ } }
+  return S.conceptRawRef;
+}
+
+async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows: 1 } }) {
   const p = ensurePicked();
   if (!p) throw new Error("没选模型");
   const ac = new AbortController();
   S.aborts.add(ac);
   try {
     const ref = C.placeFrame(refFrame, C.canvasFor([refFrame], 2));
+    const refs = [enlargeToDataUrl(ref.rgba, ref.w, ref.h, 512)];
+    const rawRef = await conceptRawRef();
+    if (rawRef) refs.push(rawRef);
+    // real transparency: OpenAI Images (gpt-image) takes background = "transparent"
+    const extra = S.settings.bg === "transparent" && p.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {};
     const r = await generateImages({
-      serviceId: p.serviceId, model: p.model, prompt, n: 1, size: S.settings.size,
-      refImages: [enlargeToDataUrl(ref.rgba, ref.w, ref.h, 512)], signal: ac.signal
+      serviceId: p.serviceId, model: p.model, prompt, n: 1,
+      size: S.settings.size === "fit" ? C.sizeForGrid(grid) : S.settings.size,
+      refImages: refs, extra, signal: ac.signal
     });
     const raw = await loadRgba(r.images[0].url);
-    const res = C.processStrip(raw.rgba, raw.w, raw.h, { count, ...procOpts(refFrame.by + 1) });
+    const res = C.processStrip(raw.rgba, raw.w, raw.h, { count, rows: grid.rows, cols: grid.cols, ...procOpts(refFrame.by + 1) });
     return { ...res, rawFile: r.images[0].file };
   } finally {
     S.aborts.delete(ac);
@@ -234,8 +312,29 @@ async function generateDirections() {
   drawAll();
   const prompt = S.prompts.directionsOverride?.trim() || directionsPrompt();
   try {
-    const r = await runGenerate({ prompt, refFrame: S.concept, count: list.length });
-    list.forEach((d, i) => { S.dirs[d] = { frame: r.frames[i], rawFile: r.rawFile, status: "done", mirrored: false, warnings: r.warnings, prompt }; });
+    if (S.settings.dirMode === "sheet") {
+      const r = await runGenerate({ prompt, refFrame: S.concept, count: list.length, grid: { cols: list.length, rows: 1 } });
+      list.forEach((d, i) => { S.dirs[d] = { frame: r.frames[i], rawFile: r.rawFile, status: "done", mirrored: false, warnings: r.warnings, prompt }; });
+    } else {
+      // each direction its own request: models follow "front / back / side" much better one at a time
+      const queue = list.slice(), errors = [];
+      const worker = async () => {
+        while (queue.length && !S.stop) {
+          const d = queue.shift();
+          const pr = directionPrompt(d);
+          try {
+            const r = await runGenerate({ prompt: pr, refFrame: S.concept, count: 1, grid: { cols: 1, rows: 1 } });
+            S.dirs[d] = { frame: r.frames[0], rawFile: r.rawFile, status: "done", mirrored: false, warnings: r.warnings, prompt: pr };
+          } catch (err) {
+            S.dirs[d] = { ...(S.dirs[d] || {}), status: "error", error: err.message };
+            errors.push(err);
+          }
+          drawAll();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(list.length, S.settings.parallel || 2)) }, worker));
+      if (errors.length === list.length) throw errors[0];
+    }
     for (const d of set) {
       const src = mirrorSource(d);
       if (src && S.dirs[src]?.frame) S.dirs[d] = { frame: C.mirrorFrame(S.dirs[src].frame), status: "done", mirrored: true, warnings: [] };
@@ -255,7 +354,7 @@ function deriveMirrors(actionId) {
     const src = mirrorSource(d);
     if (!src) continue;
     const c = S.cells[key(actionId, src)];
-    if (c?.frames?.length) S.cells[key(actionId, d)] = { frames: c.frames.map(C.mirrorFrame), status: "done", mirrored: true, warnings: [], rawFile: c.rawFile };
+    if (c?.frames?.length) S.cells[key(actionId, d)] = { frames: c.frames.map(C.mirrorFrame), status: "done", mirrored: true, warnings: [], rawFile: c.rawFile, rows: c.rows || 1 };
   }
 }
 
@@ -269,8 +368,8 @@ async function generateCell(a, d, { promptOverride } = {}) {
   S.cells[k] = { ...(S.cells[k] || {}), status: "running", error: "" };
   drawAll();
   try {
-    const r = await runGenerate({ prompt, refFrame: ref, count: a.frames });
-    S.cells[k] = { frames: r.frames, rawFile: r.rawFile, status: "done", warnings: r.warnings, prompt: promptOverride?.trim() ? prompt : (S.cells[k]?.prompt || ""), mirrored: false };
+    const r = await runGenerate({ prompt, refFrame: ref, count: a.frames, grid: gridOf(a) });
+    S.cells[k] = { frames: r.frames, rawFile: r.rawFile, rows: gridOf(a).rows, status: "done", warnings: r.warnings, prompt: promptOverride?.trim() ? prompt : (S.cells[k]?.prompt || ""), mirrored: false };
     deriveMirrors(a.id);
   } catch (err) {
     S.cells[k] = { ...(S.cells[k] || {}), status: /abort/i.test(err.message) ? "idle" : "error", error: /abort/i.test(err.message) ? "" : err.message };
@@ -323,37 +422,41 @@ function stopAll() {
 
 // ─── page ──────────────────────────────────────────────────────────────────────
 
-let progressEl = null, countEl = null, dirsEl = null, gridEl = null;
+let progressEl = null, countEl = null, dirsEl = null, gridEl = null, stepperEl = null, settingsMetaEl = null, actionsMetaEl = null;
 
 function progress(t) { if (progressEl) progressEl.textContent = t; }
 
 function requestCount() {
-  const dirsReq = dirSet().length > 1 ? 1 : 0;
+  const dirsReq = dirSet().length > 1 ? (S.settings.dirMode === "sheet" ? 1 : genDirs().length) : 0;
   const cellReq = S.actions.length * genDirs().length;
   return { dirsReq, cellReq };
 }
 
 async function renderCharacter(el, id) {
-  el.append(h("div", { class: "card" }, h("span", { class: "spinner" }), " 读取中…"));
+  el.append(h("div", { class: "card row center" }, h("span", { class: "spinner" }), " 读取人物数据中…"));
   try {
     S = await loadState(id);
   } catch (err) {
     el.innerHTML = "";
-    el.append(h("div", { class: "card err" }, `打不开：${err.message}`), h("a", { href: "#/character" }, "← 回到人物列表"));
+    el.append(
+      h("div", { class: "card stack" },
+        h("div", { class: "callout err" }, icon("warn", 15), `打不开：${err.message}`),
+        h("div", {}, h("a", { href: "#/character", class: "btn sm" }, icon("arrowLeft", 13), "回到人物列表"))));
     return;
   }
   el.innerHTML = "";
-  S.picker = await servicePicker();
+  S.picker = await servicePicker({ onChange: () => updateSummaries() });
+  S.style = await stylePicker({ onChange: () => { updateSummaries(); S?.refreshExample?.(); } });
 
-  const conceptCv = h("canvas", { class: "px checker" });
+  const conceptCv = h("canvas", { class: "px" });
   const cvc = C.canvasFor([S.concept], 1);
   const pc = C.placeFrame(S.concept, cvc);
-  drawScaled(conceptCv, pc.rgba, pc.w, pc.h, fitScale(pc.w, pc.h, 96, 96), { checker: false });
+  drawScaled(conceptCv, pc.rgba, pc.w, pc.h, fitScale(pc.w, pc.h, 64, 64), { checker: false });
 
   const saveBtn = h("button", { class: "btn primary", onclick: async () => {
     try { saveBtn.disabled = true; const a = await saveAnimations(); toast(`已保存 ${a.animations.length} 段动画到素材「${a.name}」`, "ok"); }
     catch (err) { toast(`保存失败：${err.message}`, "err"); } finally { saveBtn.disabled = false; }
-  } }, "保存到素材");
+  } }, icon("check", 14), "保存到素材");
   const exportBtn = h("button", { class: "btn", onclick: async () => {
     try {
       const a = await saveAnimations();
@@ -361,34 +464,121 @@ async function renderCharacter(el, id) {
       try { mod = await import("./export-dialog.js"); } catch { toast("导出窗口还没好", "err"); return; }
       mod.openExportDialog(a);
     } catch (err) { toast(`导出前保存失败：${err.message}`, "err"); }
-  } }, "导出…");
+  } }, icon("download", 14), "导出…");
 
-  el.append(h("div", { class: "card char-head" },
-    h("a", { href: "#/character", class: "btn ghost sm" }, "← 人物列表"),
-    conceptCv,
-    h("div", { class: "grow" }, h("b", {}, S.asset.name), h("div", { class: "muted" }, `定稿 ${S.concept.w}×${S.concept.by + 1} 像素，${S.palette.length} 种颜色`)),
-    saveBtn, exportBtn));
+  stepperEl = h("div", { class: "char-stepper" });
 
-  el.append(settingsCard(), actionsCard(), promptsCard());
+  el.append(h("div", { class: "card char-top-card" },
+    h("div", { class: "char-head" },
+      h("a", { href: "#/character", class: "btn ghost sm" }, icon("arrowLeft", 13), "人物列表"),
+      h("div", { class: "char-concept-frame checker" }, conceptCv),
+      h("div", { class: "char-title-group grow" },
+        h("div", { class: "char-title" }, S.asset.name),
+        h("div", { class: "muted small mono" }, `定稿 ${S.concept.w}×${S.concept.by + 1} 像素 · ${S.palette.length} 种颜色`)),
+      h("div", { class: "char-head-actions" }, saveBtn, exportBtn)),
+    stepperEl));
 
-  countEl = h("span", { class: "muted" });
+  const hasAnyProgress = dirSet().some(d => S.dirs[d]?.frame) || S.actions.some(a => dirSet().some(d => S.cells[key(a.id, d)]?.frames?.length));
+  const openSettingsByDefault = !S.picker.get() || !hasAnyProgress;
+
+  el.append(settingsCard(openSettingsByDefault), actionsCard(false), promptsCard());
+
+  countEl = h("span", { class: "tag" });
   progressEl = h("span", { class: "char-progress" });
   el.append(h("div", { class: "card char-bar" },
-    h("button", { class: "btn", onclick: generateDirections }, "生成方向"),
-    h("button", { class: "btn primary", onclick: () => generateAll() }, "生成全部动画"),
-    h("button", { class: "btn ghost", onclick: () => { if (confirm("把所有动画都重新生成一遍？会按格子数重新花钱。")) generateAll({ redo: true }); } }, "全部重做"),
-    h("button", { class: "btn ghost danger", onclick: stopAll }, "停止"),
-    countEl, h("span", { class: "grow" }), progressEl));
+    h("button", { class: "btn", onclick: generateDirections }, icon("character", 14), "1. 生成方向"),
+    h("button", { class: "btn primary", onclick: () => generateAll() }, icon("sparkle", 14), "2. 生成全部动画"),
+    h("button", { class: "btn ghost", onclick: () => { if (confirm("把所有动画都重新生成一遍？会按格子数重新花钱。")) generateAll({ redo: true }); } }, icon("refresh", 14), "全部重做"),
+    h("button", { class: "btn ghost danger", onclick: stopAll }, icon("stop", 13), "停止"),
+    h("span", { class: "char-bar-sep" }),
+    countEl,
+    h("span", { class: "grow" }),
+    progressEl));
 
   dirsEl = h("div", { class: "char-dirs" });
   gridEl = h("div", { class: "char-grid" });
-  el.append(h("div", { class: "card" }, h("h3", {}, "方向"), h("p", { class: "muted" }, "按定稿生成各个朝向，后面每个动作都拿对应朝向当参考。"), dirsEl));
-  el.append(h("div", { class: "card" }, h("h3", {}, "动画"), h("p", { class: "muted" }, "每格是一个「动作 × 方向」，鼠标点格子打开逐帧查看和修改。"), gridEl));
+  el.append(h("div", { class: "card" },
+    h("div", { class: "card-head" },
+      h("span", { class: "step-num" }, "2"),
+      h("h3", {}, "各朝向定稿"),
+      h("span", { class: "muted small" }, "按定稿生成各个朝向，后面每个动作都拿对应朝向当参考")),
+    dirsEl));
+  el.append(h("div", { class: "card" },
+    h("div", { class: "card-head" },
+      h("span", { class: "step-num" }, "3"),
+      h("h3", {}, "动作 × 方向矩阵"),
+      h("span", { class: "muted small" }, "点击任意已完成格子可逐帧微调和重新切帧")),
+    h("div", { class: "char-grid-scroll" }, gridEl)));
+
   drawAll();
   startTicker();
 }
 
-function settingsCard() {
+function updateSummaries() {
+  if (!S) return;
+  if (settingsMetaEl) {
+    settingsMetaEl.innerHTML = "";
+    const pick = S.picker?.get();
+    settingsMetaEl.append(
+      pick ? h("span", { class: "tag blue" }, `${pick.serviceName} / ${pick.model}`) : h("span", { class: "tag err" }, "未选服务"),
+      h("span", { class: "tag" }, `${S.settings.directions} 方向`),
+      S.settings.mirror ? h("span", { class: "tag" }, "左右镜像") : "",
+      S.settings.keepPalette ? h("span", { class: "tag" }, "固定定稿色板") : "",
+      h("span", { class: "tag" }, { transparent: "透明背景", magenta: "品红背景", green: "绿幕", white: "白底" }[S.settings.bg] || S.settings.bg),
+      h("span", { class: "tag" }, S.settings.dirMode === "sheet" ? "方向一张图出" : "方向单独出"));
+  }
+  if (actionsMetaEl) {
+    actionsMetaEl.innerHTML = "";
+    actionsMetaEl.append(
+      h("span", { class: "tag blue" }, `${S.actions.length} 个动作`),
+      ...S.actions.slice(0, 6).map(a => h("span", { class: "tag" }, `${a.name} ${a.frames}帧`)));
+  }
+}
+
+function updateStepper() {
+  if (!S || !stepperEl) return;
+  const dirs = dirSet();
+  const dirDone = dirs.filter(d => Boolean(S.dirs[d]?.frame)).length;
+  const dirRunning = dirs.some(d => S.dirs[d]?.status === "running");
+  const dirError = dirs.some(d => S.dirs[d]?.status === "error" && !S.dirs[d]?.frame);
+  const dirState = dirRunning ? "is-active" : dirError ? "is-error" : dirDone === dirs.length && dirs.length > 0 ? "is-done" : "is-active";
+  const dirStat = dirRunning ? "正在生成方向…" : dirError ? "方向生成出错" : `${dirDone} / ${dirs.length} 已完成`;
+
+  const totalCells = S.actions.length * dirs.length;
+  let cellDone = 0, cellRunning = 0, cellErr = 0;
+  for (const a of S.actions) for (const d of dirs) {
+    const c = S.cells[key(a.id, d)] || {};
+    const st = tileStatus(c, Boolean(c.frames?.length));
+    if (st === "done") cellDone++;
+    else if (st === "running") cellRunning++;
+    else if (st === "error") cellErr++;
+  }
+  const cellState = cellRunning ? "is-active" : cellErr ? "is-error" : totalCells > 0 && cellDone === totalCells ? "is-done" : (dirDone === dirs.length ? "is-active" : "");
+  const cellStat = cellRunning
+    ? `生成中（${cellDone}/${totalCells}）`
+    : cellErr
+      ? `${cellDone}/${totalCells} 完成 · ${cellErr} 失败`
+      : `${cellDone} / ${totalCells} 完成`;
+
+  const savedCount = S.asset?.animations?.length || 0;
+  const saveState = savedCount > 0 ? "is-done" : cellDone > 0 ? "is-active" : "";
+  const saveStat = savedCount > 0 ? `已保存 ${savedCount} 段动画` : (cellDone > 0 ? "可点右上角保存 / 导出" : "等动画生成完");
+
+  const stepNode = (idx, title, stat, cls) => h("div", { class: `char-step ${cls}` },
+    h("span", { class: "char-step-idx" }, cls === "is-done" ? "✓" : idx),
+    h("div", { class: "char-step-body" },
+      h("span", { class: "char-step-name" }, title),
+      h("span", { class: "char-step-stat" }, stat)));
+
+  stepperEl.innerHTML = "";
+  stepperEl.append(
+    stepNode("1", "人物定稿", `${S.concept.w}×${S.concept.by + 1} · ${S.palette.length} 色`, "is-done"),
+    stepNode("2", "各方向图", dirStat, dirState),
+    stepNode("3", "动作 × 方向", cellStat, cellState),
+    stepNode("4", "保存与导出", saveStat, saveState));
+}
+
+function settingsCard(openDefault) {
   const st = S.settings;
   const sel = (val, opts, on) => {
     const s = h("select", { class: "inp", onchange: e => { on(e.target.value); } }, opts.map(([v, t]) => h("option", { value: v }, t)));
@@ -396,23 +586,35 @@ function settingsCard() {
     return s;
   };
   const changed = () => { drawAll(); scheduleSave(); };
-  return h("div", { class: "card" },
-    h("h3", {}, "设置"),
-    S.picker.el,
-    h("div", { class: "grid3", style: { marginTop: "10px" } },
-      h("label", { class: "field" }, h("span", {}, "方向数"), sel(st.directions, [["4", "4 个（下 / 上 / 左 / 右）"], ["8", "8 个（加斜向）"], ["1", "1 个（只要侧面，横版用）"]], v => { st.directions = Number(v); changed(); })),
-      h("label", { class: "field" }, h("span", {}, "出图尺寸"), sel(st.size, [["1536x1024", "1536×1024（横，放得下一排）"], ["1024x1024", "1024×1024"], ["auto", "让模型自己定"], ["", "不传尺寸"]], v => { st.size = v; changed(); })),
-      h("label", { class: "field" }, h("span", {}, "背景（让模型画的底色）"), sel(st.bg, [["magenta", "品红（最好去）"], ["green", "绿幕"], ["white", "白"]], v => { st.bg = v; changed(); }))),
-    h("div", { class: "row", style: { marginTop: "10px" } },
-      h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.mirror, onchange: e => { st.mirror = e.target.checked; changed(); } }), "左右用镜像（只生成右边，左边翻过来，省钱）"),
-      h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.keepPalette, onchange: e => { st.keepPalette = e.target.checked; changed(); } }), "颜色跟定稿一致"),
-      h("label", { class: "field", style: { maxWidth: "120px" } }, h("span", {}, "同时请求几个"), sel(st.parallel, [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], v => { st.parallel = Number(v); changed(); }))),
-    h("label", { class: "field", style: { marginTop: "10px" } }, h("span", {}, "给模型的补充说明（英文更好，会加在每个提示词后面）"),
-      h("input", { class: "inp", value: st.note, placeholder: "例如：chibi proportions, 2-head-tall", onchange: e => { st.note = e.target.value; scheduleSave(); } })));
+  settingsMetaEl = h("div", { class: "fold-meta" });
+  return h("details", { class: "char-fold", open: openDefault },
+    h("summary", {},
+      h("span", { class: "fold-chev" }, icon("chevronDown", 14)),
+      h("span", { class: "fold-title" }, "生成设置"),
+      settingsMetaEl),
+    h("div", { class: "char-fold-body" },
+      S.picker.el,
+      S.style.el,
+      h("div", { class: "grid3" },
+        h("label", { class: "field" }, h("span", {}, "方向数"), sel(st.directions, [["4", "4 个（下 / 上 / 左 / 右）"], ["8", "8 个（加斜向）"], ["1", "1 个（只要侧面，横版用）"]], v => { st.directions = Number(v); changed(); })),
+        h("label", { class: "field" }, h("span", {}, "出图尺寸"), sel(st.size, [["fit", "按帧的排法自动（推荐）"], ["1536x1024", "1536×1024（横）"], ["1024x1024", "1024×1024"], ["1024x1536", "1024×1536（竖）"], ["auto", "让模型自己定"], ["", "不传尺寸"]], v => { st.size = v; changed(); })),
+        h("label", { class: "field" }, h("span", {}, "背景"), sel(st.bg, [["transparent", "透明（推荐；模型不支持时选品红）"], ["magenta", "品红"], ["green", "绿幕"], ["white", "白"]], v => { st.bg = v; changed(); }))),
+      h("div", { class: "grid3" },
+        h("label", { class: "field" }, h("span", {}, "帧怎么排"), sel(st.layout, [["grid", "排成几行（每帧更大更清楚，推荐）"], ["row", "排成一排"]], v => { st.layout = v; changed(); })),
+        h("label", { class: "field" }, h("span", {}, "方向怎么出"), sel(st.dirMode, [["each", "每个方向单独出（更准，推荐）"], ["sheet", "一张图出全部方向（省请求）"]], v => { st.dirMode = v; changed(); })),
+        h("label", { class: "check", style: { alignSelf: "end", height: "34px" } }, h("input", { type: "checkbox", checked: st.matchHeight !== false, onchange: e => { st.matchHeight = e.target.checked; changed(); } }), "人物大小跟定稿一样")),
+      h("div", { class: "row center" },
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.mirror, onchange: e => { st.mirror = e.target.checked; changed(); } }), "左右用镜像（只生成右边，左边翻过来，省钱）"),
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: st.keepPalette, onchange: e => { st.keepPalette = e.target.checked; changed(); } }), "颜色跟定稿一致"),
+        h("span", { class: "grow" }),
+        h("label", { class: "field", style: { width: "120px", flex: "none" } }, h("span", {}, "同时请求几个"), sel(st.parallel, [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], v => { st.parallel = Number(v); changed(); }))),
+      h("label", { class: "field" }, h("span", {}, "给模型的补充说明（英文更好，会加在每个提示词后面）"),
+        h("input", { class: "inp", value: st.note, placeholder: "例如：chibi proportions, 2-head-tall", onchange: e => { st.note = e.target.value; scheduleSave(); } }))));
 }
 
-function actionsCard() {
+function actionsCard(openDefault) {
   const body = h("tbody");
+  actionsMetaEl = h("div", { class: "fold-meta" });
   const draw = () => {
     body.innerHTML = "";
     S.actions.forEach((a, i) => {
@@ -421,49 +623,60 @@ function actionsCard() {
         onchange: e => { a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; if (field === "id") a.id = C.animId(a.id, "x").replace(/_x$/, ""); drawAll(); scheduleSave(); }
       });
       body.append(h("tr", {},
-        h("td", {}, inp("name", "text", "90px")),
-        h("td", {}, inp("id", "text", "90px")),
-        h("td", {}, inp("frames", "number", "64px")),
-        h("td", {}, inp("fps", "number", "64px")),
+        h("td", {}, inp("name", "text", "88px")),
+        h("td", {}, inp("id", "text", "92px")),
+        h("td", {}, inp("frames", "number", "62px")),
+        h("td", {}, inp("fps", "number", "62px")),
         h("td", {}, h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } })),
         h("td", { class: "wide" }, inp("prompt")),
-        h("td", {}, h("button", { class: "btn ghost sm danger", onclick: () => { if (confirm(`删掉动作「${a.name}」？`)) { S.actions.splice(i, 1); draw(); drawAll(); scheduleSave(); } } }, "删"))));
+        h("td", {}, h("button", { class: "btn ghost xs danger", onclick: () => { if (confirm(`删掉动作「${a.name}」？`)) { S.actions.splice(i, 1); draw(); drawAll(); scheduleSave(); } } }, "删"))));
     });
   };
   draw();
-  return h("div", { class: "card" },
-    h("h3", {}, "动作"),
-    h("table", { class: "char-actions" },
-      h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "帧数", "帧/秒", "循环", "动作说明（英文，发给模型）", ""].map(t => h("th", {}, t)))),
-      body),
-    h("div", { class: "row", style: { marginTop: "8px" } },
-      h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: `act${S.actions.length + 1}`, name: "新动作", frames: 6, fps: 10, loop: false, prompt: "" }); draw(); drawAll(); scheduleSave(); } }, "+ 加动作"),
-      h("button", { class: "btn ghost sm", onclick: () => { if (confirm("动作改回默认的 移动 / 攻击 / 死亡 / 待机？")) { S.actions = C.DEFAULT_ACTIONS.map(a => ({ ...a })); draw(); drawAll(); scheduleSave(); } } }, "用默认动作")));
+  return h("details", { class: "char-fold", open: openDefault },
+    h("summary", {},
+      h("span", { class: "fold-chev" }, icon("chevronDown", 14)),
+      h("span", { class: "fold-title" }, "动作列表"),
+      actionsMetaEl),
+    h("div", { class: "char-fold-body" },
+      h("div", { class: "char-actions-wrap" },
+        h("table", { class: "char-actions" },
+          h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "帧数", "帧/秒", "循环", "动作说明（英文，发给模型）", ""].map(t => h("th", {}, t)))),
+          body)),
+      h("div", { class: "row center" },
+        h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: `act${S.actions.length + 1}`, name: "新动作", frames: 6, fps: 10, loop: false, prompt: "" }); draw(); drawAll(); scheduleSave(); } }, icon("plus", 13), "加动作"),
+        h("button", { class: "btn ghost sm", onclick: () => { if (confirm(S.kindActions ? "动作改回这个素材类型自带的那一套？" : "动作改回默认的 移动 / 攻击 / 死亡 / 待机？")) { S.actions = (S.kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a })); draw(); drawAll(); scheduleSave(); } } }, "用默认动作"))));
 }
 
 function promptsCard() {
   const ta = (field, rows) => withValue(h("textarea", { class: "inp mono", rows, onchange: e => { S.prompts[field] = e.target.value; scheduleSave(); } }), S.prompts[field]);
-  const dirTa = ta("directions", 4), stripTa = ta("strip", 5);
+  const dirTa = ta("directions", 4), stripTa = ta("strip", 5), oneDirTa = ta("direction", 4);
   const example = h("pre", { class: "char-example" });
   const showExample = () => {
     const a = S.actions[0];
     const d = genDirs()[0];
-    example.textContent = `方向：\n${directionsPrompt()}\n\n${a ? `动画（${a.name} × ${C.DIRECTIONS[d].name}）：\n${stripPrompt(a, d)}` : ""}`;
+    example.textContent = `方向：\n${S.settings.dirMode === "sheet" ? directionsPrompt() : directionPrompt(d)}\n\n${a ? `动画（${a.name} × ${C.DIRECTIONS[d].name}）：\n${stripPrompt(a, d)}` : ""}`;
   };
-  return h("details", { class: "card" },
-    h("summary", {}, h("b", {}, "提示词"), h("span", { class: "muted" }, "（发给模型的英文模板，{count} {action} {direction} {bg} {note} {list} 会自动填）")),
-    h("label", { class: "field" }, h("span", {}, "生成方向"), dirTa),
-    h("label", { class: "field", style: { marginTop: "8px" } }, h("span", {}, "生成一段动画"), stripTa),
-    h("div", { class: "row", style: { marginTop: "8px" } },
-      h("button", { class: "btn sm", onclick: showExample }, "看填好后的样子"),
-      h("button", { class: "btn ghost sm", onclick: () => { S.prompts = { ...C.DEFAULT_PROMPTS }; dirTa.value = S.prompts.directions; stripTa.value = S.prompts.strip; scheduleSave(); } }, "用默认的")),
-    example);
+  S.refreshExample = () => { if (example.textContent) showExample(); };   // style changed while the example is open
+  return h("details", { class: "char-fold" },
+    h("summary", {},
+      h("span", { class: "fold-chev" }, icon("chevronDown", 14)),
+      h("span", { class: "fold-title" }, "提示词模板"),
+      h("span", { class: "muted small" }, "高级 · 自动填入 {count} {layout} {action} {direction} {view} {bg} {note} {list}")),
+    h("div", { class: "char-fold-body" },
+      h("label", { class: "field" }, h("span", {}, "生成一个方向（每个方向单独出时用）"), oneDirTa),
+      h("label", { class: "field" }, h("span", {}, "生成全部方向（一张图出全部时用）"), dirTa),
+      h("label", { class: "field" }, h("span", {}, "生成一段动画"), stripTa),
+      h("div", { class: "row center" },
+        h("button", { class: "btn sm", onclick: showExample }, icon("eye", 13), "看填好后的样子"),
+        h("button", { class: "btn ghost sm", onclick: () => { S.prompts = { ...C.DEFAULT_PROMPTS }; dirTa.value = S.prompts.directions; stripTa.value = S.prompts.strip; oneDirTa.value = S.prompts.direction; scheduleSave(); } }, "用默认的")),
+      example));
 }
 
 /** textarea / input: set the live value (h() only sets the attribute, which a textarea ignores) */
 function withValue(el, v) { el.value = v ?? ""; return el; }
 
-const STATUS = { idle: "还没生成", running: "生成中…", done: "", error: "失败" };
+const STATUS = { idle: "等待生成", running: "生成中…", done: "已完成", error: "失败" };
 
 // running > failed (old frames, if any, stay visible) > has frames > not generated
 function tileStatus(v, hasPicture) {
@@ -472,24 +685,35 @@ function tileStatus(v, hasPicture) {
   return hasPicture ? "done" : (v.status || "idle");
 }
 
-function tile({ title, canvas, status, error, warnings = [], tags = [], buttons = [], onclick, canvasHasPicture = false }) {
-  return h("div", { class: `char-tile ${status || "idle"}`, onclick },
-    h("div", { class: "char-pic checker" }, canvas),
-    h("div", { class: "char-tile-title" }, title, ...tags.map(t => h("span", { class: "tag" }, t))),
-    status !== "done" ? h("div", { class: `char-status ${status === "error" ? "err" : "muted"}` }, status === "running" ? h("span", { class: "spinner" }) : null, " ", status === "error" && canvasHasPicture ? "这次失败了（上面是之前的结果）" : STATUS[status || "idle"]) : null,
+function tile({ title, badge, canvas, status, error, warnings = [], tags = [], buttons = [], onclick, canvasHasPicture = false }) {
+  const st = status || "idle";
+  const pillText = st === "done" ? (badge || STATUS.done) : STATUS[st];
+  const pill = h("span", { class: `char-state-pill ${st}` },
+    st === "running" ? h("span", { class: "spinner", style: { width: "10px", height: "10px", borderWidth: "1.5px" } }) : h("span", { class: "char-state-dot" }),
+    pillText);
+
+  return h("div", { class: `char-tile ${st}${onclick ? " clickable" : ""}`, onclick },
+    h("div", { class: "char-pic checker" }, canvas, pill),
+    h("div", { class: "char-tile-foot" },
+      h("div", { class: "char-tile-title" },
+        title || "",
+        ...tags.map(t => h("span", { class: "tag" }, t))),
+      buttons.length ? h("div", { class: "char-btns", onclick: e => e.stopPropagation() }, buttons) : null),
+    st === "error" && canvasHasPicture ? h("div", { class: "char-status err" }, "这次失败（保留上次结果）") : null,
     error ? h("div", { class: "char-err err", title: error }, error) : null,
-    warnings.length ? h("div", { class: "char-warn warn", title: warnings.join("\n") }, `⚠ ${warnings[0]}${warnings.length > 1 ? ` 等 ${warnings.length} 条` : ""}`) : null,
-    buttons.length ? h("div", { class: "char-btns", onclick: e => e.stopPropagation() }, buttons) : null);
+    warnings.length ? h("div", { class: "char-warn warn", title: warnings.join("\n") }, `⚠ ${warnings[0]}${warnings.length > 1 ? ` 等 ${warnings.length} 条` : ""}`) : null);
 }
 
 let previews = [];   // { canvas, frames, fps, loop, cv, scale }
 
 function drawAll() {
   if (!S || !dirsEl) return;
+  updateSummaries();
+  updateStepper();
   const { dirsReq, cellReq } = requestCount();
   if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}）`;
   const cv = sharedCanvas();
-  const scale = fitScale(cv.w, cv.h, 120, 120);
+  const scale = fitScale(cv.w, cv.h, 112, 112);
   previews = [];
   // directions
   dirsEl.innerHTML = "";
@@ -502,16 +726,20 @@ function drawAll() {
     dirsEl.append(tile({
       title: C.DIRECTIONS[d].name, canvas: c, status: tileStatus(v, Boolean(v.frame)), error: v.error, warnings: v.warnings,
       tags: [src ? "镜像" : null, v.fromConcept ? "用定稿" : null].filter(Boolean),
-      buttons: v.frame ? [h("button", { class: "btn ghost sm", onclick: () => editDirection(d) }, "改")] : []
+      buttons: v.frame ? [h("button", { class: "btn ghost xs", onclick: () => editDirection(d) }, icon("edit", 11), "改")] : []
     }));
   }
   // animation grid
   gridEl.innerHTML = "";
   const dirs = dirSet();
-  gridEl.style.gridTemplateColumns = `110px repeat(${dirs.length}, minmax(130px, 1fr))`;
-  gridEl.append(h("div", { class: "char-gh" }), ...dirs.map(d => h("div", { class: "char-gh" }, C.DIRECTIONS[d].name, mirrorSource(d) ? h("span", { class: "tag" }, "镜像") : null)));
+  gridEl.style.gridTemplateColumns = `118px repeat(${dirs.length}, minmax(136px, 1fr))`;
+  gridEl.append(
+    h("div", { class: "char-gh corner" }),
+    ...dirs.map(d => h("div", { class: "char-gh" }, C.DIRECTIONS[d].name, mirrorSource(d) ? h("span", { class: "tag" }, "镜像") : null)));
   for (const a of S.actions) {
-    gridEl.append(h("div", { class: "char-rh" }, h("b", {}, a.name), h("div", { class: "muted" }, `${a.frames} 帧 · ${a.fps}/秒 · ${a.loop ? "循环" : "一次"}`)));
+    gridEl.append(h("div", { class: "char-rh" },
+      h("b", {}, a.name),
+      h("div", { class: "muted" }, `${a.frames} 帧 · ${a.fps}/秒 · ${a.loop ? "循环" : "一次"}`)));
     for (const d of dirs) {
       const k = key(a.id, d);
       const v = S.cells[k] || { status: "idle" };
@@ -519,12 +747,17 @@ function drawAll() {
       c.width = cv.w * scale; c.height = cv.h * scale;
       if (v.frames?.length) previews.push({ canvas: c, frames: v.frames, a, cv, scale, last: -1 });
       const src = mirrorSource(d);
+      const st = tileStatus(v, Boolean(v.frames?.length));
       gridEl.append(tile({
-        title: v.frames?.length ? `${v.frames.length} 帧` : "",
-        canvas: c, status: tileStatus(v, Boolean(v.frames?.length)), error: v.error, warnings: v.warnings,
+        title: "", badge: v.frames?.length ? `${v.frames.length} 帧` : "",
+        canvas: c, status: st, error: v.error, warnings: v.warnings,
         tags: src ? ["镜像"] : [], canvasHasPicture: Boolean(v.frames?.length),
         onclick: v.frames?.length ? () => openCell(a, d) : null,
-        buttons: [h("button", { class: "btn ghost sm", disabled: v.status === "running", onclick: () => { if (ensurePicked()) generateCell(a, d); } }, src ? "重做（连同右边）" : (v.frames?.length ? "重做" : "生成"))]
+        buttons: [h("button", {
+          class: `btn xs ${st === "error" ? "danger" : "ghost"}`,
+          disabled: v.status === "running",
+          onclick: () => { if (ensurePicked()) generateCell(a, d); }
+        }, src ? "重做(含右)" : (v.frames?.length ? "重做" : "生成"))]
       }));
     }
   }
@@ -586,7 +819,7 @@ function openCell(a, d) {
   if (!cell?.frames?.length) return;
   const src = mirrorSource(d);
   const m = modal(`${a.name} × ${C.DIRECTIONS[d].name}${src ? "（镜像）" : ""}`, { wide: true, onClose: () => { clearInterval(play); drawAll(); scheduleSave(); } });
-  const big = h("canvas", { class: "px checker" });
+  const big = h("canvas", { class: "px" });
   const stripEl = h("div", { class: "char-frames" });
   let play = 0;
 
@@ -598,7 +831,7 @@ function openCell(a, d) {
 
   const drawFrames = () => {
     const cv = sharedCanvas();
-    const sc = fitScale(cv.w, cv.h, 96, 96);
+    const sc = fitScale(cv.w, cv.h, 88, 88);
     stripEl.innerHTML = "";
     cell.frames.forEach((f, i) => {
       const c = h("canvas", { class: "px" });
@@ -606,8 +839,9 @@ function openCell(a, d) {
       drawScaled(c, p.rgba, p.w, p.h, sc, { checker: false });
       const act = (fn) => () => { fn(); applyMirrorBack(); drawFrames(); scheduleSave(); };
       const nudge = (dx, dy) => act(() => { f.ax -= dx; f.by -= dy; });
-      stripEl.append(h("div", { class: "char-frame checker" },
-        h("div", { class: "muted" }, `#${i + 1}`), c,
+      stripEl.append(h("div", { class: "char-frame" },
+        h("div", { class: "muted xs mono" }, `#${i + 1}`),
+        h("div", { class: "char-frame-canvas checker" }, c),
         h("div", { class: "char-frame-btns" },
           h("button", { class: "btn ghost sm", title: "往前挪", disabled: i === 0, onclick: act(() => { [cell.frames[i - 1], cell.frames[i]] = [cell.frames[i], cell.frames[i - 1]]; }) }, "←"),
           h("button", { class: "btn ghost sm", title: "往后挪", disabled: i === cell.frames.length - 1, onclick: act(() => { [cell.frames[i + 1], cell.frames[i]] = [cell.frames[i], cell.frames[i + 1]]; }) }, "→"),
@@ -622,7 +856,7 @@ function openCell(a, d) {
     });
   };
 
-  const fpsInp = h("input", { class: "inp", type: "number", min: 1, max: 60, value: a.fps, style: { width: "70px" }, onchange: e => { a.fps = Math.max(1, +e.target.value || 1); restart(); scheduleSave(); } });
+  const fpsInp = h("input", { class: "inp", type: "number", min: 1, max: 60, value: a.fps, style: { width: "76px" }, onchange: e => { a.fps = Math.max(1, +e.target.value || 1); restart(); scheduleSave(); } });
   const loopInp = h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } });
   const restart = () => {
     clearInterval(play);
@@ -633,52 +867,64 @@ function openCell(a, d) {
       if (!n) return;
       const hold = a.loop ? 0 : Math.max(1, Math.floor(a.fps * 0.8));   // one-shot: hold the last frame a moment
       const p = C.placeFrame(cell.frames[Math.min(i, n - 1)], cv);
-      drawScaled(big, p.rgba, p.w, p.h, fitScale(cv.w, cv.h, 260, 260), { checker: false });
+      drawScaled(big, p.rgba, p.w, p.h, fitScale(cv.w, cv.h, 240, 240), { checker: false });
       i = (i + 1) % (n + hold);
     }, 1000 / a.fps);
   };
 
   const promptTa = withValue(h("textarea", { class: "inp mono", rows: 4 }), (src ? S.cells[key(a.id, src)]?.prompt : cell.prompt) || stripPrompt(a, src || d));
-  const recountInp = h("input", { class: "inp", type: "number", min: 1, max: 32, value: cell.frames.length, style: { width: "70px" } });
+  const recountInp = h("input", { class: "inp", type: "number", min: 1, max: 32, value: cell.frames.length, style: { width: "76px" } });
   const rawFile = cell.rawFile;
 
-  m.body.append(h("div", { class: "char-cell" },
-    h("div", { class: "char-cell-left" },
-      big,
-      h("div", { class: "row" },
-        h("label", { class: "field" }, h("span", {}, "帧/秒"), fpsInp),
-        h("label", { class: "check" }, loopInp, "循环")),
-      rawFile ? h("div", {}, h("div", { class: "muted" }, "模型给的原图："), h("a", { href: `/data/raw/${rawFile}`, target: "_blank" }, h("img", { src: `/data/raw/${rawFile}`, class: "char-raw" }))) : null,
-      (cell.warnings || []).length ? h("div", { class: "warn" }, cell.warnings.map(w => h("div", {}, `⚠ ${w}`))) : null),
-    h("div", { class: "char-cell-right" },
-      h("div", { class: "muted" }, `逐帧（${src ? "这是右边翻过来的，改这里会同步改右边" : "改完自动保存"}）`),
-      stripEl,
-      h("div", { class: "section-title" }, "重新切原图（帧数不对时用，不花钱）"),
-      h("div", { class: "row" },
-        h("label", { class: "field", style: { maxWidth: "100px" } }, h("span", {}, "切成几帧"), recountInp),
-        h("button", { class: "btn sm", disabled: !rawFile, onclick: async () => {
-          try {
-            const raw = await loadRgba(`/data/raw/${rawFile}`);
-            const ref = S.dirs[src || d]?.frame || S.concept;
-            const r = C.processStrip(raw.rgba, raw.w, raw.h, { count: Math.max(1, +recountInp.value || 1), ...procOpts(ref.by + 1) });
-            const frames = src ? r.frames.map(C.mirrorFrame) : r.frames;
-            cell.frames.splice(0, cell.frames.length, ...frames);
-            cell.warnings = r.warnings;
-            applyMirrorBack(); drawFrames(); scheduleSave();
-            toast(`重新切成了 ${frames.length} 帧`, "ok");
-          } catch (err) { toast(`重新切失败：${err.message}`, "err"); }
-        } }, "重新切")),
-      h("div", { class: "section-title" }, "这一格的提示词（改了点「按这个重做」才会用）"),
-      promptTa,
-      h("div", { class: "row", style: { marginTop: "8px" } },
-        h("button", { class: "btn", onclick: async () => {
-          if (!ensurePicked()) return;
-          m.close();
-          await generateCell(a, d, { promptOverride: promptTa.value });
-          const target = src ? key(a.id, src) : k;
-          if (S?.cells[target]?.status === "done") { S.cells[target].prompt = promptTa.value; scheduleSave(); }
-        } }, "按这个重做"),
-        h("button", { class: "btn ghost", onclick: () => { promptTa.value = stripPrompt(a, src || d); } }, "用默认提示词")))));
+  m.body.append(
+    h("div", { class: "char-cell" },
+      h("div", { class: "char-cell-left" },
+        h("div", { class: "char-cell-preview checker" }, big),
+        h("div", { class: "row" },
+          h("label", { class: "field", style: { flex: "none" } }, h("span", {}, "帧/秒"), fpsInp),
+          h("label", { class: "check", style: { height: "34px" } }, loopInp, "循环播放")),
+        rawFile ? h("div", { class: "char-cell-box" },
+          h("div", { class: "muted small" }, "模型给的原图（点击看大图）"),
+          h("a", { href: `/data/raw/${rawFile}`, target: "_blank" }, h("img", { src: `/data/raw/${rawFile}`, class: "char-raw" }))) : null,
+        (cell.warnings || []).length ? h("div", { class: "callout warn" }, icon("warn", 14), h("div", {}, cell.warnings.map(w => h("div", {}, w)))) : null),
+
+      h("div", { class: "char-cell-right" },
+        h("div", { class: "stack-sm" },
+          h("div", { class: "section-title" }, "逐帧编辑", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, src ? "（这是右边翻过来的，改这里会同步改右边）" : "（改完自动保存）")),
+          stripEl),
+        h("div", { class: "char-cell-box" },
+          h("div", { class: "section-title" }, "重新切原图", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "帧数不对时用，不花钱")),
+          h("div", { class: "row" },
+            h("label", { class: "field", style: { width: "100px", flex: "none" } }, h("span", {}, "切成几帧"), recountInp),
+            h("button", { class: "btn", disabled: !rawFile, onclick: async () => {
+              try {
+                const raw = await loadRgba(`/data/raw/${rawFile}`);
+                const ref = S.dirs[src || d]?.frame || S.concept;
+                // the AI picture may hold the poses in several rows: keep its row count, spread the new count over them
+                const n = Math.max(1, +recountInp.value || 1), rows = Math.min(n, (src ? S.cells[key(a.id, src)]?.rows : cell.rows) || 1);
+                const r = C.processStrip(raw.rgba, raw.w, raw.h, { count: n, rows, cols: Math.ceil(n / rows), ...procOpts(ref.by + 1) });
+                const frames = src ? r.frames.map(C.mirrorFrame) : r.frames;
+                cell.frames.splice(0, cell.frames.length, ...frames);
+                cell.warnings = r.warnings;
+                applyMirrorBack(); drawFrames(); scheduleSave();
+                toast(`重新切成了 ${frames.length} 帧`, "ok");
+              } catch (err) { toast(`重新切失败：${err.message}`, "err"); }
+            } }, icon("crop", 13), "重新切"))),
+        h("div", { class: "char-cell-box" },
+          h("div", { class: "section-title" }, "这一格的提示词", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "改完点「按这个重做」才会用")),
+          promptTa,
+          h("div", { class: "row center" },
+            h("button", { class: "btn sm", onclick: async () => {
+              if (!ensurePicked()) return;
+              m.close();
+              await generateCell(a, d, { promptOverride: promptTa.value });
+              const target = src ? key(a.id, src) : k;
+              if (S?.cells[target]?.status === "done") { S.cells[target].prompt = promptTa.value; scheduleSave(); }
+            } }, icon("refresh", 13), "按这个重做"),
+            h("button", { class: "btn sm ghost", onclick: () => { promptTa.value = stripPrompt(a, src || d); } }, "用默认提示词"))))),
+    h("div", { class: "modal-foot" },
+      h("span", { class: "grow muted small" }, "所有逐帧微调均自动保存"),
+      h("button", { class: "btn primary", onclick: () => m.close() }, "完成")));
   drawFrames();
   restart();
 }

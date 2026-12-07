@@ -1,5 +1,5 @@
 // node pixel/test/character.test.mjs — character strip helpers on synthetic "AI" strips
-import {
+import { gridFor, sizeForGrid,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
   directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX
 } from "../shared/character.js";
@@ -35,17 +35,19 @@ function pose(kind, i, n) {
 }
 
 // fake AI strip: poses in a row, each drawn at a random horizontal offset inside its cell, upscaled
-function fakeStrip(kind, n, pitch, { gap = true, seed = 1 } = {}) {
+function fakeStrip(kind, n, pitch, { gap = true, seed = 1, rows = 1 } = {}) {
   const r = rng(seed);
   const poses = Array.from({ length: n }, (_, i) => pose(kind, i, n));
   // gap=false: poses packed so tight that neighbours touch (no empty column between them)
   const cellW = gap ? poses[0].W + 10 : 8, cellH = poses[0].H + 6;
-  const sw = gap ? cellW * n : cellW * n + 16, sh = cellH;
+  const cols = Math.ceil(n / rows);
+  const sw = gap ? cellW * cols : cellW * cols + 16, sh = cellH * rows;
   const small = new Uint8ClampedArray(sw * sh * 4);
   for (let i = 0; i < sw * sh; i++) { small[i * 4] = 255; small[i * 4 + 1] = 0; small[i * 4 + 2] = 255; small[i * 4 + 3] = 255; }
   const offsets = [];
   poses.forEach((p, i) => {
-    const ox = gap ? i * cellW + 3 + Math.floor(r() * 5) : i * cellW + 8 - 10, oy = 3;
+    const ci = i % cols, ri = Math.floor(i / cols);
+    const ox = gap ? ci * cellW + 3 + Math.floor(r() * 5) : ci * cellW + 8 - 10, oy = ri * cellH + 3;
     offsets.push(ox);
     for (let y = 0; y < p.H; y++) for (let x = 0; x < p.W; x++) {
       const s = (y * p.W + x) * 4;
@@ -78,7 +80,7 @@ const spread = a => Math.max(...a) - Math.min(...a);
 // 1. walk strip with gaps
 {
   const s = fakeStrip("walk", 6, 9.3, { seed: 3 });
-  const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL, refHeight: 32 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL, refHeight: 32, matchHeight: false });
   check(r.frames.length === 6 && r.split.method === "gaps", `walk: 6 帧，按空隙切（得到 ${r.frames.length}，${r.split.method}），像素大小 ${r.grid.pitchX.toFixed(2)}`);
   const cv = canvasFor(r.frames);
   const placed = r.frames.map(f => placeFrame(f, cv));
@@ -112,7 +114,7 @@ const spread = a => Math.max(...a) - Math.min(...a);
 {
   const s = fakeStrip("walk", 4, 10, { gap: false, seed: 9 });
   const r = processStrip(s.rgba, s.W, s.H, { count: 4, palette: PAL });
-  check(r.frames.length === 4 && r.split.method === "equal" && r.warnings.some(w => w.includes("等宽")), `挨在一起的条带按等宽切（${r.split.method}，提示：${r.warnings[0] || "无"}）`);
+  check(r.frames.length === 4 && r.split.method === "equal" && r.warnings.some(w => w.includes("等分")), `挨在一起的条带按等分切（${r.split.method}，提示：${r.warnings[0] || "无"}）`);
 }
 
 // 5. a spark between poses joins a pose instead of becoming a frame
@@ -138,6 +140,31 @@ const spread = a => Math.max(...a) - Math.min(...a);
   const back = framesFromStrip(strip.rgba, strip.w, strip.h, cv.w, 3, cv.cx, cv.base);
   const same = back.every((b, i) => { const p1 = placeFrame(b, cv), p0 = placeFrame(r.frames[i], cv); return p1.rgba.every((v, k) => v === p0.rgba[k]); });
   check(same, "存成条带再切回来，位置一点不差");
+}
+
+// grid layout (3 columns × 2 rows) is cut row by row, in reading order
+{
+  const s = fakeStrip("walk", 6, 9.3, { seed: 7, rows: 2 });
+  const r = processStrip(s.rgba, s.W, s.H, { count: 6, rows: 2, cols: 3, palette: PAL, matchHeight: false });
+  const order = r.split.boxes.map(b => `${b.y0 < s.H / 2 ? 0 : 1}:${Math.round(b.x0 / (s.W / 3))}`).join(",");
+  check(r.frames.length === 6 && r.split.method === "gaps" && order === "0:0,0:1,0:2,1:0,1:1,1:2", `3×2 的格子按行切，顺序对（${r.frames.length} 帧，${r.split.method}，${order}）`);
+}
+
+// a strip drawn with another pixel size is scaled to the reference height
+{
+  const s = fakeStrip("walk", 6, 9.3, { seed: 11 });
+  const plain = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL, matchHeight: false });
+  const h0 = Math.max(...plain.frames.map(f => f.by + 1));
+  const ref = Math.round(h0 * 0.7);
+  const r = processStrip(s.rgba, s.W, s.H, { count: 6, palette: PAL, refHeight: ref });
+  const hs = r.frames.map(f => f.by + 1);
+  check(Math.abs(Math.max(...hs) - ref) <= 1 && r.warnings.some(w => w.includes("缩放")), `比定稿大的条带缩到定稿高度（原 ${h0}，定稿 ${ref}，结果 ${hs.join(",")}）`);
+}
+
+// grid helpers
+{
+  const g = [1, 3, 4, 6, 8, 9, 12].map(n => { const x = gridFor(n); return `${n}:${x.cols}x${x.rows}`; }).join(" ");
+  check(g === "1:1x1 3:3x1 4:2x2 6:3x2 8:4x2 9:3x3 12:4x3" && gridFor(6, "row").rows === 1 && sizeForGrid(gridFor(6)) === "1536x1024" && sizeForGrid(gridFor(4)) === "1024x1024", `格子排法和出图尺寸（${g}）`);
 }
 
 // 7. directions & prompts

@@ -13,6 +13,7 @@ import { listModels, generateImages, AI_FORMATS } from "./lib/ai.mjs";
 import { encodePng, decodePng, dataUrlToBuffer, sniffImage } from "./lib/png.mjs";
 import { buildSpriteExport, safeFileName, SPRITE_TARGETS } from "./shared/sprite-export.js";
 import { handleCharacterApi } from "./lib/character-routes.mjs";
+import { buildAtlasExport, ATLAS_TARGETS } from "./shared/atlas.js";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.PP_DATA_DIR || path.join(DIR, "data"));
@@ -74,6 +75,64 @@ function openFolder(full) {
   spawn(cmd, [full], { detached: true, stdio: "ignore" }).unref();
 }
 
+// ─── styles ────────────────────────────────────────────────────────────────────
+const TEAM_STYLES = path.join(DIR, "presets", "styles.json");
+const TEAM_STYLE_REFS = path.join(DIR, "presets", "style-refs");
+const STYLE_ID = /^[a-z0-9_-]{1,40}$/i;
+
+function cleanStyle(st) {
+  const hex = v => String(v).replace("#", "").toLowerCase();
+  return {
+    id: STYLE_ID.test(st.id || "") ? st.id : `st_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    name: String(st.name || "未命名风格").slice(0, 60),
+    prefix: String(st.prefix || "").slice(0, 4000),
+    palette: (Array.isArray(st.palette) ? st.palette : []).map(hex).filter(h => /^[0-9a-f]{6}$/.test(h)).slice(0, 256),
+    refs: (Array.isArray(st.refs) ? st.refs : []).filter(f => /^[a-z0-9_]+\.png$/i.test(f)).slice(0, 4),
+    colors: Math.max(0, Math.min(256, Math.round(+st.colors || 0))),
+    outline: st.outline !== false,
+    ...(st.note ? { note: String(st.note).slice(0, 500) } : {})
+  };
+}
+
+const styleRefDir = scope => (scope === "team" ? TEAM_STYLE_REFS : store.paths.styleRefs);
+
+function loadStyles() {
+  let team = [];
+  try { team = JSON.parse(fs.readFileSync(TEAM_STYLES, "utf8")).styles || []; } catch {}
+  const url = (scope, f) => (scope === "team" ? `/presets/style-refs/${f}` : `/data/style-refs/${f}`);
+  // hand-edited files may miss fields: same shape as saved ones (a missing id gets a fixed one so the choice sticks)
+  const withUrls = (list, scope) => (Array.isArray(list) ? list : []).filter(st => st && typeof st === "object").map((st, i) => {
+    const c = cleanStyle({ ...st, id: STYLE_ID.test(st.id || "") ? st.id : `${scope}_${i + 1}` });
+    return { ...c, scope, refUrls: c.refs.map(f => url(scope, f)) };
+  });
+  return [...withUrls(team, "team"), ...withUrls(store.readLocalStyles(), "mine")];
+}
+
+function saveStyles(scope, list) {
+  const here = styleRefDir(scope), there = styleRefDir(scope === "team" ? "mine" : "team");
+  // a reference picture uploaded while the style pointed at the other place (or a style moved between 我的 / 团队) → copy it over
+  const clean = (Array.isArray(list) ? list : []).map(cleanStyle).map(st => ({
+    ...st,
+    refs: st.refs.filter(f => {
+      if (fs.existsSync(path.join(here, f))) return true;
+      if (!fs.existsSync(path.join(there, f))) return false;
+      fs.mkdirSync(here, { recursive: true });
+      fs.copyFileSync(path.join(there, f), path.join(here, f));
+      return true;
+    })
+  }));
+  if (scope === "team") {
+    let doc = {};
+    try { doc = JSON.parse(fs.readFileSync(TEAM_STYLES, "utf8")); } catch {}
+    doc.styles = clean;
+    fs.writeFileSync(TEAM_STYLES, JSON.stringify(doc, null, 2) + "\n", "utf8");
+    // pictures no team style uses any more (deleted / moved to 我的) would only sit in git: remove them (only names this program makes)
+    const used = new Set(clean.flatMap(st => st.refs));
+    for (const f of fs.existsSync(here) ? fs.readdirSync(here) : []) if (/^s\d{8}_[0-9a-f]{8}\.png$/.test(f) && !used.has(f)) fs.rmSync(path.join(here, f), { force: true });
+  } else store.saveLocalStyles(clean);
+  return loadStyles();
+}
+
 function loadPresets() {
   const team = JSON.parse(fs.readFileSync(path.join(DIR, "presets", "presets.json"), "utf8"));
   const mine = store.readLocalPresets();
@@ -126,6 +185,38 @@ function exportAsset(asset, options) {
   return { outDir, relDir: path.relative(DATA_DIR, outDir).replace(/\\/g, "/"), files: written, summary: r.summary };
 }
 
+/** 合批：several library assets → atlas pages + per-engine slicing data under exports/atlas_<name>/ */
+function exportAtlas(assetIds, options) {
+  const assets = (assetIds || []).map(id => store.readAsset(id)).filter(Boolean);
+  if (!assets.length) throw Object.assign(new Error("没选素材"), { status: 400 });
+  const name = String(options.name || "").trim() || "atlas";
+  const base = `atlas_${safeFileName(name)}`;
+  const outDir = path.join(store.paths.exports, base);
+  if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("名字不合法"), { status: 400 });
+  const targets = (options.targets || ATLAS_TARGETS).filter(t => ATLAS_TARGETS.includes(t));
+  for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
+  const items = assets.map(a => ({ asset: { id: a.id, name: a.name, pivot: a.pivot }, animations: assetAnimations(a) }));
+  const r = buildAtlasExport({ name, items, options: { ...options, targets } });
+  const written = [];
+  for (const f of r.files) {
+    const full = path.resolve(outDir, f.path);
+    if (!isInside(outDir, full)) continue;
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    if (f.kind === "image") fs.writeFileSync(full, encodePng(f.width, f.height, f.rgba));
+    else fs.writeFileSync(full, f.text, "utf8");
+    written.push(f.path);
+  }
+  // the pages of the first target (all of them, an atlas can be several pictures)
+  const pngs = written.filter(f => f.endsWith(".png"));
+  const dirOf = f => f.slice(0, f.lastIndexOf("/"));
+  const enc = p => p.split("/").map(encodeURIComponent).join("/");
+  const previews = pngs.filter(f => dirOf(f) === dirOf(pngs[0] || "")).map(f => `/data/exports/${enc(base)}/${enc(f)}`);
+  return {
+    outDir, relDir: path.relative(DATA_DIR, outDir).replace(/\\/g, "/"), files: written, summary: r.summary,
+    preview: previews[0] || null, previews
+  };
+}
+
 // ─── api ───────────────────────────────────────────────────────────────────────
 
 const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, DATA_DIR };
@@ -139,6 +230,20 @@ async function handleApi(req, res, url) {
     const b = await readJsonBody(req);
     store.saveLocalPresets({ kinds: b.kinds });
     return sendJson(res, 200, { ok: true, ...loadPresets() });
+  }
+
+  if (p === "/api/styles" && m === "GET") return sendJson(res, 200, { ok: true, styles: loadStyles() });
+  if ((p === "/api/styles/mine" || p === "/api/styles/team") && m === "PUT") {
+    const b = await readJsonBody(req);
+    return sendJson(res, 200, { ok: true, styles: saveStyles(p.endsWith("team") ? "team" : "mine", b.styles) });
+  }
+  if (p === "/api/styles/ref" && m === "POST") {
+    // a style reference picture (PNG data URL) → stored next to the team or my styles
+    const b = await readJsonBody(req);
+    const png = pngFromDataUrl(b.png);
+    const team = b.scope === "team";
+    const file = store.saveStyleRef(team ? TEAM_STYLE_REFS : store.paths.styleRefs, png.buf);
+    return sendJson(res, 200, { ok: true, file, url: team ? `/presets/style-refs/${file}` : `/data/style-refs/${file}` });
   }
 
   if (p === "/api/services" && m === "GET") return sendJson(res, 200, { ok: true, services: store.readServices().map(store.publicService) });
@@ -200,6 +305,11 @@ async function handleApi(req, res, url) {
     }
   }
 
+  if (p === "/api/atlas" && m === "POST") {
+    const b = await readJsonBody(req);
+    return sendJson(res, 200, { ok: true, ...exportAtlas(b.assetIds, b.options || {}) });
+  }
+
   if (p === "/api/open-folder" && m === "POST") {
     const b = await readJsonBody(req);
     const full = path.resolve(DATA_DIR, String(b.relDir || ""));
@@ -236,7 +346,7 @@ export function createServer() {
     }
     if (p.startsWith("/data/")) {
       const full = path.resolve(DATA_DIR, p.slice(6));
-      const okDir = [store.paths.raw, store.paths.library, store.paths.exports].some(d => isInside(d, full));
+      const okDir = [store.paths.raw, store.paths.library, store.paths.exports, store.paths.styleRefs].some(d => isInside(d, full));
       if (okDir && /\.(png|jpe?g|webp|gif|json|txt)$/i.test(full)) return serveFile(res, full);
     }
     res.writeHead(404); res.end("Not found");
@@ -244,7 +354,8 @@ export function createServer() {
 }
 
 export function listen(server, port = PORT) {
-  const ports = [port, port + 1, port + 2, 14280, 24280, 0];
+  // a port given on purpose (PORT=…) is used as is; only the default may move to a free one
+  const ports = process.env.PORT ? [port] : [port, port + 1, port + 2, 14280, 24280, 0];
   return new Promise((resolve, reject) => {
     const tryNext = i => {
       if (i >= ports.length) return reject(new Error("没有可用端口"));

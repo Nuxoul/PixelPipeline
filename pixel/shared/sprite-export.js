@@ -36,7 +36,7 @@ const num = v => +(+v).toFixed(6);
 export const asciiId = (s, fb) => String(s || "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || fb;
 export const safeFileName = s => String(s || "sprite").normalize("NFKC").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "") || "sprite";
 
-function hash128(str) {
+export function hash128(str) {
   let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
   for (let i = 0; i < str.length; i++) {
     const k = str.charCodeAt(i);
@@ -155,10 +155,12 @@ function exportGeneric(ctx, o) {
 
 // ─── Unity ─────────────────────────────────────────────────────────────────────
 
-function unityMeta({ guid, sprites, single, ppu, texW, texH, pivot }) {
+export function unityTextureMeta({ guid, sprites, single, ppu, texW, texH, pivot }) {
   const maxSize = [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384].find(s => s >= Math.max(texW, texH)) || 16384;
   const pv = pivot === "bottom" ? "{x: 0.5, y: 0}" : "{x: 0.5, y: 0.5}";
   const align = pivot === "bottom" ? 7 : 0;   // 7 = Bottom Center, 0 = Center
+  const sAlign = s => (s.pivot ? (s.pivot === "bottom" ? 7 : 0) : align);
+  const sPv = s => (s.pivot ? (s.pivot === "bottom" ? "{x: 0.5, y: 0}" : "{x: 0.5, y: 0.5}") : pv);
   const spriteYaml = single ? "" : sprites.map(s => `    - serializedVersion: 2
       name: ${s.name}
       rect:
@@ -167,8 +169,8 @@ function unityMeta({ guid, sprites, single, ppu, texW, texH, pivot }) {
         y: ${s.y}
         width: ${s.w}
         height: ${s.h}
-      alignment: ${align}
-      pivot: ${pv}
+      alignment: ${sAlign(s)}
+      pivot: ${sPv(s)}
       border: {x: 0, y: 0, z: 0, w: 0}
       outline: []
       physicsShape: []
@@ -377,7 +379,7 @@ function exportUnity(ctx, o) {
   }));
   const ppu = Math.max(1, +o.unity.pixelsPerUnit || 16);
   files.push({ path: `${dir}/${id}.png`, kind: "image", width: sheet.texW, height: sheet.texH, rgba: sheet.rgba });
-  files.push({ path: `${dir}/${id}.png.meta`, kind: "text", text: unityMeta({ guid: texGuid, sprites, single, ppu, texW: sheet.texW, texH: sheet.texH, pivot: ctx.pivot }) });
+  files.push({ path: `${dir}/${id}.png.meta`, kind: "text", text: unityTextureMeta({ guid: texGuid, sprites, single, ppu, texW: sheet.texW, texH: sheet.texH, pivot: ctx.pivot }) });
   const clips = [];
   if (!single) {
     anims.forEach((a, r) => {

@@ -1,0 +1,68 @@
+{
+  "note": "团队共用的风格模板，改了提交 git 大家就都有。prefix 会加在每次出图的提示词最前面；palette 是这个风格的固定色板（整理时默认用它）；refs 是风格参考图（放在 presets/style-refs/，出图时一起发给模型）。",
+  "styles": [
+    {
+      "id": "rpg16",
+      "name": "16 位 RPG",
+      "prefix": "16-bit SNES-era JRPG pixel art style. Limited palette, 1-pixel dark colored outlines (not pure black), light from the top-left, simple 2-3 tone shading, clean readable silhouette.",
+      "palette": [],
+      "refs": [],
+      "colors": 16,
+      "outline": true
+    },
+    {
+      "id": "retro8",
+      "name": "复古 8 位",
+      "prefix": "8-bit NES-era pixel art style. Very small palette, flat colors with almost no shading, thick black outline, chunky simple shapes.",
+      "palette": [],
+      "refs": [],
+      "colors": 8,
+      "outline": true
+    },
+    {
+      "id": "cute",
+      "name": "Q 版可爱",
+      "prefix": "Cute chibi pixel art style for a casual mobile game. Big head small body for characters, bright saturated pastel colors, soft rounded shapes, 1-pixel dark outline, minimal shading.",
+      "palette": [],
+      "refs": [],
+      "colors": 16,
+      "outline": true
+    },
+    {
+      "id": "surv_chibi",
+      "name": "末日俯视 Q 版（人物 / 怪 / 物件）",
+      "prefix": "Cute chibi pixel art for a top-down co-op survival game set in a ruined modern city. Characters and enemies are about 2 heads tall, with big heads, small bodies and simple expressive faces, drawn from a high three-quarter top-down angle so the face and the top of the head both read. 1-pixel dark outline tinted to each area's own color, never pure black. Simple cel shading: one base tone, one shadow tone and one small highlight, light from the top-left, no gradients, no soft glow, no baked-in night lighting. Characters, enemies and pickups use bright saturated colors so they pop against a muted grey-brown city; every subject has a bold, distinct silhouette that stays readable at small size and in big crowds. Materials look modern and worn: rusty metal, scrap, cracked concrete, canvas, tape.",
+      "palette": [],
+      "refs": [],
+      "colors": 16,
+      "outline": true
+    },
+    {
+      "id": "surv_city",
+      "name": "末日城区地块（无描边）",
+      "prefix": "Top-down pixel art environment tiles for a ruined modern city, seen from straight above with no perspective. Muted, slightly desaturated greys, browns and dusty greens with low contrast, so characters and items placed on top stand out. No outlines. Flat two- or three-tone shading with light from the top-left, no gradients. Drawn in neutral daylight at medium brightness; night darkness and colored light are added later by the game. Small wear details only: cracks, oil stains, litter, weeds in gaps. Patterns tile seamlessly and stay calm, with no single eye-catching feature, so repeated tiles do not form an obvious grid.",
+      "palette": [],
+      "refs": [],
+      "colors": 12,
+      "outline": false
+    },
+    {
+      "id": "lane_mech",
+      "name": "横版推线：铁皮机甲打巨兽",
+      "prefix": "Bold, high-contrast retro pixel art for a side-view 2D lane battle game. Strict side profile, everything stands on one flat ground line. Player units are small, chunky, toy-like robots and mechs with rounded boxy bodies, stubby legs, wheels or treads and big readable cockpits or heads; low tiers look funny and cute, higher tiers grow larger and heavier with thicker armor plates and glowing cores. Player side uses clean steel grey, white, safety yellow and bright blue with cyan glowing details. Enemies are hulking monster creatures with thick hides in purple, moss green, stone brown or rust orange, with glowing eyes. Bright pure red is kept for eyes and danger marks only. Thick 1-pixel dark outline, two-tone cel shading plus a small highlight, light from the top-left, saturated colors, no gradients. Silhouettes stay distinct when dozens of units overlap. Backgrounds and terrain use darker, less saturated colors without outlines so units stay readable.",
+      "palette": [],
+      "refs": [],
+      "colors": 16,
+      "outline": true
+    },
+    {
+      "id": "lane_anime",
+      "name": "横版推线：动漫 Q 版英雄打暗影魔物",
+      "prefix": "Anime chibi pixel art for a side-view 2D lane battle game. Strict side profile, all characters stand on one flat ground line. Heroes are about 2 heads tall with large expressive anime eyes, bold colorful hair, distinctive outfits and oversized weapons; each hero has one signature color so the team reads at a glance. Enemies are a shadow-monster army in deep purple, navy and black with glowing magenta or red eyes, contrasting with the bright heroes. 1-pixel dark outline tinted to each area's own color, three-tone cel shading with crisp highlights on hair and metal, light from the top-left, saturated colors, small neon glow accents only on weapons and skills, no gradients. Strong silhouettes that stay readable when many units overlap. Backgrounds and terrain use darker, less saturated colors without outlines so units stay readable.",
+      "palette": [],
+      "refs": [],
+      "colors": 24,
+      "outline": true
+    }
+  ]
+}

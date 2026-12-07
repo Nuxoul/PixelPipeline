@@ -6,6 +6,8 @@
  * The prompt decides the layout:
  *   "N frames"            → N poses side by side in one row (sprite strip)
  *   "4 directions" / "8 directions" → that many views side by side
+ *   "a grid of C columns and R rows" → poses in that grid
+ *   background = "transparent" (Images API) → transparent background
  * Models whose id contains "image" or "banana" refuse chat completions (like real image models).
  */
 import http from "node:http";
@@ -36,28 +38,31 @@ function sprite(n, pose, dir) {
   return img;
 }
 
-function fakePicture(prompt, seed) {
+function fakePicture(prompt, seed, { transparent = false } = {}) {
   const frames = Math.min(16, Number(/(\d+)\s*(?:frames|帧)/i.exec(prompt)?.[1] || 0));
-  const dirs = Number(/(\d+)\s*(?:directions|方向)/i.exec(prompt)?.[1] || 0);
+  const dirs = Number(/(\d+)\s*(?:directions|views|方向)/i.exec(prompt)?.[1] || 0);
   const count = frames || dirs || 1;
-  const n = 32, pitch = count > 1 ? 9.7 : 29.3;
+  // "a grid of C columns and R rows" → poses in a grid
+  const gm = /grid of (\d+) columns and (\d+) rows/i.exec(prompt);
+  const gcols = gm ? Number(gm[1]) : count, grows = gm ? Number(gm[2]) : 1;
+  const n = 32, pitch = count > 1 ? (gm ? 12.4 : 9.7) : 29.3;
   const r = rng(seed);
-  const cellW = Math.round(n * pitch + 24);
-  const W = cellW * count, H = Math.round(n * pitch + 40);
+  const cellW = Math.round(n * pitch + 24), cellH = Math.round(n * pitch + 40);
+  const W = cellW * gcols, H = cellH * grows;
   const bg = /magenta|#ff00ff/i.test(prompt) ? [255, 0, 255] : [214, 220, 226];
   const out = new Uint8ClampedArray(W * H * 4);
   const sprites = Array.from({ length: count }, (_, i) => sprite(n, frames ? i * (6.283 / count) : 0, dirs && !frames ? i : 0));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = Math.floor(x / cellW), lx = x - k * cellW - 12, ly = y - 20;
+    const col = Math.floor(x / cellW), row = Math.floor(y / cellH), k = row * gcols + col, lx = x - col * cellW - 12, ly = y - row * cellH - 20;
     const sx = Math.floor(lx / pitch), sy = Math.floor(ly / pitch);
-    let c = bg;
-    if (sx >= 0 && sy >= 0 && sx < n && sy < n) {
+    let c = bg, solid = false;
+    if (k < count && sx >= 0 && sy >= 0 && sx < n && sy < n) {
       const i = (sy * n + sx) * 4;
-      if (sprites[k][i + 3]) c = [sprites[k][i], sprites[k][i + 1], sprites[k][i + 2]];
+      if (sprites[k][i + 3]) { c = [sprites[k][i], sprites[k][i + 1], sprites[k][i + 2]]; solid = true; }
     }
     const o = (y * W + x) * 4;
     for (let q = 0; q < 3; q++) out[o + q] = c[q] + (r() - 0.5) * 12;
-    out[o + 3] = 255;
+    out[o + 3] = transparent && !solid ? 0 : 255;
   }
   return encodePng(W, H, out);
 }
@@ -73,16 +78,17 @@ http.createServer(async (req, res) => {
   const body = await readBody(req);
   if (req.url === "/v1/models") return send(res, 200, { object: "list", data: MODELS.map(id => ({ id, object: "model", owned_by: "mock" })) });
   if (req.url === "/v1/images/generations" || req.url === "/v1/images/edits") {
-    let prompt = "", n = 1, refs = 0;
-    if (req.url.endsWith("generations")) { const j = JSON.parse(body.toString() || "{}"); prompt = j.prompt || ""; n = j.n || 1; }
+    let prompt = "", n = 1, refs = 0, transparent = false;
+    if (req.url.endsWith("generations")) { const j = JSON.parse(body.toString() || "{}"); prompt = j.prompt || ""; n = j.n || 1; transparent = j.background === "transparent"; }
     else {
       const t = body.toString("latin1");
       prompt = /name="prompt"\r\n\r\n([\s\S]*?)\r\n--/.exec(t)?.[1] || "";
       prompt = Buffer.from(prompt, "latin1").toString("utf8");
       n = Number(/name="n"\r\n\r\n(\d+)/.exec(t)?.[1] || 1);
       refs = (t.match(/name="image(\[\])?"; filename=/g) || []).length;
+      transparent = /name="background"\r\n\r\ntransparent/.test(t);
     }
-    const data = Array.from({ length: Math.min(4, n) }, () => ({ b64_json: fakePicture(prompt, seq++).toString("base64") }));
+    const data = Array.from({ length: Math.min(4, n) }, () => ({ b64_json: fakePicture(prompt, seq++, { transparent }).toString("base64") }));
     return send(res, 200, { created: Date.now() / 1000 | 0, data, mock: { refs } });
   }
   if (req.url === "/v1/chat/completions") {

@@ -121,6 +121,22 @@ export async function generateImages({ service, model, prompt, n = 1, size = "",
   const merged = { ...(service.extra || {}), ...(extra || {}) };
 
   if ((service.format || "openai-images") === "openai-images") {
+    try {
+      return await imagesApi(merged);
+    } catch (err) {
+      // some services refuse gpt-image's extra fields (background / output_format): try once without them
+      const optional = ["background", "output_format"].filter(k => k in merged);
+      if (optional.length && err.status === 400 && /background|output_format|unknown|unrecognized|unsupported|not support|invalid/i.test(err.message)) {
+        const rest = { ...merged };
+        for (const k of optional) delete rest[k];
+        const r = await imagesApi(rest);
+        return { ...r, note: `服务不支持 ${optional.join(" / ")}，已去掉重试` };
+      }
+      throw err;
+    }
+  }
+
+  async function imagesApi(merged) {
     const refs = refImages.map(dataUrlToBuffer).filter(Boolean);
     let res, url;
     if (!refs.length) {
@@ -143,7 +159,7 @@ export async function generateImages({ service, model, prompt, n = 1, size = "",
         return { method: "POST", headers: auth, body: fd, signal: timeout() };
       }));
     }
-    if (!res.ok) throw new Error(friendly(res.status, await readError(res)));
+    if (!res.ok) throw Object.assign(new Error(friendly(res.status, await readError(res))), { status: res.status });
     const j = await res.json();
     const images = [];
     for (const d of j?.data || []) {

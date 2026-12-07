@@ -1,5 +1,6 @@
 /** Export an asset from the library to engines.  openExportDialog(asset) */
 import { h, api, modal, toast, esc } from "./util.js";
+import { icon } from "./icons.js";
 
 const LS = "pp.spriteExport.v1";
 function describe(t) {
@@ -24,28 +25,38 @@ export function openExportDialog(asset) {
   const m = modal(`导出：${asset.name}`);
   const t = new Set(opts.targets);
   const nameInp = h("input", { class: "inp", value: asciiName(asset.name) || asset.name, placeholder: "英文名，Unity / Godot 里用它" });
-  const cb = (id, label) => h("label", { class: "check" }, h("input", { type: "checkbox", name: id, checked: t.has(id) }), label);
+  const cb = (id, label) => h("label", { class: "target-chip" }, h("input", { type: "checkbox", name: id, checked: t.has(id) }), h("span", {}, label));
   const num = (val, min, max) => h("input", { class: "inp", type: "number", min, max, value: val });
   const scale = num(opts.scale, 1, 32), padding = num(opts.padding, 0, 16), ppu = num(opts.unity.pixelsPerUnit, 1, 1024);
   const resDir = h("input", { class: "inp", value: opts.godot.resDir });
   const rmax = h("select", { class: "inp" }, ...[1024, 512, 256].map(v => h("option", { value: v, selected: v === +opts.roblox.maxTexture }, String(v))));
   const result = h("div", { class: "export-result hidden" });
-  const openBtn = h("button", { class: "btn hidden" }, "打开文件夹");
-  const goBtn = h("button", { class: "btn primary" }, "导出");
+  const openBtn = h("button", { class: "btn hidden" }, icon("folder", 14), "打开文件夹");
+  const goBtn = h("button", { class: "btn primary" }, icon("download", 14), "导出");
   const anims = asset.animations?.length ? `${asset.animations.length} 段动画` : "单张图";
-  m.body.append(h("div", { class: "stack" },
-    h("div", { class: "muted" }, `内容：${anims}`),
-    h("label", { class: "field" }, h("span", {}, "导出名"), nameInp),
-    h("div", { class: "field" }, h("span", {}, "目标"), h("div", { class: "row" }, cb("generic", "通用（PNG + JSON）"), cb("roblox", "Roblox"), cb("unity", "Unity"), cb("godot", "Godot 4"))),
-    h("div", { class: "grid3" },
-      h("label", { class: "field" }, h("span", {}, "通用：另存放大几倍"), scale),
-      h("label", { class: "field" }, h("span", {}, "帧间空隙 px"), padding),
-      h("label", { class: "field" }, h("span", {}, "Roblox 贴图最大边长"), rmax)),
-    h("div", { class: "grid2" },
-      h("label", { class: "field" }, h("span", {}, "Unity Pixels Per Unit"), ppu),
-      h("label", { class: "field" }, h("span", {}, "Godot 放在哪（res://）"), resDir)),
-    result,
-    h("div", { class: "row", style: { justifyContent: "flex-end" } }, openBtn, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => m.close() }, "关闭"), goBtn)));
+
+  m.body.append(
+    h("div", { class: "stack" },
+      h("div", { class: "row center" },
+        h("span", { class: "muted small" }, "导出内容"),
+        h("span", { class: `tag ${asset.animations?.length ? "accent" : "blue"}` }, anims)),
+      h("label", { class: "field" }, h("span", {}, "导出名（英文，引擎里用作文件名）"), nameInp),
+      h("div", { class: "field" },
+        h("span", {}, "导出目标"),
+        h("div", { class: "target-chips" }, cb("generic", "通用 PNG+JSON"), cb("roblox", "Roblox"), cb("unity", "Unity"), cb("godot", "Godot 4"))),
+      h("div", { class: "grid3" },
+        h("label", { class: "field" }, h("span", {}, "通用：另存放大倍数"), scale),
+        h("label", { class: "field" }, h("span", {}, "帧间空隙 px"), padding),
+        h("label", { class: "field" }, h("span", {}, "Roblox 最大边长"), rmax)),
+      h("div", { class: "grid2" },
+        h("label", { class: "field" }, h("span", {}, "Unity Pixels Per Unit"), ppu),
+        h("label", { class: "field" }, h("span", {}, "Godot 放在哪（res://）"), resDir)),
+      result),
+    h("div", { class: "modal-foot" },
+      openBtn,
+      h("span", { class: "grow" }),
+      h("button", { class: "btn", onclick: () => m.close() }, "关闭"),
+      goBtn));
 
   let relDir = "";
   openBtn.addEventListener("click", () => api("/api/open-folder", { method: "POST", body: { relDir } }).catch(e => toast(e.message, "err")));
@@ -65,15 +76,17 @@ export function openExportDialog(asset) {
       const r = await api(`/api/assets/${asset.id}/export`, { method: "POST", body: { options } });
       relDir = r.relDir;
       result.innerHTML = `<div><b>已导出</b> ${r.files.length} 个文件 → <code>${esc(r.outDir)}</code></div>` +
-        r.summary.targets.map(t => `<div class="muted">${esc(describe(t))}</div>`).join("") +
-        `<div class="muted">每个目标的文件夹里有 README.txt，写了怎么用。</div>`;
+        r.summary.targets.map(t => `<div class="muted small">${esc(describe(t))}</div>`).join("") +
+        `<div class="muted small">每个目标的文件夹里有 README.txt，写了怎么用。</div>`;
       result.classList.remove("hidden");
       openBtn.classList.remove("hidden");
       toast("导出好了", "ok");
     } catch (e) {
       toast(`导出失败：${e.message}`, "err");
     } finally {
-      goBtn.disabled = false; goBtn.textContent = "导出";
+      goBtn.disabled = false;
+      goBtn.innerHTML = "";
+      goBtn.append(icon("download", 14), "导出");
     }
   });
   return m;

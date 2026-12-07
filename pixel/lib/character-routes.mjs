@@ -96,7 +96,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
         fs.writeFileSync(path.join(dir, rel), png.buf);
       }
       const has = fs.existsSync(path.join(dir, rel));
-      work.cells[`${a}|${d}`] = { ...cleanMeta(v, ["rawFile", "mirrored", "warnings", "status", "error", "frameW", "frameH", "count", "cx", "base", "prompt"]), file: has ? rel : null };
+      work.cells[`${a}|${d}`] = { ...cleanMeta(v, ["rawFile", "rows", "mirrored", "warnings", "status", "error", "frameW", "frameH", "count", "cx", "base", "prompt"]), file: has ? rel : null };
       if (has) keepFiles.add(rel);
     }
     // drop pictures of directions / cells that no longer exist

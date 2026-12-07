@@ -1,27 +1,923 @@
 {
-  "note": "团队共用的预设，改了提交到 git 大家就都有了。每个人自己存的预设在 pixel/data/presets.local.json（不进 git）。",
+  "note": "团队共用的预设，改了提交到 git 大家就都有了。每个人自己存的预设在 pixel/data/presets.local.json（不进 git）。kinds 里：directions / actions 是人物类素材做动画时的默认方向数和动作（actions 写成动作对象，格式同 pixel/shared/character.js 的 DEFAULT_ACTIONS）；fill = true 表示铺满整张（地块、背景），出图用 promptTemplateFill，整理时放到固定画布。",
   "kinds": [
-    { "id": "prop", "name": "道具 / 物品", "size": [32, 32], "view": "front", "outline": true, "colors": 16, "pivot": "center", "hint": "a single game item" },
-    { "id": "icon", "name": "图标", "size": [32, 32], "view": "front", "outline": true, "colors": 16, "pivot": "center", "hint": "a game UI icon" },
-    { "id": "weapon", "name": "武器", "size": [32, 32], "view": "side", "outline": true, "colors": 16, "pivot": "center", "hint": "a single weapon, diagonal pose" },
-    { "id": "building", "name": "建筑 / 大物件", "size": [64, 64], "view": "three_quarter", "outline": true, "colors": 24, "pivot": "bottom", "hint": "a building" },
-    { "id": "ui", "name": "界面元素", "size": [48, 24], "view": "front", "outline": false, "colors": 16, "pivot": "center", "hint": "a game UI element" },
-    { "id": "character", "name": "人物（定稿）", "size": [32, 32], "view": "side", "outline": true, "colors": 16, "pivot": "bottom", "hint": "a game character, full body, standing idle", "directions": 4, "actions": ["移动", "攻击", "死亡", "待机"] },
-    { "id": "tile", "name": "地块", "size": [16, 16], "view": "top", "outline": false, "colors": 16, "pivot": "center", "hint": "a seamless ground tile texture filling the whole square" }
+    {
+      "id": "prop",
+      "name": "道具 / 物品",
+      "size": [
+        32,
+        32
+      ],
+      "view": "front",
+      "outline": true,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a single game item"
+    },
+    {
+      "id": "icon",
+      "name": "图标",
+      "size": [
+        32,
+        32
+      ],
+      "view": "front",
+      "outline": true,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a game UI icon"
+    },
+    {
+      "id": "weapon",
+      "name": "武器",
+      "size": [
+        32,
+        32
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a single weapon, diagonal pose"
+    },
+    {
+      "id": "building",
+      "name": "建筑 / 大物件",
+      "size": [
+        64,
+        64
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 24,
+      "pivot": "bottom",
+      "hint": "a building"
+    },
+    {
+      "id": "ui",
+      "name": "界面元素",
+      "size": [
+        48,
+        24
+      ],
+      "view": "front",
+      "outline": false,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a game UI element"
+    },
+    {
+      "id": "character",
+      "name": "人物（定稿）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a game character, full body, standing idle",
+      "directions": 4
+    },
+    {
+      "id": "tile",
+      "name": "地块",
+      "size": [
+        16,
+        16
+      ],
+      "view": "top",
+      "outline": false,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a seamless ground tile texture filling the whole square",
+      "fill": true
+    },
+    {
+      "id": "surv_hero",
+      "name": "末日·幸存者 / 人类（定稿）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a chibi human character (survivor, bandit or NPC), full body, standing, empty-handed because weapons are separate sprites",
+      "directions": 4,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 10,
+          "loop": true,
+          "prompt": "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame"
+        },
+        {
+          "id": "melee",
+          "name": "近战",
+          "frames": 5,
+          "fps": 12,
+          "loop": false,
+          "prompt": "a melee swing with empty hands (the weapon is a separate sprite). Poses in order: ready stance, wind-up (arms pulled back over one shoulder), fast swing across the body, follow-through (arms extended forward), back to stance"
+        },
+        {
+          "id": "shoot",
+          "name": "射击",
+          "frames": 2,
+          "fps": 12,
+          "loop": true,
+          "prompt": "firing a gun held in front (the gun is a separate sprite). Poses in order: arms held forward aiming, recoil (body jolts back slightly, arms kick up)"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a death animation. Poses in order: hit reaction (head and body knocked back), stagger, knees buckle, falling toward the ground, landing on the ground, lying flat and still on the ground"
+        },
+        {
+          "id": "idle",
+          "name": "待机",
+          "frames": 4,
+          "fps": 6,
+          "loop": true,
+          "prompt": "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move"
+        }
+      ]
+    },
+    {
+      "id": "surv_enemy",
+      "name": "末日·敌人（普通体型）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a hostile enemy creature for a top-down survival game, full body, about the same size as a human survivor",
+      "directions": 4,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 8,
+          "loop": true,
+          "prompt": "a menacing walk toward the target. Poses in order: contact (one foot forward), down, passing, contact (other foot forward), down, passing. Clearly different leg positions in every frame"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 4,
+          "fps": 10,
+          "loop": true,
+          "prompt": "a repeated clawing or biting attack at something right in front (also used to chew on walls). Poses in order: rear back, lunge forward, bite or claw at full reach, pull back"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a death animation. Poses in order: hit reaction, stagger, collapse to the knees, falling, hitting the ground, lying still"
+        },
+        {
+          "id": "idle",
+          "name": "待机",
+          "frames": 4,
+          "fps": 6,
+          "loop": true,
+          "prompt": "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move"
+        }
+      ]
+    },
+    {
+      "id": "surv_elite",
+      "name": "末日·敌人（大块头）",
+      "size": [
+        48,
+        48
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a large, heavy hostile enemy, full body, clearly bigger and bulkier than a normal enemy",
+      "directions": 4,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 8,
+          "loop": true,
+          "prompt": "a menacing walk toward the target. Poses in order: contact (one foot forward), down, passing, contact (other foot forward), down, passing. Clearly different leg positions in every frame"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 4,
+          "fps": 10,
+          "loop": true,
+          "prompt": "a repeated clawing or biting attack at something right in front (also used to chew on walls). Poses in order: rear back, lunge forward, bite or claw at full reach, pull back"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a death animation. Poses in order: hit reaction, stagger, collapse to the knees, falling, hitting the ground, lying still"
+        },
+        {
+          "id": "idle",
+          "name": "待机",
+          "frames": 4,
+          "fps": 6,
+          "loop": true,
+          "prompt": "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move"
+        }
+      ]
+    },
+    {
+      "id": "surv_handheld",
+      "name": "末日·手持武器 / 工具",
+      "size": [
+        32,
+        16
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 12,
+      "pivot": "center",
+      "hint": "a single handheld weapon or tool lying horizontally and pointing right, so the game can rotate it toward the aim direction"
+    },
+    {
+      "id": "surv_loot",
+      "name": "末日·可搜刮物（箱子 / 废铁堆）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a lootable object in a ruined city, such as a supply crate, a scrap pile or a wrecked car part, sitting on the ground"
+    },
+    {
+      "id": "surv_defense",
+      "name": "末日·防御建造（墙 / 门 / 陷阱 / 炮台）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a buildable base defense piece that fills exactly one square grid cell, sitting on the ground"
+    },
+    {
+      "id": "surv_core",
+      "name": "末日·基地大件（发电机 / 工作台 / 无线电塔）",
+      "size": [
+        64,
+        64
+      ],
+      "view": "three_quarter",
+      "outline": true,
+      "colors": 24,
+      "pivot": "bottom",
+      "hint": "a large key base structure such as a generator, a workbench or a radio tower, sitting on the ground"
+    },
+    {
+      "id": "surv_vehicle",
+      "name": "末日·载具（俯视）",
+      "size": [
+        48,
+        48
+      ],
+      "view": "top",
+      "outline": true,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a vehicle seen from directly above, pointing up, the whole vehicle visible"
+    },
+    {
+      "id": "surv_ground",
+      "name": "末日·地面地块",
+      "size": [
+        16,
+        16
+      ],
+      "view": "top",
+      "outline": false,
+      "colors": 12,
+      "pivot": "center",
+      "hint": "a seamless ground tile texture seen from directly above, filling the whole square",
+      "fill": true
+    },
+    {
+      "id": "surv_bldg",
+      "name": "末日·建筑块（屋顶 / 墙顶 / 室内地板）",
+      "size": [
+        16,
+        16
+      ],
+      "view": "top",
+      "outline": false,
+      "colors": 12,
+      "pivot": "center",
+      "hint": "a seamless building tile (roof, wall top or indoor floor) seen from directly above, filling the whole square",
+      "fill": true
+    },
+    {
+      "id": "surv_marker",
+      "name": "末日·地面提示（落点红圈 / 影子）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "top",
+      "outline": false,
+      "colors": 4,
+      "pivot": "center",
+      "hint": "a flat ground marker seen from directly above, such as a red target circle or a dark blob shadow, simple shape"
+    },
+    {
+      "id": "surv_portrait",
+      "name": "末日·职业头像 / 大招立绘",
+      "size": [
+        64,
+        64
+      ],
+      "view": "front",
+      "outline": true,
+      "colors": 24,
+      "pivot": "center",
+      "hint": "a head-and-shoulders portrait of the character facing the viewer, expressive face, for a skill banner or a class card"
+    },
+    {
+      "id": "lane_unit_s",
+      "name": "推线·我方单位 一阶（小）",
+      "size": [
+        32,
+        32
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a small low-tier player unit for a side-view lane battle game, full body, facing right",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 10,
+          "loop": true,
+          "prompt": "moving forward to the right. Poses in order: step or roll forward, push, lift, step or roll forward with the other side, push, lift (steps, rolls or hovers depending on the unit's legs, wheels or treads)"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "an attack to the right. Poses in order: ready stance, wind-up, firing or striking frame (biggest pose), recoil, recover, back to ready stance"
+        },
+        {
+          "id": "idle",
+          "name": "待机",
+          "frames": 4,
+          "fps": 6,
+          "loop": true,
+          "prompt": "an idle loop while waiting to attack again. Poses in order: rest, slight bob up, rest, slight bob down"
+        },
+        {
+          "id": "knockback",
+          "name": "击退",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "getting knocked backward to the left. Poses in order: jolt from a hit, sliding back, wobbling, regained balance"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "being defeated. Poses in order: hit reaction, shaking, cracking or collapsing, breaking apart or falling, pieces on the ground, only small pieces left"
+        }
+      ]
+    },
+    {
+      "id": "lane_unit_m",
+      "name": "推线·我方单位 二阶（中）",
+      "size": [
+        48,
+        48
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "an upgraded mid-tier player unit, full body, facing right, bigger and more armored than its basic form",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 10,
+          "loop": true,
+          "prompt": "moving forward to the right. Poses in order: step or roll forward, push, lift, step or roll forward with the other side, push, lift (steps, rolls or hovers depending on the unit's legs, wheels or treads)"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "an attack to the right. Poses in order: ready stance, wind-up, firing or striking frame (biggest pose), recoil, recover, back to ready stance"
+        },
+        {
+          "id": "idle",
+          "name": "待机",
+          "frames": 4,
+          "fps": 6,
+          "loop": true,
+          "prompt": "an idle loop while waiting to attack again. Poses in order: rest, slight bob up, rest, slight bob down"
+        },
+        {
+          "id": "knockback",
+          "name": "击退",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "getting knocked backward to the left. Poses in order: jolt from a hit, sliding back, wobbling, regained balance"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "being defeated. Poses in order: hit reaction, shaking, cracking or collapsing, breaking apart or falling, pieces on the ground, only small pieces left"
+        }
+      ]
+    },
+    {
+      "id": "lane_unit_l",
+      "name": "推线·我方单位 三阶 / 传奇（大）",
+      "size": [
+        64,
+        64
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 24,
+      "pivot": "bottom",
+      "hint": "a top-tier or legendary player unit, full body, facing right, large, heavily armored and impressive",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 10,
+          "loop": true,
+          "prompt": "moving forward to the right. Poses in order: step or roll forward, push, lift, step or roll forward with the other side, push, lift (steps, rolls or hovers depending on the unit's legs, wheels or treads)"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "an attack to the right. Poses in order: ready stance, wind-up, firing or striking frame (biggest pose), recoil, recover, back to ready stance"
+        },
+        {
+          "id": "idle",
+          "name": "待机",
+          "frames": 4,
+          "fps": 6,
+          "loop": true,
+          "prompt": "an idle loop while waiting to attack again. Poses in order: rest, slight bob up, rest, slight bob down"
+        },
+        {
+          "id": "knockback",
+          "name": "击退",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "getting knocked backward to the left. Poses in order: jolt from a hit, sliding back, wobbling, regained balance"
+        },
+        {
+          "id": "special",
+          "name": "必杀技",
+          "frames": 8,
+          "fps": 12,
+          "loop": false,
+          "prompt": "a powerful special move. Poses in order: crouch, charge-up glow, bigger charge-up, leap or brace, unleash the signature attack, peak of the attack, follow-through, hold the final pose"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "being defeated. Poses in order: hit reaction, shaking, cracking or collapsing, breaking apart or falling, pieces on the ground, only small pieces left"
+        }
+      ]
+    },
+    {
+      "id": "lane_mob",
+      "name": "推线·敌方小怪",
+      "size": [
+        32,
+        32
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a small enemy creature for a side-view lane battle game, full body, facing right",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 10,
+          "loop": true,
+          "prompt": "moving forward to the right. Poses in order: contact, down, passing, contact (other side), down, passing"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "an attack to the right. Poses in order: rear back, lunge, hit at full reach, pull back"
+        },
+        {
+          "id": "knockback",
+          "name": "击退",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "getting knocked backward to the left. Poses in order: jolt from a hit, sliding back, wobbling, regained balance"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "being defeated. Poses in order: hit reaction, stagger, collapse, falling, hitting the ground, lying still"
+        }
+      ]
+    },
+    {
+      "id": "lane_heavy",
+      "name": "推线·敌方大怪（重甲）",
+      "size": [
+        48,
+        48
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "bottom",
+      "hint": "a large, heavily armored enemy creature, full body, facing right",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 10,
+          "loop": true,
+          "prompt": "moving forward to the right. Poses in order: contact, down, passing, contact (other side), down, passing"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "an attack to the right. Poses in order: rear back, lunge, hit at full reach, pull back"
+        },
+        {
+          "id": "knockback",
+          "name": "击退",
+          "frames": 4,
+          "fps": 12,
+          "loop": false,
+          "prompt": "getting knocked backward to the left. Poses in order: jolt from a hit, sliding back, wobbling, regained balance"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 6,
+          "fps": 10,
+          "loop": false,
+          "prompt": "being defeated. Poses in order: hit reaction, stagger, collapse, falling, hitting the ground, lying still"
+        }
+      ]
+    },
+    {
+      "id": "lane_boss",
+      "name": "推线·关卡 Boss",
+      "size": [
+        128,
+        128
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 24,
+      "pivot": "bottom",
+      "hint": "a giant boss monster, full body, facing right, filling most of the canvas",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "entrance",
+          "name": "登场",
+          "frames": 8,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a dramatic entrance. Poses in order: crouched low, rising, standing tall, raising both arms, stomping down hard, roaring with head thrown back, roar continues, ready stance"
+        },
+        {
+          "id": "shockwave",
+          "name": "冲击波",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "a ground slam. Poses in order: ready stance, lifting both fists high, slamming the ground, impact (biggest pose, dust bursts), holding, standing back up"
+        },
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 8,
+          "loop": true,
+          "prompt": "a heavy slow walk to the right. Poses in order: contact, down (whole body sinks), passing, contact (other foot), down, passing. The whole body sways with each step"
+        },
+        {
+          "id": "windup",
+          "name": "蓄力",
+          "frames": 4,
+          "fps": 8,
+          "loop": true,
+          "prompt": "charging a heavy attack. Poses in order: arm or weapon raised high, trembling with power, raised even higher, trembling"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "a heavy attack to the right. Poses in order: arm raised high, starting to swing down, smashing forward (biggest pose), impact, recovering, ready stance"
+        },
+        {
+          "id": "stunned",
+          "name": "被打断",
+          "frames": 4,
+          "fps": 8,
+          "loop": true,
+          "prompt": "stunned with its guard broken. Poses in order: reeling back, dizzy wobble left, dizzy wobble right, slumped"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 8,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a dramatic defeat. Poses in order: hit reaction, roaring in pain, staggering, knees buckle, toppling over, hitting the ground, crumbling, lying still"
+        }
+      ]
+    },
+    {
+      "id": "lane_kaiju",
+      "name": "推线·共斗世界巨兽",
+      "size": [
+        192,
+        192
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 32,
+      "pivot": "bottom",
+      "hint": "a colossal world boss monster, full body, facing right, filling the whole canvas",
+      "directions": 1,
+      "actions": [
+        {
+          "id": "entrance",
+          "name": "登场",
+          "frames": 8,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a dramatic entrance. Poses in order: crouched low, rising, standing tall, raising both arms, stomping down hard, roaring with head thrown back, roar continues, ready stance"
+        },
+        {
+          "id": "shockwave",
+          "name": "冲击波",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "a ground slam. Poses in order: ready stance, lifting both fists high, slamming the ground, impact (biggest pose, dust bursts), holding, standing back up"
+        },
+        {
+          "id": "walk",
+          "name": "移动",
+          "frames": 6,
+          "fps": 8,
+          "loop": true,
+          "prompt": "a heavy slow walk to the right. Poses in order: contact, down (whole body sinks), passing, contact (other foot), down, passing. The whole body sways with each step"
+        },
+        {
+          "id": "windup",
+          "name": "蓄力",
+          "frames": 4,
+          "fps": 8,
+          "loop": true,
+          "prompt": "charging a heavy attack. Poses in order: arm or weapon raised high, trembling with power, raised even higher, trembling"
+        },
+        {
+          "id": "attack",
+          "name": "攻击",
+          "frames": 6,
+          "fps": 12,
+          "loop": false,
+          "prompt": "a heavy attack to the right. Poses in order: arm raised high, starting to swing down, smashing forward (biggest pose), impact, recovering, ready stance"
+        },
+        {
+          "id": "stunned",
+          "name": "被打断",
+          "frames": 4,
+          "fps": 8,
+          "loop": true,
+          "prompt": "stunned with its guard broken. Poses in order: reeling back, dizzy wobble left, dizzy wobble right, slumped"
+        },
+        {
+          "id": "death",
+          "name": "死亡",
+          "frames": 8,
+          "fps": 10,
+          "loop": false,
+          "prompt": "a dramatic defeat. Poses in order: hit reaction, roaring in pain, staggering, knees buckle, toppling over, hitting the ground, crumbling, lying still"
+        }
+      ]
+    },
+    {
+      "id": "lane_base",
+      "name": "推线·双方基地塔",
+      "size": [
+        96,
+        128
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 24,
+      "pivot": "bottom",
+      "hint": "a tall fortified base tower standing on the ground, the whole structure visible"
+    },
+    {
+      "id": "lane_cannon",
+      "name": "推线·基地炮",
+      "size": [
+        48,
+        32
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 16,
+      "pivot": "center",
+      "hint": "a heavy cannon mounted on top of a base tower, barrel pointing right"
+    },
+    {
+      "id": "lane_proj",
+      "name": "推线·子弹 / 炮弹",
+      "size": [
+        16,
+        16
+      ],
+      "view": "side",
+      "outline": true,
+      "colors": 8,
+      "pivot": "center",
+      "hint": "a single small projectile such as a bullet, a shell, an energy bolt or an ice shard, flying right"
+    },
+    {
+      "id": "lane_bg",
+      "name": "推线·战场背景",
+      "size": [
+        384,
+        256
+      ],
+      "view": "side",
+      "outline": false,
+      "colors": 32,
+      "pivot": "center",
+      "hint": "a wide battlefield background seen from the side: distant scenery and sky with a flat empty ground band along the bottom, no characters, filling the whole picture",
+      "fill": true
+    },
+    {
+      "id": "lane_ground",
+      "name": "推线·地面条",
+      "size": [
+        32,
+        32
+      ],
+      "view": "side",
+      "outline": false,
+      "colors": 12,
+      "pivot": "center",
+      "hint": "a seamless ground tile seen from the side: a flat walkable surface along the top with soil or metal below, tiling left to right, filling the whole square",
+      "fill": true
+    },
+    {
+      "id": "lane_portrait",
+      "name": "推线·必杀技立绘",
+      "size": [
+        96,
+        96
+      ],
+      "view": "front",
+      "outline": true,
+      "colors": 24,
+      "pivot": "center",
+      "hint": "a dramatic head-and-shoulders close-up for a special-move cut-in, facing the viewer"
+    }
   ],
   "views": [
-    { "id": "front", "name": "正面", "prompt": "front view" },
-    { "id": "side", "name": "侧面", "prompt": "side view, facing right" },
-    { "id": "top", "name": "俯视", "prompt": "top-down view" },
-    { "id": "three_quarter", "name": "3/4 俯视", "prompt": "3/4 top-down view, classic RPG style" },
-    { "id": "isometric", "name": "等距", "prompt": "isometric view" }
+    {
+      "id": "front",
+      "name": "正面",
+      "prompt": "front view"
+    },
+    {
+      "id": "side",
+      "name": "侧面",
+      "prompt": "side view, facing right"
+    },
+    {
+      "id": "top",
+      "name": "俯视",
+      "prompt": "top-down view"
+    },
+    {
+      "id": "three_quarter",
+      "name": "3/4 俯视",
+      "prompt": "3/4 top-down view, classic RPG style"
+    },
+    {
+      "id": "isometric",
+      "name": "等距",
+      "prompt": "isometric view"
+    }
   ],
   "backgrounds": [
-    { "id": "magenta", "name": "品红（好去）", "prompt": "solid flat magenta (#FF00FF)" },
-    { "id": "green", "name": "绿幕", "prompt": "solid flat green (#00FF00)" },
-    { "id": "white", "name": "白", "prompt": "solid flat white" },
-    { "id": "transparent", "name": "透明（模型支持时）", "prompt": "transparent" }
+    {
+      "id": "transparent",
+      "name": "透明（推荐；模型不支持时选品红）",
+      "prompt": "Transparent background (real alpha channel): no background color, no checkerboard pattern."
+    },
+    {
+      "id": "magenta",
+      "name": "品红",
+      "prompt": "Plain solid flat magenta (#FF00FF) background."
+    },
+    {
+      "id": "green",
+      "name": "绿幕",
+      "prompt": "Plain solid flat green (#00FF00) background."
+    },
+    {
+      "id": "white",
+      "name": "白",
+      "prompt": "Plain solid flat white background."
+    }
   ],
-  "promptTemplate": "Pixel art game asset: {subject}. {kindHint}. {view}. Low-resolution {w}x{h} pixel sprite, drawn with large hard square pixels, crisp edges, no anti-aliasing, no blur, no gradients, no dithering noise. Limited palette of about {colors} colors. {outline}. Flat shading. One centered subject, fully visible with empty margin around it. Plain {bg} background. No text, no border, no ground shadow.",
-  "imageSizes": ["1024x1024", "1536x1024", "1024x1536", "auto", ""]
+  "promptTemplate": "{style} Pixel art game asset: {subject}. {kindHint}. {view}. Low-resolution {w}x{h} pixel sprite, drawn with large hard square pixels, crisp edges, no anti-aliasing, no blur, no gradients, no dithering noise. Limited palette of about {colors} colors. {outline}. Flat shading. One centered subject, fully visible with empty margin around it. {bg} No text, no border, no ground shadow.",
+  "imageSizes": [
+    "1024x1024",
+    "1536x1024",
+    "1024x1536",
+    "auto",
+    ""
+  ],
+  "promptTemplateFill": "{style} Pixel art game asset: {subject}. {kindHint}. {view}. Low-resolution {w}x{h} pixel art, drawn with large hard square pixels, crisp edges, no anti-aliasing, no blur, no gradients, no dithering noise. Limited palette of about {colors} colors. {outline}. Flat shading. The art fills the whole picture edge to edge. No text, no border, no frame."
 }

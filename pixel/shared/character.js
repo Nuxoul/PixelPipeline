@@ -1,7 +1,7 @@
 /**
  * Character animation helpers — pure functions on RGBA arrays (browser + Node, no node: modules).
  *
- *   processStrip(raw, W, H, opts)   one AI picture with N poses in a row → N clean frames
+ *   processStrip(raw, W, H, opts)   one AI picture with N poses (one row or a grid) → N clean frames
  *   placeFrame / canvasFor          put frames on one shared canvas: feet on the bottom row, body centred
  *   mirrorFrame                     left ← right
  *   buildPrompt                     prompt templates (English, sent to the model)
@@ -18,14 +18,14 @@ import { hexToRgb, rgbToHex } from "./palettes.js";
 // ─── defaults ──────────────────────────────────────────────────────────────────
 
 export const DIRECTIONS = {
-  down: { name: "下（正面）", prompt: "facing the viewer (front view, walking down the screen)" },
-  up: { name: "上（背面）", prompt: "facing away from the viewer (back view, walking up the screen)" },
-  left: { name: "左", prompt: "facing left (side view)" },
-  right: { name: "右", prompt: "facing right (side view)" },
-  down_right: { name: "右下", prompt: "facing down-right (3/4 front view)" },
-  down_left: { name: "左下", prompt: "facing down-left (3/4 front view)" },
-  up_right: { name: "右上", prompt: "facing up-right (3/4 back view)" },
-  up_left: { name: "左上", prompt: "facing up-left (3/4 back view)" }
+  down: { name: "下（正面）", prompt: "FRONT view: the character faces the viewer straight on, face and chest visible, body symmetric left and right" },
+  up: { name: "上（背面）", prompt: "BACK view: the character faces directly away from the viewer, only the back of the head and the back are visible, no face" },
+  left: { name: "左", prompt: "SIDE view facing LEFT: exact profile, the character looks toward the left edge of the picture" },
+  right: { name: "右", prompt: "SIDE view facing RIGHT: exact profile, the character looks toward the right edge of the picture" },
+  down_right: { name: "右下", prompt: "3/4 FRONT view turned toward the bottom-right: face visible, body turned halfway to the right" },
+  down_left: { name: "左下", prompt: "3/4 FRONT view turned toward the bottom-left: face visible, body turned halfway to the left" },
+  up_right: { name: "右上", prompt: "3/4 BACK view turned toward the top-right: back mostly visible, body turned halfway to the right" },
+  up_left: { name: "左上", prompt: "3/4 BACK view turned toward the top-left: back mostly visible, body turned halfway to the left" }
 };
 
 export const DIRECTION_SETS = {
@@ -37,27 +37,58 @@ export const DIRECTION_SETS = {
 /** which direction is drawn by mirroring which (only used when "左右用镜像" is on) */
 export const MIRROR_OF = { left: "right", up_left: "up_right", down_left: "down_right" };
 
+// action prompts name the key poses in order: image models follow a pose list much better than "a walk cycle"
 export const DEFAULT_ACTIONS = [
-  { id: "walk", name: "移动", frames: 6, fps: 10, loop: true, prompt: "a walking cycle: legs alternate, arms swing, body bobs slightly" },
-  { id: "attack", name: "攻击", frames: 6, fps: 12, loop: false, prompt: "a melee attack: wind up, strike forward, follow through, return to stance" },
-  { id: "death", name: "死亡", frames: 6, fps: 10, loop: false, prompt: "a death animation: gets hit, staggers, falls down and lies still on the ground in the last frame" },
-  { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, prompt: "an idle breathing loop: standing still, subtle up-and-down breathing motion" }
+  { id: "walk", name: "移动", frames: 6, fps: 10, loop: true, prompt: "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame" },
+  { id: "attack", name: "攻击", frames: 6, fps: 12, loop: false, prompt: "a melee weapon attack. Poses in order: ready stance, wind-up (weapon pulled far back, body twisted), fast swing, impact (weapon fully extended forward, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion" },
+  { id: "death", name: "死亡", frames: 6, fps: 10, loop: false, prompt: "a death animation. Poses in order: hit reaction (head and body knocked back), stagger, knees buckle, falling toward the ground, landing on the ground, lying flat and still on the ground" },
+  { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
 ];
 
+export const PROMPTS_VERSION = 2;
 export const DEFAULT_PROMPTS = {
+  version: PROMPTS_VERSION,
+  direction:
+    "Pixel art game sprite of the SAME character as the reference images: same outfit, colors, proportions and pixel size. {view}. Full body standing pose, feet at the bottom, centered, alone in the picture with empty space around it. " +
+    "Large hard square pixels, no anti-aliasing, no blur, limited palette like the reference. {bg} No text, no labels, no shadow. {note}",
   directions:
-    "Pixel art character turnaround sheet of the SAME character as the reference image. {count} directions side by side in ONE horizontal row, left to right: {list}. " +
-    "Identical character in every view: same size, same proportions, same outfit and colors, full body, feet on the same baseline. " +
+    "Pixel art character turnaround sheet of the SAME character as the reference images. {count} views side by side in ONE horizontal row, left to right: {list}. " +
+    "Same character in every view: same size, same proportions, same outfit and colors, full body, feet on the same baseline. " +
     "Evenly spaced with clear empty gaps between the views. Large hard square pixels, no anti-aliasing, no blur, limited palette like the reference. " +
-    "Plain {bg} background. No text, no labels, no grid lines, no shadows. {note}",
+    "{bg} No text, no labels, no grid lines, no shadows. {note}",
   strip:
-    "Pixel art sprite sheet: {count} frames of the SAME character as the reference image doing {action}. The character is {direction} in every frame. " +
-    "All {count} frames in ONE horizontal row, left to right in time order, evenly spaced with clear empty gaps between frames. " +
-    "Same character size and the same pixel size in every frame, feet on the same baseline, same outfit and colors as the reference. " +
-    "Large hard square pixels, no anti-aliasing, no blur, no motion blur. Plain {bg} background. No text, no labels, no frame borders, no grid lines. {note}"
+    "Pixel art sprite sheet of the SAME character as the reference images (same outfit, colors, proportions and pixel size), {direction}. Animation: {action}. " +
+    "Exactly {count} frames laid out as {layout}, in time order. Each frame shows a clearly DIFFERENT pose; played in order they must look like one smooth animation. " +
+    "Every frame: full body, the same character size, feet on the same baseline, centered in its own cell with empty space around it. " +
+    "Large hard square pixels, no anti-aliasing, no blur, no motion blur, no smear frames. {bg} No text, no numbers, no frame borders, no grid lines. {note}"
 };
 
-export const BACKGROUNDS = { magenta: "solid flat magenta (#FF00FF)", green: "solid flat green (#00FF00)", white: "solid flat white" };
+export const BACKGROUNDS = {
+  transparent: "Transparent background (real alpha channel): no background color, no checkerboard pattern, no floor.",
+  magenta: "Plain solid flat magenta (#FF00FF) background.",
+  green: "Plain solid flat green (#00FF00) background.",
+  white: "Plain solid flat white background."
+};
+
+/** Grid used for an animation of `count` frames: as square as possible, wider than tall. */
+export function gridFor(count, layout = "grid") {
+  const n = Math.max(1, Math.round(count));
+  if (layout === "row" || n <= 3) return { cols: n, rows: 1 };
+  const rows = n <= 8 ? 2 : Math.floor(Math.sqrt(n));
+  return { cols: Math.ceil(n / rows), rows };
+}
+
+/** English words for a grid, used in the strip prompt. */
+export function layoutWords({ cols, rows }) {
+  return rows === 1 ? "ONE horizontal row, left to right" : `a grid of ${cols} columns and ${rows} rows (read left to right, top row first), every cell the same size`;
+}
+
+/** Picture size that fits a grid of square cells. */
+export function sizeForGrid({ cols, rows }) {
+  if (cols > rows) return "1536x1024";
+  if (rows > cols) return "1024x1536";
+  return "1024x1024";
+}
 
 /** Fill a template: {key} → values[key] (missing keys → ""). */
 export function buildPrompt(template, values) {
@@ -275,8 +306,9 @@ export function rawContentHeight(rgba, W, H, tolerance = 48) {
 
 /**
  * One AI picture with `count` poses in a row → `count` frames.
- * opts: { count, palette (hex[]), colors, refHeight (frame height in pixels we expect, e.g. the
- *         concept's), pixelSize ("auto" | number), bgTolerance, orphans }
+ * opts: { count, rows, cols (grid layout, default one row), palette (hex[]), colors,
+ *         refHeight (character height in pixels we expect, e.g. the concept's), matchHeight (default true:
+ *         scale to refHeight when the AI drew another pixel size), pixelSize ("auto" | number), bgTolerance, orphans }
  * returns { frames, grid, split, warnings, palette }
  *
  * Each pose in an AI strip is usually drawn on its own pixel grid (the grids of neighbouring poses
@@ -287,16 +319,57 @@ export function processStrip(raw, W, H, opts = {}) {
   const count = Math.max(1, Math.round(opts.count || 1));
   const warnings = [];
 
-  // 1. split the original picture into poses (background = most common border colour)
+  // 1. split the original picture into poses (background = most common border colour, or transparent)
   const bg = rawBackground(raw, W, H), t2 = 48 * 48 * 3;
   const mask = new Uint8ClampedArray(W * H * 4);
   for (let i = 0; i < W * H; i++) if (!isBg(raw, i * 4, bg, t2)) mask[i * 4 + 3] = 255;
-  const split = splitColumns(mask, W, H, count);
-  if (!split.ranges.length) return { frames: [], grid: { found: false }, split, warnings: ["图里没找到人物"], palette: [] };
-  if (split.method === "equal" && count > 1) warnings.push("帧之间没有明显的空隙，是按等宽切开的，请看一下每帧切得对不对");
-  const regions = split.ranges.map(([x0, x1]) => {
-    const m = 6, a = Math.max(0, x0 - m), b = Math.min(W - 1, x1 + m);
-    return crop(raw, W, H, { x: a, y: 0, w: b - a + 1, h: H });
+  const rows = Math.max(1, Math.round(opts.rows || 1));
+  const cols = Math.max(1, Math.round(opts.cols || count));
+  let boxes = [], method = "gaps";
+  const singleRow = () => {
+    const sp = splitColumns(mask, W, H, count);
+    return { boxes: sp.ranges.map(([x0, x1]) => ({ x0, x1, y0: 0, y1: H - 1 })), method: sp.method };
+  };
+  if (rows === 1) ({ boxes, method } = singleRow());
+  else {
+    // rows first (split the transposed mask), then the poses inside each row
+    const maskT = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) maskT[(x * H + y) * 4 + 3] = mask[(y * W + x) * 4 + 3];
+    const rs = splitColumns(maskT, H, W, rows);
+    if (rs.method !== "gaps") {
+      // the model may have drawn one row anyway
+      const one = singleRow();
+      if (one.method === "gaps") { boxes = one.boxes; method = "gaps"; warnings.push("模型画成了一排，按一排切的"); }
+      else method = "equal";
+    }
+    if (!boxes.length) {
+      rs.ranges.forEach(([y0, y1], r) => {
+        const n = Math.min(cols, count - r * cols);
+        if (n <= 0) return;
+        const band = crop(mask, W, H, { x: 0, y: y0, w: W, h: y1 - y0 + 1 });
+        const cs = splitColumns(band.rgba, band.w, band.h, n);
+        if (cs.method !== "gaps") method = "equal";
+        for (const [x0, x1] of cs.ranges) boxes.push({ x0, x1, y0, y1 });
+      });
+    }
+  }
+  const split = { ranges: boxes.map(b => [b.x0, b.x1]), boxes, method, rows, cols };
+  if (!boxes.length) return { frames: [], grid: { found: false }, split, warnings: ["图里没找到人物"], palette: [] };
+  if (method === "equal" && count > 1) warnings.push("帧之间没有明显的空隙，是按等分切开的，请看一下每帧切得对不对");
+  if (boxes.length !== count) warnings.push(`要 ${count} 帧，切出来 ${boxes.length} 帧`);
+  const regions = boxes.map(({ x0, x1, y0, y1 }) => {
+    const m = 6, a = Math.max(0, x0 - m), b = Math.min(W - 1, x1 + m), c = Math.max(0, y0 - m), d = Math.min(H - 1, y1 + m);
+    return crop(raw, W, H, { x: a, y: c, w: b - a + 1, h: d - c + 1 });
+  });
+  // content height of each pose in the original picture
+  const poseHeights = boxes.map(({ x0, x1, y0, y1 }) => {
+    let top = -1, bottom = -1;
+    for (let y = y0; y <= y1; y++) {
+      let hit = false;
+      for (let x = x0; x <= x1 && !hit; x++) if (mask[(y * W + x) * 4 + 3]) hit = true;
+      if (hit) { if (top < 0) top = y; bottom = y; }
+    }
+    return top < 0 ? 0 : bottom - top + 1;
   });
 
   // 2. one pixel size for the whole strip (median over the poses), each pose its own offset
@@ -313,6 +386,19 @@ export function processStrip(raw, W, H, opts = {}) {
       } else {
         p = Math.max(1.5, H / 64);
         warnings.push("没找到像素格子，按默认大小整理的");
+      }
+    }
+  }
+  // keep the character the size of the concept / direction picture: the AI often draws a strip with
+  // a different pixel size; then sample at "pose height ÷ reference height" instead
+  if (!(Number(opts.pixelSize) > 0) && opts.refHeight > 0 && opts.matchHeight !== false) {
+    const stand = Math.max(poseHeights[0] || 0, poseHeights[1] || 0);   // first poses stand upright in every default action
+    if (stand > 0) {
+      const pt = stand / opts.refHeight;
+      if (!found || Math.abs(p - pt) / pt > 0.12) {
+        if (found) warnings.push(`AI 画的像素比定稿${p > pt ? "粗" : "细"}，已按定稿的大小缩放`);
+        p = Math.max(1, pt);
+        found = true;
       }
     }
   }
@@ -354,7 +440,7 @@ export function processStrip(raw, W, H, opts = {}) {
   const empty = frames.filter(f => !f).length;
   if (empty) warnings.push(`有 ${empty} 帧是空的`);
   const real = frames.filter(Boolean);
-  if (opts.refHeight > 0 && real.length) {
+  if (opts.refHeight > 0 && real.length && opts.matchHeight === false) {
     const hs = real.map(f => f.by + 1).sort((a, b) => a - b);
     const med = hs[hs.length >> 1];
     const ratio = med / opts.refHeight;

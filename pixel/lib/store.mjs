@@ -30,12 +30,14 @@ export function createStore(dataDir) {
   const p = {
     services: path.join(dataDir, "services.json"),
     presets: path.join(dataDir, "presets.local.json"),
+    styles: path.join(dataDir, "styles.local.json"),
+    styleRefs: path.join(dataDir, "style-refs"),
     raw: path.join(dataDir, "raw"),
     library: path.join(dataDir, "library"),
     exports: path.join(dataDir, "exports"),
     trash: path.join(dataDir, "trash")
   };
-  for (const d of [p.raw, p.library, p.exports, p.trash]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [p.raw, p.library, p.exports, p.trash, p.styleRefs]) fs.mkdirSync(d, { recursive: true });
 
   // ─── services ───
   const readServices = () => readJson(p.services, { services: [] }).services || [];
@@ -65,6 +67,16 @@ export function createStore(dataDir) {
   // ─── presets ───
   const readLocalPresets = () => readJson(p.presets, { kinds: [] });
   const saveLocalPresets = obj => writeJson(p.presets, { kinds: Array.isArray(obj?.kinds) ? obj.kinds.slice(0, 200) : [] });
+
+  // ─── my styles ───
+  const readLocalStyles = () => readJson(p.styles, { styles: [] }).styles || [];
+  const saveLocalStyles = list => writeJson(p.styles, { styles: Array.isArray(list) ? list.slice(0, 200) : [] });
+  function saveStyleRef(dir, buf) {
+    const name = `${newId("s")}.png`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), buf);
+    return name;
+  }
 
   // ─── raw pictures ───
   function saveRaw(buf, ext) {
@@ -161,6 +173,7 @@ export function createStore(dataDir) {
     paths: p,
     readServices, saveServices, publicService,
     readLocalPresets, saveLocalPresets,
+    readLocalStyles, saveLocalStyles, saveStyleRef,
     saveRaw, rawPath,
     assetDir, readAsset, listAssets, createAsset, addVersion, updateAsset, deleteAsset
   };

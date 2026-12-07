@@ -1,4 +1,5 @@
 /** Small shared helpers for every page. */
+import { icon } from "./icons.js";
 
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -39,7 +40,8 @@ export async function api(path, { method = "GET", body, signal } = {}) {
 
 export function toast(msg, kind = "") {
   const box = document.getElementById("toasts");
-  const t = h("div", { class: `toast ${kind}` }, msg);
+  const ico = icon(kind === "ok" ? "check" : kind === "err" ? "warn" : "info", 15);
+  const t = h("div", { class: `toast ${kind}` }, ico, h("span", {}, msg));
   box.append(t);
   setTimeout(() => t.remove(), kind === "err" ? 7000 : 3500);
 }
@@ -58,6 +60,10 @@ export async function getPresets(force = false) {
   return presetsCache;
 }
 
+export async function getStyles() {
+  return (await api("/api/styles")).styles;
+}
+
 export async function getServices() {
   return (await api("/api/services")).services;
 }
@@ -70,15 +76,41 @@ export function generateImages({ serviceId, model, prompt, n = 1, size = "", ref
   return api("/api/generate", { method: "POST", body: { serviceId, model, prompt, n, size, refImages, extra }, signal });
 }
 
+const openModals = [];
+
+function onModalKey(e) {
+  // Esc closes the top dialog, but not while typing (input method candidates use Esc too) and not
+  // dialogs that hold unsaved work (the pixel editor passes escClose: false)
+  if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !openModals.length) return;
+  if (e.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+  const top = openModals.at(-1);
+  if (top.escClose !== false) top.close();
+}
+document.addEventListener("keydown", onModalKey);
+window.addEventListener("hashchange", () => {
+  for (const m of openModals.slice()) m.close();
+});
+
 /** Simple modal. Returns { el, body, close }. */
-export function modal(title, { wide = false, onClose } = {}) {
+export function modal(title, { wide = false, onClose, escClose = true } = {}) {
+  let closed = false;
   const body = h("div", { class: "modal-body" });
-  const box = h("div", { class: `modal ${wide ? "wide" : ""}` },
-    h("div", { class: "modal-head" }, h("b", {}, title), h("span", { class: "grow" }), h("button", { class: "btn ghost sm", onclick: () => close() }, "×")),
+  const closeBtn = h("button", { class: "btn ghost icon-only sm", type: "button", title: "关闭", "aria-label": "关闭", onclick: () => close() }, icon("close", 14));
+  const box = h("div", { class: `modal ${wide ? "wide" : ""}`, role: "dialog", "aria-modal": "true" },
+    h("div", { class: "modal-head" }, h("b", { class: "modal-title" }, title), h("span", { class: "grow" }), closeBtn),
     body);
   const mask = h("div", { class: "modal-mask" }, box);
+  const entry = { close, escClose };
+  function close() {
+    if (closed) return;
+    closed = true;
+    const idx = openModals.indexOf(entry);
+    if (idx >= 0) openModals.splice(idx, 1);
+    mask.remove();
+    onClose?.();
+  }
+  openModals.push(entry);
   document.body.append(mask);
-  const close = () => { mask.remove(); onClose?.(); };
   return { el: box, body, close };
 }
 

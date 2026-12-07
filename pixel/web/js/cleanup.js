@@ -5,6 +5,7 @@
  */
 import { h, toast } from "./util.js";
 import { loadRgba, drawScaled, fitScale } from "./imageio.js";
+import { icon } from "./icons.js";
 import { pixelize, DEFAULT_PIXELIZE } from "/shared/pixelize.js";
 import { BUILTIN_PALETTES, parseHexList } from "/shared/palettes.js";
 
@@ -24,14 +25,16 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
 
   const out = h("canvas", { class: "px" });
   const rawImg = h("img", { src, class: "raw-img" });
-  const infoLine = h("div", { class: "small muted" });
-  const warnLine = h("div", { class: "small warn" });
+  const infoLine = h("div", { class: "cleanup-metrics" });
+  const warnText = h("span", {});
+  const warnLine = h("div", { class: "callout warn hidden" }, icon("warn", 15), warnText);
   const num = (v, min, max, step = 1) => h("input", { class: "inp", type: "number", min, max, step, value: v });
 
   const autoPx = h("input", { type: "checkbox", checked: p.pixelSize === "auto" });
   const pxSize = num(p.pixelSize === "auto" ? "" : p.pixelSize, 1, 256, 0.1);
   const colors = num(p.colors, 0, 256);
   const merge = h("input", { type: "range", min: 0, max: 80, value: p.merge ?? 24 });
+  const mergeVal = h("span", { class: "range-val" }, String(p.merge ?? 24));
   const palSel = h("select", { class: "inp" },
     h("option", { value: "auto" }, "自动挑颜色"),
     ...BUILTIN_PALETTES.map(b => h("option", { value: b.id }, b.name)),
@@ -41,6 +44,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
   const bg = h("select", { class: "inp" }, h("option", { value: "auto" }, "去掉（从四周往里找）"), h("option", { value: "none" }, "不去"));
   bg.value = p.bg;
   const tol = h("input", { type: "range", min: 5, max: 120, value: p.bgTolerance });
+  const tolVal = h("span", { class: "range-val" }, String(p.bgTolerance));
   const orphans = h("input", { type: "checkbox", checked: p.orphans });
   const outline = h("input", { type: "checkbox", checked: p.outline === "add" });
   const outlineColor = h("input", { type: "color", value: p.outlineColor && p.outlineColor !== "auto" ? "#" + p.outlineColor : "#1a1a1a" });
@@ -50,8 +54,9 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
   const cw = num(p.canvas?.[0] ?? preset.size?.[0] ?? 32, 1, 1024), ch = num(p.canvas?.[1] ?? preset.size?.[1] ?? 32, 1, 1024);
   const align = h("select", { class: "inp" }, h("option", { value: "center" }, "居中"), h("option", { value: "bottom" }, "脚底贴底边"));
   align.value = p.align;
-  const zoomSel = h("select", { class: "inp" }, h("option", { value: "fit" }, "适合大小"), ...[1, 2, 4, 8, 12, 16].map(z => h("option", { value: z }, `${z} 倍`)));
-  const editedNote = h("div", { class: "small warn hidden" }, "手改过。再调左边参数会重新整理，手改的内容会丢。");
+  const zoomSel = h("select", { class: "inp", "aria-label": "缩放倍数" }, h("option", { value: "fit" }, "适合大小"), ...[1, 2, 4, 8, 12, 16].map(z => h("option", { value: z }, `${z} 倍`)));
+  const editedNote = h("div", { class: "callout warn hidden" }, icon("warn", 15), h("span", {}, "手改过。再调左边参数会重新整理，手改的内容会丢。"));
+  const resultDimTag = h("span", { class: "tag blue" }, "—");
 
   function readParams() {
     const custom = parseHexList(customPal.value);
@@ -79,6 +84,8 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
 
   function run() {
     const params = readParams();
+    mergeVal.textContent = String(params.merge);
+    tolVal.textContent = String(params.bgTolerance);
     customPal.classList.toggle("hidden", palSel.value !== "custom");
     colors.disabled = palSel.value !== "auto";
     merge.disabled = palSel.value !== "auto";
@@ -90,31 +97,59 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
     edited = false;
     editedNote.classList.add("hidden");
     if (autoPx.checked) pxSize.value = r.grid.pitchX ? r.grid.pitchX.toFixed(2) : "";
+    resultDimTag.textContent = `${r.w}×${r.h} · ${r.palette.length} 色`;
     infoLine.textContent = `像素大小 ${r.grid.pitchX ? r.grid.pitchX.toFixed(2) : "?"}${params.pixelSize === "auto" ? "（自动）" : "（手填）"} → ${r.w}×${r.h}，${r.palette.length} 色；去背景 ${r.info.backgroundRemoved} 格${r.info.backgroundColor ? `（#${r.info.backgroundColor}）` : ""}；清杂点 ${r.info.orphansFixed} 个；${Math.round(performance.now() - t0)} ms`;
-    warnLine.textContent = r.grid.found === false && params.pixelSize === "auto"
+    const warnMsg = r.grid.found === false && params.pixelSize === "auto"
       ? `没找到明显的像素格子，先按横向 ${params.fallbackWidth} 格切的。可以取消「自动」手填像素大小（原图里一个像素多宽）。`
       : (r.w > 256 || r.h > 256 ? "结果很大，可能像素大小找错了：试试手填。" : "");
+    warnText.textContent = warnMsg;
+    warnLine.classList.toggle("hidden", !warnMsg);
     show();
   }
   const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 120); };
 
   const el = h("div", { class: "cleanup" },
     h("div", { class: "cleanup-controls" },
-      h("div", { class: "field" }, h("span", {}, "像素大小（原图里一个像素多宽）"), h("div", { class: "row", style: { flexWrap: "nowrap", alignItems: "center" } }, h("label", { class: "check" }, autoPx, "自动"), pxSize)),
-      h("div", { class: "grid2" },
-        h("label", { class: "field" }, h("span", {}, "色板"), palSel),
-        h("label", { class: "field" }, h("span", {}, "颜色数（0 = 不压）"), colors)),
-      customPal,
-      h("label", { class: "field" }, h("span", {}, "合并差不多的颜色（往右合得越多，0 = 不合）"), merge),
-      h("div", { class: "grid2" },
-        h("label", { class: "field" }, h("span", {}, "背景"), bg),
-        h("label", { class: "field" }, h("span", {}, "背景容差"), tol)),
-      h("div", { class: "row" }, h("label", { class: "check" }, orphans, "清掉零散单点"), h("label", { class: "check" }, trim, "裁掉四周空白")),
-      h("div", { class: "row", style: { alignItems: "center" } }, h("label", { class: "check" }, outline, "加一圈描边"), outlineColor, h("label", { class: "check" }, outlineAuto, "用最深的颜色")),
-      h("div", { class: "row", style: { alignItems: "center" } }, h("label", { class: "check" }, useCanvas, "放到固定画布"), cw, h("span", {}, "×"), ch),
-      h("label", { class: "field" }, h("span", {}, "放置"), align),
-      extraFields || "",
-      h("div", { class: "row" },
+      h("div", { class: "cleanup-section" },
+        h("div", { class: "cleanup-section-title" }, "像素格子"),
+        h("div", { class: "field" },
+          h("span", {}, "像素大小（原图里一格多宽）"),
+          h("div", { class: "row center nowrap" }, h("label", { class: "check" }, autoPx, "自动"), pxSize))),
+
+      h("div", { class: "cleanup-section" },
+        h("div", { class: "cleanup-section-title" }, "颜色与色板"),
+        h("div", { class: "grid2" },
+          h("label", { class: "field" }, h("span", {}, "色板"), palSel),
+          h("label", { class: "field" }, h("span", {}, "颜色数（0=不压）"), colors)),
+        customPal,
+        h("label", { class: "field" },
+          h("span", {}, h("span", {}, "合并相近颜色（0=不合）"), mergeVal),
+          merge)),
+
+      h("div", { class: "cleanup-section" },
+        h("div", { class: "cleanup-section-title" }, "去背景与修边"),
+        h("label", { class: "field" }, h("span", {}, "背景处理"), bg),
+        h("label", { class: "field" },
+          h("span", {}, h("span", {}, "背景容差"), tolVal),
+          tol),
+        h("div", { class: "row center" },
+          h("label", { class: "check" }, orphans, "清零散单点"),
+          h("label", { class: "check" }, trim, "裁四周空白")),
+        h("div", { class: "row center" },
+          h("label", { class: "check" }, outline, "加描边"),
+          outlineColor,
+          h("label", { class: "check" }, outlineAuto, "最深色"))),
+
+      h("div", { class: "cleanup-section" },
+        h("div", { class: "cleanup-section-title" }, "固定画布"),
+        h("div", { class: "row center nowrap" },
+          h("label", { class: "check" }, useCanvas, "固定尺寸"),
+          cw, h("span", { class: "muted" }, "×"), ch),
+        h("label", { class: "field" }, h("span", {}, "放置位置"), align)),
+
+      extraFields ? h("div", { class: "cleanup-section" }, h("div", { class: "cleanup-section-title" }, "素材信息"), extraFields) : "",
+
+      h("div", { class: "cleanup-actions" },
         h("button", { class: "btn", onclick: async () => {
           if (!result) return;
           const { openEditor } = await import("./editor.js");
@@ -122,9 +157,10 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
           if (!r) return;
           result = { ...result, rgba: r.rgba, w: r.w, h: r.h };
           edited = true;
+          resultDimTag.textContent = `${result.w}×${result.h} · 已手改`;
           editedNote.classList.remove("hidden");
           show();
-        } }, "手改像素"),
+        } }, icon("brush", 14), "手改像素"),
         h("span", { class: "grow" }),
         h("button", { class: "btn primary", onclick: async e => {
           if (!result) return;
@@ -133,11 +169,23 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
           try { await onSave?.({ rgba: result.rgba, w: result.w, h: result.h, params: { ...result.params, edited }, palette: result.palette, rawFile }); }
           catch (err) { toast(err.message, "err"); }
           finally { b.disabled = false; }
-        } }, saveLabel)),
+        } }, icon("check", 14), saveLabel)),
       editedNote),
-    h("div", { class: "cleanup-view" },
-      h("div", { class: "cleanup-pane" }, h("div", { class: "section-title" }, `AI 原图 ${raw.w}×${raw.h}`), h("div", { class: "checker pic-box" }, rawImg)),
-      h("div", { class: "cleanup-pane" }, h("div", { class: "row", style: { alignItems: "center" } }, h("div", { class: "section-title grow" }, "整理后"), zoomSel), h("div", { class: "checker pic-box" }, out), infoLine, warnLine)));
+
+    h("div", { class: "cleanup-right" },
+      h("div", { class: "cleanup-view" },
+        h("div", { class: "cleanup-pane" },
+          h("div", { class: "cleanup-pane-head" },
+            h("span", { class: "section-title", style: { margin: 0 } }, "AI 原图"),
+            h("span", { class: "tag mono" }, `${raw.w}×${raw.h}`)),
+          h("div", { class: "checker pic-box" }, rawImg)),
+        h("div", { class: "cleanup-pane" },
+          h("div", { class: "cleanup-pane-head" },
+            h("span", { class: "section-title", style: { margin: 0 } }, "整理后", resultDimTag),
+            zoomSel),
+          h("div", { class: "checker pic-box" }, out))),
+      infoLine,
+      warnLine));
 
   for (const c of el.querySelectorAll(".cleanup-controls input, .cleanup-controls select, .cleanup-controls textarea")) {
     if (extraFields && extraFields.contains(c)) continue;
