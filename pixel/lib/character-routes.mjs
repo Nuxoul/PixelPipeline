@@ -127,6 +127,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
         Object.assign(work.cells[`${a}|${d}`], { mode: "steps", rawFiles: v.rawFiles.slice() });
       }
       if (typeof v.stepNote === "string" && v.stepNote.trim()) work.cells[`${a}|${d}`].stepNote = v.stepNote.slice(0, 2000);
+      if (v.mode === "breathe") work.cells[`${a}|${d}`].mode = "breathe";
       const hands = has ? workHands(v.hands, Math.round(num(v.count, 0, 256, 0))) : undefined;
       if (hands) work.cells[`${a}|${d}`].hands = hands;
       if (has) keepFiles.add(rel);

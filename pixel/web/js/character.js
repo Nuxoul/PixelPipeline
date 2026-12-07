@@ -123,8 +123,12 @@ function migrateActions(list) {
     const def = id && C.DEFAULT_ACTIONS.find(x => x.id === id);
     let out = def ? { ...a, prompt: def.prompt } : a;
     // 12-07: walking is made from the standing picture + two steps; one cycle keeps the old duration
-    if (out.steps === undefined && C.isStepsAction(out)) {
-      out = { ...out, steps: true, frames: C.STEP_FRAMES, fps: Math.max(3, Math.round((out.fps || 8) * C.STEP_FRAMES / Math.max(1, out.frames || C.STEP_FRAMES))) };
+    if (!out.make) {
+      const make = C.actionMake(out);
+      if (make === "steps" && !out.steps) out = { ...out, frames: C.STEP_FRAMES, fps: Math.max(3, Math.round((out.fps || 8) * C.STEP_FRAMES / Math.max(1, out.frames || C.STEP_FRAMES))) };
+      if (make === "breathe") out = { ...out, frames: C.BREATHE_FRAMES };
+      out = { ...out, make };
+      delete out.steps;
     }
     return out;
   });
@@ -353,6 +357,7 @@ async function saveWork() {
     if (!v) continue;
     const meta = { rawFile: v.rawFile || null, rows: v.rows || 1, mirrored: Boolean(v.mirrored), warnings: v.warnings || [], status: v.status === "running" ? "idle" : v.status, error: v.error || "", prompt: v.prompt || "" };
     if (v.mode === "steps") Object.assign(meta, { mode: "steps", rawFiles: v.rawFiles });
+    if (v.mode === "breathe") meta.mode = "breathe";
     if (v.stepNote) meta.stepNote = v.stepNote;
     if (v.frames?.length) {
       const st = C.stripFromFrames(v.frames, cv);
@@ -588,6 +593,13 @@ async function generateCell(a, d, { promptOverride } = {}) {
   if (!ref) { S.cells[key(a.id, d)] = { ...(S.cells[key(a.id, d)] || {}), status: "error", error: "这个方向还没生成，先点「生成方向」" }; drawAll(); return; }
   const k = key(a.id, d);
   if (C.isStepsAction(a)) { await generateStepsCell(a, d, ref, { note: promptOverride }); return; }
+  if (C.actionMake(a) === "breathe") {
+    const frames = C.breatheCycle(ref);
+    S.cells[k] = { frames, hands: frames.map(f => HD.guessHand(f, d)), mode: "breathe", rows: 1, status: "done", warnings: [], mirrored: false };
+    deriveMirrors(a.id);
+    drawAll(); scheduleSave();
+    return;
+  }
   const prompt = promptOverride?.trim() || S.cells[k]?.prompt?.trim() || stripPrompt(a, d);
   S.cells[k] = { ...(S.cells[k] || {}), status: "running", error: "" };
   drawAll();
@@ -699,7 +711,7 @@ function progress(t) { if (progressEl) progressEl.textContent = t; }
 
 function requestCount() {
   const dirsReq = dirSet().length > 1 ? (S.settings.dirMode === "sheet" ? 1 : genDirs().length) : 0;
-  const cellReq = S.actions.reduce((t, a) => t + (C.isStepsAction(a) ? 2 : 1), 0) * genDirs().length;
+  const cellReq = S.actions.reduce((t, a) => t + ({ steps: 2, breathe: 0 }[C.actionMake(a)] ?? 1), 0) * genDirs().length;
   return { dirsReq, cellReq };
 }
 
@@ -973,17 +985,18 @@ function actionsCard(openDefault) {
         class: "inp", type, value: a[field], style: w ? { width: w } : null,
         onchange: e => { a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; if (field === "id") a.id = C.animId(a.id, "x").replace(/_x$/, ""); drawAll(); scheduleSave(); }
       });
-      const steps = C.isStepsAction(a);
+      const make = C.actionMake(a);
       const framesInp = inp("frames", "number", "62px");
-      if (steps) { framesInp.value = C.STEP_FRAMES; framesInp.disabled = true; framesInp.title = "「站立 + 两步」固定 4 帧：迈步、站立、迈步、站立"; }
+      if (make === "steps") { framesInp.value = C.STEP_FRAMES; framesInp.disabled = true; framesInp.title = "「站立 + 两步」固定 4 帧：迈步、站立、迈步、站立"; }
+      if (make === "breathe") { framesInp.value = C.BREATHE_FRAMES; framesInp.disabled = true; framesInp.title = "「程序做呼吸」固定 4 帧：站立、往下 1 像素、往下 1 像素、站立"; }
       body.append(h("tr", {},
         h("td", {}, inp("name", "text", "88px")),
         h("td", {}, inp("id", "text", "92px")),
         h("td", {}, h("select", {
-          class: "inp", style: { width: "118px" },
-          title: "一次出整条：AI 一张图画完所有帧，便宜但常常前后不像一个人。站立 + 两步：AI 只画左右两步（每步单独一次请求），站立直接用方向图，适合走路",
-          onchange: e => { a.steps = e.target.value === "steps"; if (a.steps) a.frames = C.STEP_FRAMES; draw(); drawAll(); scheduleSave(); }
-        }, h("option", { value: "strip", selected: !steps }, "一次出整条"), h("option", { value: "steps", selected: steps }, "站立 + 两步"))),
+          class: "inp", style: { width: "150px" },
+          title: "一次出整条：AI 一张图画完所有帧，便宜但常常前后不像一个人。站立 + 两步：AI 只画左右两步（每步单独一次请求），站立直接用方向图，适合走路。程序做呼吸：用方向图上半身往下 1 像素再回来，不花钱，适合待机",
+          onchange: e => { a.make = e.target.value; delete a.steps; if (a.make === "steps") a.frames = C.STEP_FRAMES; if (a.make === "breathe") a.frames = C.BREATHE_FRAMES; draw(); drawAll(); scheduleSave(); }
+        }, h("option", { value: "strip", selected: make === "strip" }, "一次出整条"), h("option", { value: "steps", selected: make === "steps" }, "站立 + 两步"), h("option", { value: "breathe", selected: make === "breathe" }, "程序做呼吸（不花钱）"))),
         h("td", {}, framesInp),
         h("td", {}, inp("fps", "number", "62px")),
         h("td", {}, h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } })),
@@ -1003,7 +1016,7 @@ function actionsCard(openDefault) {
           h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "做法", "帧数", "帧/秒", "循环", "动作说明（英文，发给模型）", ""].map(t => h("th", {}, t)))),
           body)),
       h("div", { class: "row center" },
-        h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: `act${S.actions.length + 1}`, name: "新动作", frames: 6, fps: 10, loop: false, prompt: "" }); draw(); drawAll(); scheduleSave(); } }, icon("plus", 13), "加动作"),
+        h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: `act${S.actions.length + 1}`, name: "新动作", frames: 6, fps: 10, loop: false, make: "strip", prompt: "" }); draw(); drawAll(); scheduleSave(); } }, icon("plus", 13), "加动作"),
         h("button", { class: "btn ghost sm", onclick: () => { if (confirm(S.kindActions ? "动作改回这个素材类型自带的那一套？" : "动作改回默认的 移动 / 攻击 / 死亡 / 待机？")) { S.actions = migrateActions((S.kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))); draw(); drawAll(); scheduleSave(); } } }, "用默认动作"))));
 }
 
@@ -1074,7 +1087,7 @@ function drawAll() {
   updateSummaries();
   updateStepper();
   const { dirsReq, cellReq } = requestCount();
-  if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；「站立 + 两步」的动作每个方向 2 次，哪步画错了会自动多画 1 次" : ""}）`;
+  if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；「站立 + 两步」的动作每个方向 2 次，哪步画错了会自动多画 1 次" : ""}${S.actions.some(a => C.actionMake(a) === "breathe") ? "；「程序做呼吸」不花钱" : ""}）`;
   const cv = viewCanvas();
   const scale = fitScale(cv.w, cv.h, 112, 112);
   previews = [];
@@ -1334,7 +1347,7 @@ function openCell(a, d) {
   const recountInp = h("input", { class: "inp", type: "number", min: 1, max: 32, value: cell.frames.length, style: { width: "76px" } });
   const rawFile = cell.rawFile;
   // 站立 + 两步: the action decides how a redo is made, the cell how its pictures were made
-  const stepsAction = C.isStepsAction(a);
+  const stepsAction = C.isStepsAction(a), breatheAction = C.actionMake(a) === "breathe";
   const srcCell = src ? S.cells[key(a.id, src)] : cell;
   const stepRaws = srcCell?.mode === "steps" && Array.isArray(srcCell.rawFiles) && srcCell.rawFiles.length === 2 ? srcCell.rawFiles : null;
   const noteTa = withValue(h("textarea", { class: "inp mono", rows: 3, placeholder: "例如：big steps, the cape flutters behind（英文，两步都会加上）" }), srcCell?.stepNote || "");
@@ -1353,7 +1366,15 @@ function openCell(a, d) {
     : rawFile ? h("div", { class: "char-cell-box" },
         h("div", { class: "muted small" }, "模型给的原图（点击看大图）"),
         h("a", { href: `/data/raw/${rawFile}`, target: "_blank" }, h("img", { src: `/data/raw/${rawFile}`, class: "char-raw" }))) : null;
-  const redoBox = stepRaws
+  const redoBox = breatheAction
+    ? h("div", { class: "char-cell-box" },
+        h("div", { class: "section-title" }, "程序做的呼吸", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "用方向图：上半身往下 1 像素再回来，不花钱")),
+        h("button", { class: "btn", onclick: () => {
+          const stand = S.dirs[src || d]?.frame || S.concept;
+          replaceFrames(C.breatheCycle(stand), []);
+          toast("重新做好了", "ok");
+        } }, icon("refresh", 13), "重新做（比如方向图改过以后）"))
+    : stepRaws
     ? h("div", { class: "char-cell-box" },
         h("div", { class: "section-title" }, "重新整理", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "用这两张图重新做一遍（比如方向图改过以后），不花钱")),
         h("button", { class: "btn", onclick: async () => {
@@ -1378,7 +1399,7 @@ function openCell(a, d) {
               toast(`重新切成了 ${cell.frames.length} 帧`, "ok");
             } catch (err) { toast(`重新切失败：${err.message}`, "err"); }
           } }, icon("crop", 13), "重新切")));
-  const promptBox = stepsAction
+  const promptBox = breatheAction ? null : stepsAction
     ? h("div", { class: "char-cell-box" },
         h("div", { class: "section-title" }, "这一格的额外要求", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "「站立 + 两步」：AI 只画左右两步，每步一次请求；写完点下面的按钮才会用")),
         noteTa,

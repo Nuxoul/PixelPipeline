@@ -3,7 +3,7 @@ import { gridFor, sizeForGrid, evenHeights, frameFromRegion,
   processStrip, splitColumns, canvasFor, placeFrame, mirrorFrame, stripFromFrames, framesFromStrip,
   directionsToGenerate, DIRECTION_SETS, buildPrompt, DEFAULT_PROMPTS, bodyCenterX,
   stepFrame, stepCycle, stepLegs, isStepsAction, resizeNearest, DIRECTIONS, stepWalk,
-  actionDirection, DEFAULT_ACTIONS, PREVIOUS_ACTION_PROMPTS
+  actionDirection, DEFAULT_ACTIONS, PREVIOUS_ACTION_PROMPTS, actionMake, breatheCycle
 } from "../shared/character.js";
 
 let fails = 0;
@@ -222,7 +222,7 @@ check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 f
   }
   check(same && r.seam >= 9, `迈步：头（前 ${r.seam} 行）换成了方向图的，往下 1 像素，AI 挪了的眼睛也回来了`);
   const lowest = f => { const p = placeFrame(f, cv); for (let y = cv.h - 1; y >= 0; y--) for (let x = 0; x < cv.w; x++) if (p.rgba[(y * cv.w + x) * 4 + 3] >= 128) return y; return -1; };
-  check(lowest(r.frame) > lowest(stand), `迈步：往前那只脚比站着的脚低（${lowest(r.frame)} > ${lowest(stand)}）`);
+  check(lowest(r.frame) === lowest(stand), `迈步：AI 把腿画长了，腰以下压回去，脚正好踩在地上（${lowest(r.frame)} = ${lowest(stand)}，腿的比例 ${r.legs.toFixed(2)}）`);
   check(Math.abs((r.frame.by + 1) - (stand.by + 1)) <= 3 && r.frame.w <= stand.w + 3, `迈步：大小和方向图一样（${r.frame.w}×${r.frame.h}，方向图 ${stand.w}×${stand.h}）`);
   const cyc = stepCycle(r.frame, r.frame, stand);
   check(cyc.length === 4 && cyc[1].rgba.join() === stand.rgba.join() && cyc[1] !== stand, "走路 = 迈步、站立、迈步、站立（站立是方向图的一份拷贝）");
@@ -256,6 +256,23 @@ check(/6 frames/.test(pr) && !/\{/.test(pr), "动画提示词能填好（含 6 f
   check(/EMPTY hands/.test(atk) && /NO sword/.test(atk) && !/weapon pulled|weapon fully/.test(atk) && PREVIOUS_ACTION_PROMPTS.attack.length === 1, "默认攻击：空手（握拳），不画剑；老的攻击提示词会换成新的");
   const sp = buildPrompt(DEFAULT_PROMPTS.strip, { count: 6, layout: "one row", action: atk, direction: dn, bg: "", note: "", height: 54 });
   check(/6 frames/.test(sp) && /toward the viewer/.test(sp) && !/\{/.test(sp), "填好的攻击提示词里有帧数、朝向和打的方向");
+}
+
+// 10. idle by breathing; how each action is made; side views keep their profile
+{
+  const SK = [240, 200, 160], BL = [30, 160, 220];
+  const W = 10, H = 20, img = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 2; x < 8; x++) img.set([...(y < 8 ? SK : BL), 255], (y * W + x) * 4);
+  const stand = frameFromRegion(img, W, H);
+  const fr = breatheCycle(stand);
+  const rowOf = (f, y) => Array.from(f.rgba.subarray(y * f.w * 4, (y + 1) * f.w * 4)).join();
+  const cut = Math.round(H * 0.45);
+  check(fr.length === 4 && fr[0].rgba.join() === stand.rgba.join() && fr[3].rgba.join() === stand.rgba.join() && fr[1].rgba.join() === fr[2].rgba.join(), "呼吸：站立、往下、往下、站立");
+  check(rowOf(fr[1], 0) === rowOf({ ...stand, rgba: new Uint8ClampedArray(stand.rgba.length) }, 0) && rowOf(fr[1], 5) === rowOf(stand, 4) && rowOf(fr[1], H - 1) === rowOf(stand, H - 1) && rowOf(fr[1], cut + 2) === rowOf(stand, cut + 2), "呼吸：腰以上往下 1 像素，脚不动");
+  check(actionMake({ id: "walk" }) === "steps" && actionMake({ id: "idle" }) === "breathe" && actionMake({ id: "attack" }) === "strip" && actionMake({ id: "walk", steps: false }) === "strip" && actionMake({ id: "idle", make: "strip" }) === "strip"
+    && DEFAULT_ACTIONS.find(a => a.id === "idle").make === "breathe", "做法：移动默认两步，待机默认程序做呼吸，其他一次出整条，可以改");
+  const side = actionDirection("right"), front = actionDirection("down");
+  check(/stays in profile/.test(side) && !/do not turn the character sideways/.test(side) && /do not turn the character sideways/.test(front), "侧面不再说「不许转侧身」（和侧面自己打架），改成保持侧身");
 }
 
 console.log(fails ? `${fails} 项没过` : "全部通过");

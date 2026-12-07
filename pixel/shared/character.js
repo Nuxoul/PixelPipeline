@@ -39,10 +39,10 @@ export const MIRROR_OF = { left: "right", up_left: "up_right", down_left: "down_
 
 // action prompts name the key poses in order: image models follow a pose list much better than "a walk cycle"
 export const DEFAULT_ACTIONS = [
-  { id: "walk", name: "移动", frames: 4, fps: 7, loop: true, steps: true, prompt: "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame" },
+  { id: "walk", name: "移动", frames: 4, fps: 7, loop: true, make: "steps", prompt: "a walk cycle. Poses in order: contact (right foot forward, left arm forward), down (weight on the front leg, body slightly lower), passing (legs crossing under the body, body slightly higher), contact (left foot forward, right arm forward), down, passing. Legs and arms must be in clearly different positions in every frame" },
   { id: "attack", name: "攻击", frames: 6, fps: 12, loop: false, prompt: "an attack with EMPTY hands (the weapon is a separate sprite added by the game): the attacking hand is a closed fist as if gripping a handle, but NO sword, weapon, shield or item is drawn. Poses in order: ready stance, wind-up (the attacking arm pulled far back), fast swing, impact (the arm fully extended in the facing direction, the biggest pose), follow-through, back to the ready stance. Big, clearly readable motion" },
   { id: "death", name: "死亡", frames: 6, fps: 10, loop: false, prompt: "a death animation. Poses in order: hit reaction (head and body knocked back), stagger, knees buckle, falling toward the ground, landing on the ground, lying flat and still on the ground" },
-  { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
+  { id: "idle", name: "待机", frames: 4, fps: 6, loop: true, make: "breathe", prompt: "a subtle idle loop. Poses in order: standing, breathing in (shoulders and chest one pixel higher), holding the breath, breathing out. The feet do not move" }
 ];
 
 /** earlier default action prompts → replaced by the current default when a saved action still has one */
@@ -59,9 +59,13 @@ export const TOWARD = {
 /** the character as designed: nothing added */
 export const NO_EXTRA_ITEMS = "Do not add any weapon, shield, tool or item that the reference picture does not show.";
 /** the {direction} of an animation prompt: the view, kept in every frame, and where the motion goes */
+const KEEP_VIEW = {
+  down: "do not turn the character sideways or around", up: "do not turn the character sideways or around",
+  left: "the character stays in profile, do not turn it toward or away from the viewer", right: "the character stays in profile, do not turn it toward or away from the viewer"
+};
 export function actionDirection(d) {
   const v = DIRECTIONS[d] || DIRECTIONS.right;
-  return `${v.prompt}. Keep this exact view in EVERY frame — do not turn the character sideways or around; attacks and movement go ${TOWARD[d] || TOWARD.right}. ${NO_EXTRA_ITEMS}`;
+  return `${v.prompt}. Keep this exact view in EVERY frame — ${KEEP_VIEW[d] || "do not turn the character to another angle"}; attacks and movement go ${TOWARD[d] || TOWARD.right}. ${NO_EXTRA_ITEMS}`;
 }
 
 export const PROMPTS_VERSION = 4;
@@ -536,8 +540,33 @@ export function processStrip(raw, W, H, opts = {}) {
 // armour never change; the body goes one pixel down on the steps.
 
 export const STEP_FRAMES = 4;
-/** actions made by steps: the ones that say so; "walk" when nothing is set (work saved before steps existed) */
-export const isStepsAction = a => Boolean(a && (a.steps ?? a.id === "walk"));
+/**
+ * How an action is made: "strip" (the AI draws all frames in one picture), "steps" (stand + two steps, one request
+ * each) or "breathe" (made from the standing picture by the tool, no request). Nothing set: walk → steps,
+ * idle → breathe, the rest → strip (work saved before 12-07 only had `steps`).
+ */
+export function actionMake(a) {
+  if (!a) return "strip";
+  if (a.make === "strip" || a.make === "steps" || a.make === "breathe") return a.make;
+  if (a.steps !== undefined) return a.steps ? "steps" : "strip";
+  if (a.id === "walk") return "steps";
+  if (a.id === "idle") return "breathe";
+  return "strip";
+}
+export const isStepsAction = a => actionMake(a) === "steps";
+export const BREATHE_FRAMES = 4;
+
+/**
+ * Idle breathing from the standing picture: the upper body (above the waist) sinks one pixel and comes back.
+ * stand, stand + 1 px, stand + 1 px, stand — the same character in every frame, no request.
+ */
+export function breatheCycle(stand, { waist = 0.55 } = {}) {
+  const cut = Math.max(1, Math.round((stand.by + 1) * (1 - waist)));   // rows above this move
+  const down = cloneFrame(stand);
+  for (let y = Math.min(cut, stand.h - 1); y >= 1; y--) down.rgba.copyWithin(y * stand.w * 4, (y - 1) * stand.w * 4, y * stand.w * 4);
+  down.rgba.fill(0, 0, stand.w * 4);
+  return [cloneFrame(stand), down, cloneFrame(down), cloneFrame(stand)];
+}
 
 const STEP_FACING = { right: "RIGHT", left: "LEFT", down_right: "bottom-right", down_left: "bottom-left", up_right: "top-right", up_left: "top-left" };
 // sides of the PICTURE, not the character's own left / right (models mix those up and turn the character around)
@@ -618,7 +647,7 @@ export function stepFrame(raw, W, H, stand, opts = {}) {
   const o = upperOffset(stand, B, rows, 4);
   const warnings = [...r.warnings];
   // drawn wrong: the upper body doesn't match, or the size search ran into its ends
-  const bad = o.e > STEP_BAD || best.s < 0.81 || best.s > 1.25;
+  let bad = o.e > STEP_BAD || best.s < 0.81 || best.s > 1.25;
   if (!bad && o.e > 0.3) warnings.push("这一步的头和身体跟方向图有点不一样，看一下");
   const pad = 16, CW = B.w + pad * 2, CH = B.h + pad * 2, out = new Uint8ClampedArray(CW * CH * 4);
   for (let y = 0; y < B.h; y++) out.set(B.rgba.subarray(y * B.w * 4, (y + 1) * B.w * 4), ((y + pad) * CW + pad) * 4);
@@ -637,11 +666,30 @@ export function stepFrame(raw, W, H, stand, opts = {}) {
       out.set(stand.rgba.subarray(s, s + 4), (ty * CW + tx) * 4);
     }
   }
+  // the head stays where it is in the standing frame (bob pixels lower); AI legs are often longer or shorter,
+  // so the part below the waist is squashed / stretched until the lowest foot stands on the ground
+  const ground = stand.by - o.oy + pad - bob;
+  let lowest = -1;
+  for (let y = CH - 1; y >= 0 && lowest < 0; y--) for (let x = 0; x < CW; x++) if (out[(y * CW + x) * 4 + 3] >= 128) { lowest = y; break; }
+  let legs = 1;
+  if (lowest >= 0 && lowest !== ground) {
+    const r0 = Math.max(lock && !bad ? seam - o.oy + pad : 0, ground - Math.round((stand.by + 1) * 0.45));
+    if (lowest > r0 && ground > r0) {
+      legs = (ground - r0) / (lowest - r0);
+      const src = out.slice();
+      for (let y = r0; y < CH; y++) {
+        if (y > ground) { out.fill(0, y * CW * 4, (y + 1) * CW * 4); continue; }
+        const sy = Math.min(CH - 1, r0 + Math.round((y - r0) / legs));
+        out.set(src.subarray(sy * CW * 4, (sy + 1) * CW * 4), y * CW * 4);
+      }
+    }
+  }
+  if (!bad && (legs < 0.7 || legs > 1.35)) { bad = true; }
   const b = contentBounds(out, CW, CH);
   if (!b) throw new Error("图里没找到人物");
   const c = crop(out, CW, CH, b);
-  const frame = { rgba: c.rgba, w: c.w, h: c.h, ax: stand.ax - o.ox + pad - b.x, by: stand.by - o.oy + pad - bob - b.y };
-  return { frame, warnings, scale: best.s, seam, match: o.e, bad };
+  const frame = { rgba: c.rgba, w: c.w, h: c.h, ax: stand.ax - o.ox + pad - b.x, by: ground - b.y };
+  return { frame, warnings, scale: best.s, seam, match: o.e, bad, legs };
 }
 
 /** the walk: step A, stand, step B, stand */
