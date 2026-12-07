@@ -157,6 +157,12 @@ export function createStore(dataDir) {
     if (Array.isArray(patch.tags)) a.tags = patch.tags.map(String).filter(Boolean).slice(0, 30);
     if (patch.pivot === "bottom" || patch.pivot === "center") a.pivot = patch.pivot;
     if (Number.isInteger(patch.current) && a.versions.some(v => v.v === patch.current)) a.current = patch.current;
+    // weapon pictures: grip = the point the hand holds, in picture pixels (null clears it)
+    if (patch.grip === null) delete a.grip;
+    else if (patch.grip && typeof patch.grip === "object" && Number.isFinite(Number(patch.grip.x)) && Number.isFinite(Number(patch.grip.y))) {
+      const g = v => Math.round(Math.max(0, Math.min(4096, Number(v))) * 100) / 100;
+      a.grip = { x: g(patch.grip.x), y: g(patch.grip.y) };
+    }
     a.updatedAt = new Date().toISOString();
     writeJson(path.join(assetDir(id), "asset.json"), a);
     return a;

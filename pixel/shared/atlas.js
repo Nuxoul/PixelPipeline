@@ -4,10 +4,15 @@
  *   { path, kind: "image", width, height, rgba } | { path, kind: "text", text }
  *
  * buildAtlasExport({ name, items, options })
- *   items: [{ asset: { id, name, pivot }, animations: [{ name, fps, loop, frames: [{ rgba, w, h }] }] }]
+ *   items: [{ asset: { id, name, pivot, grip? }, animations: [{ name, fps, loop, frames: [{ rgba, w, h }], hands? }] }]
+ *     hands: one hand point (挂点) per frame { x, y, angle, flip, behind }, frame pixels (see shared/hands.js)
+ *     grip:  a weapon picture's grip { x, y } (pixels) — used for single-picture assets
  *   options: { targets, padding, maxSize, pow2, frames: "all" | "first", unity: { pixelsPerUnit }, godot: { resDir } }
  */
-import { unityTextureMeta, hash128, asciiId, safeFileName } from "./sprite-export.js";
+import {
+  unityTextureMeta, hash128, asciiId, safeFileName, cleanExportHands, cleanGrip, gripPivot, unityHandLocal, addUnityHandCurves,
+  UNITY_HAND_README, godotHandScript, mirrorRgba, luaHand, patchText, ROBLOX_PLACE_WEAPON, HAND_SPACE, GRIP_SPACE
+} from "./sprite-export.js";
 
 export const ATLAS_TARGETS = ["generic", "roblox", "unity", "godot"];
 const num = v => +(+v).toFixed(6);
@@ -88,7 +93,7 @@ export function packPages(rects, { maxSize = 1024, pow2 = true, padding = 0 } = 
 // ─── export ────────────────────────────────────────────────────────────────────
 
 function collectSprites(items, framesMode) {
-  const sprites = [], anims = [];
+  const sprites = [], anims = [], weapons = [];
   // names become file names (Godot .tres) and keys in every engine: unique, ignoring case (Windows file names)
   const uniq = used => base => { let n = base, k = 2; while (used.has(n.toLowerCase())) n = `${base}_${k++}`; used.add(n.toLowerCase()); return n; };
   const unique = uniq(new Set()), uniqueAnim = uniq(new Set());
@@ -98,21 +103,30 @@ function collectSprites(items, framesMode) {
     const multi = it.animations.length > 1 || it.animations[0].frames.length > 1;
     if (!multi) {
       const f = it.animations[0].frames[0];
-      sprites.push({ name: base, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, pivot });
+      const grip = cleanGrip(it.asset.grip);
+      sprites.push({ name: base, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, pivot, ...(grip ? { grip } : {}) });
+      if (grip) weapons.push({ name: base, grip, flip: null });
       continue;
     }
     for (const a of it.animations) {
       const animName = uniqueAnim(`${base}_${asciiId(a.name, "anim").toLowerCase()}`);
       const frames = framesMode === "first" ? a.frames.slice(0, 1) : a.frames;
+      const hands = cleanExportHands(a.hands, a.frames.length);
       const names = frames.map((f, i) => {
         const nm = unique(`${animName}_${i}`);
-        sprites.push({ name: nm, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, pivot });
+        sprites.push({ name: nm, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, pivot, ...(hands ? { hand: hands[i] } : {}) });
         return nm;
       });
-      if (framesMode !== "first") anims.push({ name: animName, fps: a.fps, loop: a.loop !== false, frames: names });
+      if (framesMode !== "first") anims.push({ name: animName, fps: a.fps, loop: a.loop !== false, frames: names, hands });
     }
   }
-  return { sprites, anims };
+  // Roblox can't mirror an ImageLabel: its pages also get a mirrored copy of every weapon (named after all the others)
+  const flips = weapons.map(w => {
+    const s = sprites.find(x => x.name === w.name);
+    w.flip = unique(`${w.name}_flip`);
+    return { ...s, name: w.flip, rgba: mirrorRgba(s.rgba, s.w, s.h), grip: { x: +(s.w - s.grip.x).toFixed(6), y: s.grip.y } };
+  });
+  return { sprites, anims, weapons, flips };
 }
 
 function drawPage(page, sprites) {
@@ -181,6 +195,81 @@ end
 
 return PixelAtlas
 `;
+
+/** PixelAtlas with weapons on the hand points: the same API plus h:Attach / h:Detach and PixelAtlas.weapon */
+const ROBLOX_ATLAS_LUA_HANDS = patchText(ROBLOX_ATLAS_LUA, [
+  [`--   local h = PixelAtlas.play(imageLabel, data, "hero_walk_down")  -- an animation; h:Stop()
+`, `--   local h = PixelAtlas.play(imageLabel, data, "hero_walk_down")  -- an animation; h:Stop()
+--   h:Attach(weaponLabel, PixelAtlas.weapon(data, "sword"))  -- a weapon of this atlas follows the hand point (挂点)
+--   h:Attach(weaponLabel, require(path.to.<weapon>_weapon))   -- or a weapon exported on its own
+--   h:Detach()
+-- The weapon ImageLabel is moved next to the body (same Parent): it can then be drawn behind it (ZIndex - 1) or in
+-- front (ZIndex + 1). Frames whose hand is mirrored show the weapon's mirrored picture. The body may use any
+-- Position / AnchorPoint / Size; keep its Rotation 0 and don't put it in a UIListLayout / UIGridLayout.
+`],
+  [`local PixelAtlas = {}
+`, `local PixelAtlas = {}
+
+${ROBLOX_PLACE_WEAPON}
+-- for your own animation code: PixelAtlas.placeWeapon(body, frameW, frameH, hand, weaponLabel, weaponInfo)
+PixelAtlas.placeWeapon = placeWeapon
+
+-- a weapon inside this atlas → the info for h:Attach (its mirrored copy is in the atlas too)
+function PixelAtlas.weapon(data: any, name: string): any
+	local wpn = data.weapons and data.weapons[name]
+	assert(wpn, "PixelAtlas: no weapon " .. tostring(name))
+	local s, f = data.sprites[name], data.sprites[wpn.flip]
+	return {
+		image = data.pages[s[1]],
+		rect = { s[2], s[3] },
+		flipImage = data.pages[f[1]],
+		flipRect = { f[2], f[3] },
+		size = { s[4], s[5] },
+		grip = wpn.grip,
+	}
+end
+`],
+  [`export type Handle = { Stop: (self: Handle) -> () }`, `export type Handle = {
+	Stop: (self: Handle) -> (),
+	Attach: (self: Handle, weapon: ImageLabel, info: any) -> (),
+	Detach: (self: Handle) -> (),
+}`],
+  [`	local t, alive = 0, true
+	PixelAtlas.show(label, data, frames[1])
+`, `	local t, alive = 0, true
+	local weapon: ImageLabel? = nil
+	local weaponInfo: any = nil
+	local current = 1
+	local function show(i: number)
+		PixelAtlas.show(label, data, frames[i])
+		current = i
+		if weapon then
+			local s = data.sprites[frames[i]]
+			placeWeapon(label, s[4], s[5], anim.hands and anim.hands[i], weapon, weaponInfo)
+		end
+	end
+	show(1)
+`],
+  [`		PixelAtlas.show(label, data, frames[i])
+	end)`, `		show(i)
+	end)`],
+  [`		conn:Disconnect()
+	end
+	return handle :: Handle`, `		conn:Disconnect()
+	end
+	function handle:Attach(w: ImageLabel, info: any)
+		weapon, weaponInfo = w, info
+		if w.Parent ~= label.Parent then
+			w.Parent = label.Parent
+		end
+		w.ResampleMode = Enum.ResamplerMode.Pixelated
+		show(current)
+	end
+	function handle:Detach()
+		weapon = nil
+	end
+	return handle :: Handle`]
+]);
 
 /** Unity AnimationClip (SpriteRenderer.m_Sprite keys); frames: [{ guid, internalId }] — may sit on different pages */
 function unityClip(name, frames, fps, loop) {
@@ -272,33 +361,38 @@ export function buildAtlasExport({ name, items, options = {} }) {
 
   const base = safeFileName(name || "atlas");
   const id = asciiId(name, "") || "atlas";
-  const { sprites, anims } = collectSprites(items, o.frames);
-  const rects = sprites.map(s => ({ w: s.w + o.padding, h: s.h + o.padding }));
+  const { sprites, anims, weapons, flips } = collectSprites(items, o.frames);
+  // Roblox pages also hold the mirrored weapons (ImageLabels can't mirror)
+  const spritesRoblox = flips.length ? [...sprites, ...flips] : sprites;
+  const hasHands = sprites.some(s => s.hand);
   const files = [], summary = { name: base, sprites: sprites.length, animations: anims.length, targets: [] };
 
-  const makePages = max => {
+  const makePages = (max, list) => {
+    const rects = list.map(s => ({ w: s.w + o.padding, h: s.h + o.padding }));
     const pages = packPages(rects, { maxSize: max, pow2: o.pow2, padding: o.padding });
-    return pages.map((p, k) => ({ ...p, file: pages.length > 1 ? `${id}_${k + 1}.png` : `${id}.png`, rgba: drawPage(p, sprites) }));
+    return pages.map((p, k) => ({ ...p, file: pages.length > 1 ? `${id}_${k + 1}.png` : `${id}.png`, rgba: drawPage(p, list) }));
   };
   // Roblox shrinks images larger than 1024, so its pages never exceed 1024
-  const robloxOwn = o.targets.includes("roblox") && o.maxSize > 1024;
-  const pagesMain = !robloxOwn || o.targets.some(t => t !== "roblox") ? makePages(o.maxSize) : null;
+  const robloxOwn = o.targets.includes("roblox") && (o.maxSize > 1024 || flips.length > 0);
+  const pagesMain = !robloxOwn || o.targets.some(t => t !== "roblox") ? makePages(o.maxSize, sprites) : null;
   let pagesRoblox = pagesMain;
   if (robloxOwn) {
-    try { pagesRoblox = makePages(1024); } catch (e) { throw new Error(`Roblox 的大图最大只能 1024：${e.message}`); }
+    try { pagesRoblox = makePages(Math.min(1024, o.maxSize), spritesRoblox); } catch (e) { throw o.maxSize > 1024 ? new Error(`Roblox 的大图最大只能 1024：${e.message}`) : e; }
   }
   const where = pages => {
     const m = new Map();
     pages.forEach((p, k) => p.items.forEach(it => m.set(it.index, { page: k, x: it.x, y: it.y })));
     return m;
   };
-  const fill = pages => {
-    const used = sprites.reduce((s, sp) => s + sp.w * sp.h, 0);
+  const fill = (pages, list = sprites) => {
+    const used = list.reduce((s, sp) => s + sp.w * sp.h, 0);
     return Math.round(used / pages.reduce((s, p) => s + p.w * p.h, 0) * 100);
   };
+  const byName = new Map(sprites.map(s => [s.name, s]));
 
   for (const t of o.targets) {
     const pages = t === "roblox" ? pagesRoblox : pagesMain;
+    const list = t === "roblox" ? spritesRoblox : sprites;
     const loc = where(pages);
     const dir = t === "generic" ? "generic" : `${t}/${id}`;
     for (const p of pages) files.push({ path: `${dir}/${p.file}`, kind: "image", width: p.w, height: p.h, rgba: p.rgba });
@@ -309,9 +403,18 @@ export function buildAtlasExport({ name, items, options = {} }) {
         sprites.forEach((s, i) => {
           const L = loc.get(i);
           if (L.page !== k) return;
-          frames[s.name] = { frame: { x: L.x, y: L.y, w: s.w, h: s.h }, rotated: false, trimmed: false, spriteSourceSize: { x: 0, y: 0, w: s.w, h: s.h }, sourceSize: { w: s.w, h: s.h }, pivot: { x: 0.5, y: s.pivot === "bottom" ? 1 : 0.5 } };
+          frames[s.name] = { frame: { x: L.x, y: L.y, w: s.w, h: s.h }, rotated: false, trimmed: false, spriteSourceSize: { x: 0, y: 0, w: s.w, h: s.h }, sourceSize: { w: s.w, h: s.h }, pivot: { x: 0.5, y: s.pivot === "bottom" ? 1 : 0.5 }, ...(s.hand ? { hand: s.hand } : {}) };
         });
-        const json = { frames, animations: Object.fromEntries(anims.filter(a => a.frames.every(f => loc.get(sprites.findIndex(s => s.name === f)).page === k)).map(a => [a.name, a.frames])), meta: { app: "PixelPipeline", image: p.file, format: "RGBA8888", size: { w: p.w, h: p.h }, scale: "1", pages: pages.map(q => q.file), pixelAnimations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames })) } };
+        const json = {
+          frames,
+          animations: Object.fromEntries(anims.filter(a => a.frames.every(f => loc.get(sprites.findIndex(s => s.name === f)).page === k)).map(a => [a.name, a.frames])),
+          meta: {
+            app: "PixelPipeline", image: p.file, format: "RGBA8888", size: { w: p.w, h: p.h }, scale: "1", pages: pages.map(q => q.file),
+            pixelAnimations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames, ...(a.hands ? { hands: a.hands } : {}) })),
+            ...(hasHands ? { handSpace: HAND_SPACE } : {}),
+            ...(weapons.length ? { pixelGrips: Object.fromEntries(weapons.map(w => [w.name, w.grip])), gripSpace: GRIP_SPACE } : {})
+          }
+        };
         files.push({ path: `generic/${p.file.replace(/\.png$/, ".json")}`, kind: "text", text: JSON.stringify(json, null, 2) });
       });
       summary.targets.push({ target: "generic", pages: pages.map(p => [p.w, p.h]), fill: fill(pages) });
@@ -326,17 +429,28 @@ export function buildAtlasExport({ name, items, options = {} }) {
         sprites.forEach((s, i) => {
           const L = loc.get(i);
           if (L.page !== k) return;
-          const sp = { name: s.name, x: L.x, y: p.h - L.y - s.h, w: s.w, h: s.h, internalId: 21300000 + list.length * 2, spriteId: hash128(`pixelpipeline:atlas:${id}:${s.name}`), pivot: s.pivot };
+          // a weapon's pivot is its grip, so a SpriteRenderer under "Hand" holds it there
+          const sp = { name: s.name, x: L.x, y: p.h - L.y - s.h, w: s.w, h: s.h, internalId: 21300000 + list.length * 2, spriteId: hash128(`pixelpipeline:atlas:${id}:${s.name}`), pivot: s.grip ? gripPivot(s.grip, s.w, s.h) : s.pivot };
           list.push(sp);
           spriteIds.set(s.name, { guid, internalId: sp.internalId });
         });
         files.push({ path: `${dir}/${p.file}.meta`, kind: "text", text: unityTextureMeta({ guid, sprites: list, single: false, ppu, texW: p.w, texH: p.h, pivot: "center" }) });
       });
       for (const a of anims) {
-        files.push({ path: `${dir}/${a.name}.anim`, kind: "text", text: unityClip(a.name, a.frames.map(f => spriteIds.get(f)), a.fps, a.loop) });
+        let text = unityClip(a.name, a.frames.map(f => spriteIds.get(f)), a.fps, a.loop);
+        if (a.hands) {
+          const f = Math.max(0.001, +a.fps || 1);
+          text = addUnityHandCurves(text, a.frames.map((fn, i) => { const s = byName.get(fn); return unityHandLocal(a.hands[i], { w: s.w, h: s.h, pivot: s.pivot, ppu }); }), a.frames.map((_, i) => num(i / f)));
+        }
+        files.push({ path: `${dir}/${a.name}.anim`, kind: "text", text });
         files.push({ path: `${dir}/${a.name}.anim.meta`, kind: "text", text: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:atlas:anim:${id}:${a.name}`)}\nNativeFormatImporter:\n  externalObjects: {}\n  mainObjectFileID: 7400000\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n` });
       }
-      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Unity\n\n把 ${id} 文件夹整个拖进 Assets（.meta 一起）。${sprites.length} 张小图拼在 ${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")} 里，已经切好：贴图设成 Sprite（多张）、Point 过滤、不压缩，Pixels Per Unit = ${ppu}；轴心按素材库里每个素材设的（脚底或中心）。点开大图左边的小三角就能看到每张小图，直接拖进场景。${anims.length ? `\n每段动画一个 .anim（${anims.length} 个），拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。` : ""}` });
+      const handAnims = anims.filter(a => a.hands);
+      const extra = [
+        ...(weapons.length ? [`\n武器（${weapons.map(w => w.name).join("、")}）的轴心在握点上：放到人物的 Hand 子物体下面（位置、旋转 0），握点就正好在手上。`] : []),
+        ...(handAnims.length ? [`\n带挂点的动画：${handAnims.map(a => a.name).join("、")}。`, ...UNITY_HAND_README(ppu)] : [])
+      ];
+      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Unity\n\n把 ${id} 文件夹整个拖进 Assets（.meta 一起）。${sprites.length} 张小图拼在 ${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")} 里，已经切好：贴图设成 Sprite（多张）、Point 过滤、不压缩，Pixels Per Unit = ${ppu}；轴心按素材库里每个素材设的（脚底或中心）。点开大图左边的小三角就能看到每张小图，直接拖进场景。${anims.length ? `\n每段动画一个 .anim（${anims.length} 个），拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。` : ""}${extra.join("\n")}` });
       summary.targets.push({ target: "unity", pages: pages.length, sprites: sprites.length, clips: anims.length, ppu });
     }
 
@@ -346,6 +460,13 @@ export function buildAtlasExport({ name, items, options = {} }) {
         const L = loc.get(i);
         files.push({ path: `${dir}/sprites/${s.name}.tres`, kind: "text", text: `[gd_resource type="AtlasTexture" load_steps=2 format=3]\n\n[ext_resource type="Texture2D" path="${resDir}/${pages[L.page].file}" id="1_tex"]\n\n[resource]\natlas = ExtResource("1_tex")\nregion = Rect2(${L.x}, ${L.y}, ${s.w}, ${s.h})\n` });
       });
+      // a weapon: Sprite2D whose origin is the grip (put it under the Hand node)
+      for (const w of weapons) {
+        files.push({ path: `${dir}/weapons/${w.name}.tscn`, kind: "text", text: `[gd_scene load_steps=2 format=3]\n\n[ext_resource type="AtlasTexture" path="${resDir}/sprites/${w.name}.tres" id="1_tex"]\n\n[node name="${w.name}" type="Sprite2D"]\ntexture_filter = 1\ntexture = ExtResource("1_tex")\ncentered = false\noffset = Vector2(${num(-w.grip.x)}, ${num(-w.grip.y)})\n` });
+      }
+      const handAnims = anims.filter(a => a.hands);
+      const handScript = handAnims.length ? `${id}_hand.gd` : null;
+      if (handScript) files.push({ path: `${dir}/${handScript}`, kind: "text", text: godotHandScript(`the atlas "${name}"`, handAnims.map(a => [a.name, a.hands])) });
       if (anims.length) {
         const exts = pages.map((p, k) => `[ext_resource type="Texture2D" path="${resDir}/${p.file}" id="${k + 1}_tex"]`);
         const subs = [], animText = [];
@@ -361,34 +482,48 @@ export function buildAtlasExport({ name, items, options = {} }) {
         }
         files.push({ path: `${dir}/${id}_animations.tres`, kind: "text", text: `[gd_resource type="SpriteFrames" load_steps=${pages.length + n + 1} format=3]\n\n${exts.join("\n")}\n\n${subs.join("\n")}\n[resource]\nanimations = [${animText.join(", ")}]\n` });
       }
-      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Godot 4\n\n把 ${id} 文件夹整个放进 ${String(o.godot.resDir).replace(/\/+$/, "")}（放好以后大图的路径是 ${resDir}/${pages[0].file}，路径不对 Godot 就找不到图）。sprites/ 里每个 .tres 是一张切好的小图（AtlasTexture），直接拖到 Sprite2D 的 texture。${anims.length ? `\n${id}_animations.tres 是动画（SpriteFrames），给 AnimatedSprite2D 用。` : ""}\n记得把节点的 Texture Filter 设成 Nearest（或者在项目设置里把默认贴图过滤改成 Nearest）。` });
+      const extra = [
+        ...(weapons.length ? [`\nweapons/ 里是武器场景（${weapons.map(w => w.name).join("、")}）：Sprite2D，原点就是握点（centered 关掉、offset = -握点）。放到人物的 Hand 节点下面，位置 0。`] : []),
+        ...(handScript ? [`\n挂武器（挂点）：给播放 ${id}_animations.tres 的 AnimatedSprite2D 加一个子节点 Node2D，名字叫 Hand，挂上 ${handScript}（里面是每段动画每一帧手的位置），再把武器场景放到 Hand 下面。`,
+          `Hand 每帧跟着当前动画、当前帧改位置（会照顾 centered / offset / flip_h）、角度（rotation_degrees）、左右翻转（scale.x = -1）；武器该在身体后面时打开 show_behind_parent。`,
+          `带挂点的动画：${handAnims.map(a => a.name).join("、")}；其他动画里 Hand 会藏起来。`] : [])
+      ];
+      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Godot 4\n\n把 ${id} 文件夹整个放进 ${String(o.godot.resDir).replace(/\/+$/, "")}（放好以后大图的路径是 ${resDir}/${pages[0].file}，路径不对 Godot 就找不到图）。sprites/ 里每个 .tres 是一张切好的小图（AtlasTexture），直接拖到 Sprite2D 的 texture。${anims.length ? `\n${id}_animations.tres 是动画（SpriteFrames），给 AnimatedSprite2D 用。` : ""}\n记得把节点的 Texture Filter 设成 Nearest（或者在项目设置里把默认贴图过滤改成 Nearest）。${extra.join("\n")}` });
       summary.targets.push({ target: "godot", resDir, sprites: sprites.length });
     }
 
     if (t === "roblox") {
+      const withHands = hasHands || weapons.length > 0;
       const lua = `-- generated by PixelPipeline: ${name}
 -- upload the atlas PNG(s) and put their ids into pages (same order)
-return {
+${hasHands ? `-- hands = the hand point (挂点) of every frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
+-- (0 = the weapon points right); flip = weapon drawn mirrored; behind = weapon drawn behind the body
+` : ""}return {
 	pages = {
 ${pages.map(p => `		"rbxassetid://0", -- ${p.file}`).join("\n")}
 	},
 	-- name = { page, x, y, w, h }
 	sprites = {
-${sprites.map((s, i) => { const L = loc.get(i); return `		["${s.name}"] = { ${L.page + 1}, ${L.x}, ${L.y}, ${s.w}, ${s.h} },`; }).join("\n")}
+${list.map((s, i) => { const L = loc.get(i); return `		["${s.name}"] = { ${L.page + 1}, ${L.x}, ${L.y}, ${s.w}, ${s.h} },`; }).join("\n")}
 	},
 	animations = {
-${anims.map(a => `		["${a.name}"] = { fps = ${num(a.fps)}, loop = ${a.loop ? "true" : "false"}, frames = { ${a.frames.map(f => `"${f}"`).join(", ")} } },`).join("\n")}
-	},
+${anims.map(a => `		["${a.name}"] = { fps = ${num(a.fps)}, loop = ${a.loop ? "true" : "false"}, frames = { ${a.frames.map(f => `"${f}"`).join(", ")} }${a.hands ? `, hands = { ${a.hands.map(luaHand).join(", ")} }` : ""} },`).join("\n")}
+	},${weapons.length ? `
+	-- weapon = { grip = { x, y } (the point the hand holds, pixels from the sprite's top-left), flip = its mirrored copy }
+	weapons = {
+${weapons.map(w => `		["${w.name}"] = { grip = { ${w.grip.x}, ${w.grip.y} }, flip = "${w.flip}" },`).join("\n")}
+	},` : ""}
 }
 `;
       files.push({ path: `${dir}/${id}_atlas.lua`, kind: "text", text: lua });
-      files.push({ path: `${dir}/PixelAtlas.lua`, kind: "text", text: ROBLOX_ATLAS_LUA });
-      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Roblox\n\n${sprites.length} 张小图拼成 ${pages.length} 张大图：${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")}。\n1. 上传大图，按顺序把编号填进 ${id}_atlas.lua 的 pages。\n2. ${id}_atlas.lua 和 PixelAtlas.lua 建成 ModuleScript。\n3. PixelAtlas.show(ImageLabel, require(${id}_atlas), "小图名字")；动画用 PixelAtlas.play(...)。会自动设 ResampleMode = Pixelated。` });
+      files.push({ path: `${dir}/PixelAtlas.lua`, kind: "text", text: withHands ? ROBLOX_ATLAS_LUA_HANDS : ROBLOX_ATLAS_LUA });
+      const extra = withHands ? `\n4. 挂武器（挂点）：local h = PixelAtlas.play(身体的 ImageLabel, data, "动画名")，再 h:Attach(武器的 ImageLabel, ${weapons.length ? `PixelAtlas.weapon(data, "${weapons[0].name}")` : "require(武器_weapon)"})。\n   武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张（${weapons.length ? `合批里的 ${weapons.map(w => w.flip).join("、")}` : "武器自己导出的 _flip.png"}）。h:Detach() 取下。身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。` : "";
+      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Roblox\n\n${list.length} 张小图拼成 ${pages.length} 张大图：${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")}。\n1. 上传大图，按顺序把编号填进 ${id}_atlas.lua 的 pages。\n2. ${id}_atlas.lua 和 PixelAtlas.lua 建成 ModuleScript。\n3. PixelAtlas.show(ImageLabel, require(${id}_atlas), "小图名字")；动画用 PixelAtlas.play(...)。会自动设 ResampleMode = Pixelated。${extra}` });
       summary.targets.push({ target: "roblox", pages: pages.map(p => [p.w, p.h]) });
     }
   }
   const shown = pagesMain || pagesRoblox;
   summary.pages = shown.map(p => ({ file: p.file, w: p.w, h: p.h }));
-  summary.fill = fill(shown);
+  summary.fill = fill(shown, pagesMain ? sprites : spritesRoblox);
   return { files, summary };
 }

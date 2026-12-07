@@ -1,0 +1,116 @@
+/**
+ * Hand anchor points (挂点) — where a weapon / held item is attached on each animation frame.
+ *
+ * The body animations are generated once; a weapon is one separate picture that the game draws on the
+ * hand point of every frame. Adding a weapon costs one picture, not a new set of animations.
+ *
+ * In the character work file (per frame, relative to the frame anchor so it survives re-cropping):
+ *   { dx, dy, angle, flip, behind }
+ *     dx, dy  art pixels from the anchor point: centre of the anchor column (frame.ax + 0.5), the feet line
+ *             (frame.by + 1). x to the right, y DOWN, may be fractional.
+ *     angle   degrees, clockwise on screen (y down). 0 = the weapon points right (weapon pictures are drawn
+ *             pointing right).
+ *     flip    draw the weapon mirrored left–right (frames made by mirroring, i.e. facing left)
+ *     behind  draw the weapon behind the body (e.g. walking away from the camera)
+ *
+ * In exported animations (asset.animations[i].hands[k], one per frame), frame pixel coordinates:
+ *   { x, y, angle, flip, behind }   x, y from the top-left corner of the frame, y down.
+ *
+ * Weapon assets: grip { x, y } — the point the hand holds, in the weapon picture's pixel coordinates.
+ *
+ * Drawing a weapon on a frame (2D, y down):
+ *   translate(x, y) · rotate(angle) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)
+ */
+
+export const HAND_DEFAULTS = {
+  right: { angle: 0, behind: false },
+  down: { angle: 90, behind: false },
+  up: { angle: 90, behind: true },
+  down_right: { angle: 45, behind: false },
+  up_right: { angle: -45, behind: true }
+};
+/** directions drawn by mirroring their right-hand counterpart */
+const MIRRORED = { left: "right", down_left: "down_right", up_left: "up_right" };
+
+const round2 = v => Math.round(v * 100) / 100;
+
+/**
+ * A first guess for the hand: the body's outermost point on the weapon side, in the arm band (40–65 % of the
+ * height from the feet). The weapon side is the character's right hand: viewer's left when it faces us,
+ * viewer's right from the back and in side views facing right.
+ */
+export function guessHand(frame, direction) {
+  if (MIRRORED[direction]) return mirrorHand(guessHand(mirrorFrameLite(frame), MIRRORED[direction]));
+  const { rgba, w, ax, by } = frame;
+  const H = by + 1;
+  const def = HAND_DEFAULTS[direction] || HAND_DEFAULTS.right;
+  const toLeft = direction === "down";
+  const y0 = Math.max(0, Math.round(by - H * 0.65)), y1 = Math.max(y0, Math.round(by - H * 0.4));
+  let best = null;
+  for (let y = y0; y <= y1; y++) {
+    let ext = -1;
+    if (toLeft) { for (let x = 0; x < w; x++) if (rgba[(y * w + x) * 4 + 3] >= 128) { ext = x; break; } }
+    else { for (let x = w - 1; x >= 0; x--) if (rgba[(y * w + x) * 4 + 3] >= 128) { ext = x; break; } }
+    if (ext < 0) continue;
+    const reach = toLeft ? -ext : ext;
+    if (!best || reach > best.reach) best = { reach, x: ext, y };
+  }
+  // one pixel inside the outline, centre of the pixel
+  const x = best ? best.x + (toLeft ? 1.5 : -0.5) : ax + 0.5 + (toLeft ? -1 : 1) * H * 0.2;
+  const y = best ? best.y + 0.5 : by + 1 - H * 0.5;
+  return { dx: round2(x - (ax + 0.5)), dy: round2(y - (by + 1)), angle: def.angle, flip: false, behind: def.behind };
+}
+
+function mirrorFrameLite(f) {
+  const out = new Uint8ClampedArray(f.rgba.length);
+  for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
+    const s = (y * f.w + x) * 4, d = (y * f.w + (f.w - 1 - x)) * 4;
+    out[d + 3] = f.rgba[s + 3];
+  }
+  return { rgba: out, w: f.w, h: f.h, ax: f.w - 1 - f.ax, by: f.by };
+}
+
+/** The hand of a mirrored frame (matches mirrorFrame in character.js). */
+export function mirrorHand(h) {
+  return { dx: round2(-h.dx), dy: h.dy, angle: normAngle(-h.angle), flip: !h.flip, behind: Boolean(h.behind) };
+}
+
+export function normAngle(a) {
+  let v = ((Number(a) || 0) % 360 + 360) % 360;
+  if (v > 180) v -= 360;
+  return round2(v);
+}
+
+/** Work → export: frame pixel coordinates on a shared canvas from canvasFor() ({ cx, base }). */
+export function handToFrame(h, cv) {
+  return { x: round2(cv.cx + 0.5 + h.dx), y: round2(cv.base + 1 + h.dy), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind) };
+}
+
+/** Export / click on the canvas → work. */
+export function frameToHand(p, cv, keep = {}) {
+  return { ...cleanHand(keep), dx: round2(p.x - (cv.cx + 0.5)), dy: round2(p.y - (cv.base + 1)) };
+}
+
+/** Anything from the network / old files → a valid hand (or null). */
+export function cleanHand(h) {
+  if (!h || typeof h !== "object") return null;
+  const n = v => (Number.isFinite(+v) ? +v : 0);
+  return { dx: round2(n(h.dx)), dy: round2(n(h.dy)), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind) };
+}
+
+/** Where the hand holds a weapon picture when nothing is set: a fifth from the left, middle height. */
+export function defaultGrip(w, h) {
+  return { x: round2(Math.max(0.5, w * 0.2)), y: round2(h / 2) };
+}
+
+/**
+ * 2D matrix [a, b, c, d, e, f] (canvas setTransform order) that draws a weapon picture so its grip lands on
+ * the hand. x' = a·x + c·y + e, y' = b·x + d·y + f.
+ */
+export function weaponMatrix(hand, grip) {
+  const r = (hand.angle || 0) * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r), s = hand.flip ? -1 : 1;
+  // T(x,y) · R · S(s,1) · T(-gx,-gy)
+  const a = cos * s, b = sin * s, c = -sin, d = cos;
+  const e = hand.x - (a * grip.x + c * grip.y), f = hand.y - (b * grip.x + d * grip.y);
+  return [a, b, c, d, e, f];
+}

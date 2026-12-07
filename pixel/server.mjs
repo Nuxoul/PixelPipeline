@@ -14,6 +14,7 @@ import { encodePng, decodePng, dataUrlToBuffer, sniffImage } from "./lib/png.mjs
 import { buildSpriteExport, safeFileName, SPRITE_TARGETS } from "./shared/sprite-export.js";
 import { handleCharacterApi } from "./lib/character-routes.mjs";
 import { buildAtlasExport, ATLAS_TARGETS } from "./shared/atlas.js";
+import { defaultGrip } from "./shared/hands.js";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.PP_DATA_DIR || path.join(DIR, "data"));
@@ -141,7 +142,10 @@ function loadPresets() {
 
 // ─── export ────────────────────────────────────────────────────────────────────
 
-/** Frames of an asset for export: animations (strips) if it has any, otherwise the current still picture. */
+/**
+ * Frames of an asset for export: animations (strips) if it has any, otherwise the current still picture.
+ * Saved animations may carry hands (one hand point / 挂点 per frame, frame pixels — see shared/hands.js).
+ */
 export function assetAnimations(asset) {
   const dir = store.assetDir(asset.id);
   if (Array.isArray(asset.animations) && asset.animations.length) {
@@ -157,12 +161,23 @@ export function assetAnimations(asset) {
         }
         frames.push({ rgba, w: fw, h: fh });
       }
-      return { name: a.name, fps: a.fps, loop: a.loop, frames };
+      return { name: a.name, fps: a.fps, loop: a.loop, frames, ...(Array.isArray(a.hands) ? { hands: a.hands } : {}) };
     });
   }
   const ver = asset.versions.find(v => v.v === asset.current) || asset.versions.at(-1);
   const img = decodePng(fs.readFileSync(path.join(dir, ver.file)));
   return [{ name: "default", fps: 1, loop: false, frames: [{ rgba: img.rgba, w: img.w, h: img.h }] }];
+}
+
+// kinds that are weapons / held items (presets: weapon, surv_handheld) — they export with a grip even before one is set
+const WEAPON_KIND = /weapon|handheld/i;
+
+/** A weapon picture's grip for export: the one set on the character page, the default for weapon kinds, else null. */
+export function assetGrip(asset, animations) {
+  const g = asset.grip;
+  if (g && typeof g === "object" && Number.isFinite(+g.x) && Number.isFinite(+g.y)) return { x: +g.x, y: +g.y };
+  const f = animations?.[0]?.frames?.[0];
+  return WEAPON_KIND.test(String(asset.kind || "")) && f ? defaultGrip(f.w, f.h) : null;
 }
 
 function exportAsset(asset, options) {
@@ -172,7 +187,8 @@ function exportAsset(asset, options) {
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("导出名不合法"), { status: 400 });
   const targets = (options.targets || SPRITE_TARGETS).filter(t => SPRITE_TARGETS.includes(t));
   for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
-  const r = buildSpriteExport({ name: asset.name, exportName, animations: assetAnimations(asset), pivot: asset.pivot, options: { ...options, targets } });
+  const animations = assetAnimations(asset);
+  const r = buildSpriteExport({ name: asset.name, exportName, animations, pivot: asset.pivot, grip: assetGrip(asset, animations), options: { ...options, targets } });
   const written = [];
   for (const f of r.files) {
     const full = path.resolve(outDir, f.path);
@@ -195,7 +211,10 @@ function exportAtlas(assetIds, options) {
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("名字不合法"), { status: 400 });
   const targets = (options.targets || ATLAS_TARGETS).filter(t => ATLAS_TARGETS.includes(t));
   for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
-  const items = assets.map(a => ({ asset: { id: a.id, name: a.name, pivot: a.pivot }, animations: assetAnimations(a) }));
+  const items = assets.map(a => {
+    const animations = assetAnimations(a), grip = assetGrip(a, animations);
+    return { asset: { id: a.id, name: a.name, pivot: a.pivot, ...(grip ? { grip } : {}) }, animations };
+  });
   const r = buildAtlasExport({ name, items, options: { ...options, targets } });
   const written = [];
   for (const f of r.files) {

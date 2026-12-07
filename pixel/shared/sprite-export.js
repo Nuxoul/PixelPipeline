@@ -6,10 +6,14 @@
  * input:
  *   name          display name
  *   exportName    file / folder name (ASCII recommended)
- *   animations    [{ name, fps, loop, frames: [{ rgba, w, h }] }]   — a still image = one animation, one frame
+ *   animations    [{ name, fps, loop, frames: [{ rgba, w, h }], hands? }]   — a still image = one animation, one frame
+ *                 hands: one { x, y, angle, flip, behind } per frame, frame pixels (see shared/hands.js) — the hand
+ *                 point (挂点) a separate weapon picture is attached to. Animations without hands export as before.
  *   pivot         "center" | "bottom"   (bottom = feet on the bottom edge)
+ *   grip          weapon pictures only: { x, y } pixels of the picture = the point the hand holds
  *   options       { targets, scale, padding, unity: { pixelsPerUnit }, godot: { resDir }, roblox: { maxTexture } }
  */
+import { normAngle } from "./hands.js";
 
 export const SPRITE_TARGETS = ["generic", "roblox", "unity", "godot"];
 
@@ -66,26 +70,285 @@ function upscale(img, w, h, s) {
   return out;
 }
 
+// ─── hand points (挂点) / weapon grip, see shared/hands.js ─────────────────────
+
+/** an animation's hands → exactly one { x, y, angle, flip, behind } per frame (frame pixels), or null when it has none */
+export function cleanExportHands(list, count) {
+  if (!Array.isArray(list) || !(count > 0)) return null;
+  const n = v => (Number.isFinite(+v) ? +v : 0);
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const h = list[i];
+    out.push(h && typeof h === "object" ? { x: num(n(h.x)), y: num(n(h.y)), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind) } : null);
+  }
+  if (!out.some(Boolean)) return null;
+  // a frame without a point keeps the one before it (the first ones take the first point there is)
+  for (let i = 0; i < count; i++) if (!out[i]) out[i] = out[i - 1] || out.find(Boolean);
+  return out;
+}
+
+/** { x, y } with finite numbers, or null */
+export function cleanGrip(g) {
+  return g && typeof g === "object" && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { x: num(+g.x), y: num(+g.y) } : null;
+}
+
+export const HAND_SPACE = "hand: frame pixels from the frame's top-left corner, y down (fractions allowed); angle = degrees clockwise on screen, 0 = the weapon points right; flip = draw the weapon mirrored left-right; behind = draw it behind the body. Draw a weapon: translate(x, y) · rotate(angle) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)";
+export const GRIP_SPACE = "grip: pixels from the picture's top-left corner, y down = the point the hand holds; weapon pictures point right";
+
+/** CRC-32 (zlib) — Unity's genericBindings store the curve path as its CRC */
+export function crc32(str) {
+  let r = -1;
+  for (const b of new TextEncoder().encode(str)) {
+    r ^= b;
+    for (let k = 0; k < 8; k++) r = r & 1 ? 0xedb88320 ^ (r >>> 1) : r >>> 1;
+  }
+  return (r ^ -1) >>> 0;
+}
+
+/**
+ * Unity: stepped (constant) Transform curves for the child "Hand" of the animated sprite, written the way Unity 2021.3
+ * itself writes them (AnimationUtility.SetEditorCurve + TangentMode.Constant, then saved).
+ * locals: one per key { x, y, z, rz, sx } (units); times: key times. Returns the YAML pieces of the clip.
+ */
+export function unityHandCurves(locals, times) {
+  const path = "Hand";
+  const vec = pick => locals.map((l, i) => `      - serializedVersion: 3
+        time: ${times[i]}
+        value: {x: ${pick(l)[0]}, y: ${pick(l)[1]}, z: ${pick(l)[2]}}
+        inSlope: {x: Infinity, y: Infinity, z: Infinity}
+        outSlope: {x: Infinity, y: Infinity, z: Infinity}
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: {x: 0, y: 0, z: 0}
+        outWeight: {x: 0, y: 0, z: 0}`).join("\n");
+  const vecCurve = pick => `  - curve:
+      serializedVersion: 2
+      m_Curve:
+${vec(pick)}
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    path: ${path}`;
+  const floatCurve = (attribute, pick, keys = true) => `  - curve:
+      serializedVersion: 2
+      m_Curve:${keys ? "\n" + locals.map((l, i) => `      - serializedVersion: 3
+        time: ${times[i]}
+        value: ${pick(l)}
+        inSlope: Infinity
+        outSlope: Infinity
+        tangentMode: 103
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0`).join("\n") : " []"}
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    attribute: ${attribute}
+    path: ${path}
+    classID: 4
+    script: {fileID: 0}`;
+  const pos = l => [l.x, l.y, l.z], rot = l => [0, 0, l.rz], scl = l => [l.sx, 1, 1];
+  const crc = crc32(path);
+  const binding = (attribute, customType) => `    - serializedVersion: 2
+      path: ${crc}
+      attribute: ${attribute}
+      script: {fileID: 0}
+      typeID: 4
+      customType: ${customType}
+      isPPtrCurve: 0`;
+  return {
+    euler: vecCurve(rot),
+    position: vecCurve(pos),
+    scale: vecCurve(scl),
+    // same order Unity uses: position, euler rotation, scale (then the sprite curve)
+    bindings: [binding(1, 0), binding(4, 4), binding(3, 0)].join("\n"),
+    editor: [
+      ...["x", "y", "z"].map((c, k) => floatCurve(`m_LocalPosition.${c}`, l => pos(l)[k])),
+      ...["x", "y", "z"].map((c, k) => floatCurve(`localEulerAnglesRaw.${c}`, l => rot(l)[k])),
+      ...["x", "y", "z"].map((c, k) => floatCurve(`m_LocalScale.${c}`, l => scl(l)[k]))
+    ].join("\n"),
+    eulerEditor: ["x", "y", "z"].map(c => floatCurve(`m_LocalEulerAngles.${c}`, null, false)).join("\n")
+  };
+}
+
+/** a hand (frame pixels, y down) → Unity local Transform of "Hand" (units from the sprite's pivot, y up) */
+export function unityHandLocal(h, { w, h: fh, pivot, ppu }) {
+  const pv = pivotNorm(pivot);
+  return {
+    x: num((h.x - w * pv.x) / ppu),
+    y: num((fh - h.y - fh * pv.y) / ppu),
+    z: h.behind ? 0.01 : -0.01,
+    rz: num(0 - h.angle) || 0,
+    sx: h.flip ? -1 : 1
+  };
+}
+
+/** "bottom" | "center" | { x, y } (normalized, bottom-left origin) → { x, y } */
+export function pivotNorm(pivot) {
+  if (pivot && typeof pivot === "object") return pivot;
+  return pivot === "bottom" ? { x: 0.5, y: 0 } : { x: 0.5, y: 0.5 };
+}
+
+/** weapon grip (pixels, top-left origin) → Unity custom pivot (normalized, bottom-left origin) */
+export const gripPivot = (grip, w, h) => ({ x: num(grip.x / w), y: num(1 - grip.y / h) });
+
+export const luaHand = h => `{ x = ${h.x}, y = ${h.y}, angle = ${h.angle}, flip = ${h.flip}, behind = ${h.behind} }`;
+const gdNum = v => (Number.isInteger(v) ? `${v}.0` : `${v}`);
+
+/** Godot 4: the script of the "Hand" Node2D under an AnimatedSprite2D; byAnim: [[animation name, hands]] */
+export function godotHandScript(title, byAnim) {
+  return `extends Node2D
+## Hand point (挂点) of ${title} — generated by PixelPipeline.
+## Scene: AnimatedSprite2D → Hand (this Node2D) → the weapon (a Sprite2D whose origin is the grip, e.g. the
+## weapon's own exported .tscn). Every frame the Hand follows the current animation + frame of its parent:
+##   position          = the hand point (respects the parent's centered / offset / flip_h)
+##   rotation_degrees  = angle (clockwise, 0 = the weapon points right)
+##   scale.x           = -1 when the weapon is drawn mirrored
+##   show_behind_parent = true when the weapon is drawn behind the body (z_index is left alone, so the weapon
+##                       never falls behind the background or in front of other characters)
+## Animations without hand points hide the Hand (and the weapon with it).
+
+# animation → one entry per frame: [x, y, angle, flip, behind]
+#   x, y: frame pixels from the frame's top-left corner, y down
+const HANDS := {
+${byAnim.map(([name, hands]) => `\t${JSON.stringify(name)}: [${hands.map(h => `[${gdNum(h.x)}, ${gdNum(h.y)}, ${gdNum(h.angle)}, ${h.flip}, ${h.behind}]`).join(", ")}],`).join("\n")}
+}
+
+
+func _ready() -> void:
+\tupdate_hand()
+
+
+func _process(_delta: float) -> void:
+\tupdate_hand()
+
+
+## the hand of the parent's current frame: [x, y, angle, flip, behind], or [] when there is none
+func current_hand() -> Array:
+\tvar body := get_parent() as AnimatedSprite2D
+\tif body == null or body.sprite_frames == null:
+\t\treturn []
+\tvar list = HANDS.get(String(body.animation))
+\tif list == null or body.frame < 0 or body.frame >= list.size():
+\t\treturn []
+\treturn list[body.frame]
+
+
+func update_hand() -> void:
+\tvar body := get_parent() as AnimatedSprite2D
+\tvar h := current_hand()
+\tif h.is_empty() or not body.sprite_frames.has_animation(body.animation):
+\t\tvisible = false
+\t\treturn
+\tvar tex := body.sprite_frames.get_frame_texture(body.animation, body.frame)
+\tvar size: Vector2 = tex.get_size() if tex != null else Vector2.ZERO
+\tvar x: float = h[0]
+\tvar angle: float = h[2]
+\tvar flip: bool = h[3]
+\tif body.flip_h:
+\t\tx = size.x - x
+\t\tangle = -angle
+\t\tflip = not flip
+\t# where the parent draws the frame's top-left corner (same rule as AnimatedSprite2D)
+\tvar ofs: Vector2 = body.offset
+\tif body.centered:
+\t\tofs -= size / 2
+\tif body.get_viewport() != null and body.get_viewport().is_snap_2d_transforms_to_pixel_enabled():
+\t\tofs = (ofs + Vector2(0.5, 0.5)).floor()
+\tposition = ofs + Vector2(x, h[1])
+\trotation_degrees = angle
+\tscale = Vector2(-1.0 if flip else 1.0, 1.0)
+\tshow_behind_parent = h[4]
+\tvisible = true
+`;
+}
+
+/** Lua, shared by PixelSprite and PixelAtlas: put a weapon ImageLabel on a hand point */
+export const ROBLOX_PLACE_WEAPON = `-- Weapon on the hand (挂点). info = { image, flipImage, size = { w, h }, grip = { x, y }, rect?, flipRect? }
+-- (the <name>_weapon module of the weapon's own export, or PixelAtlas.weapon(data, name) for a weapon in an atlas).
+-- The weapon must sit next to the body (same Parent) so it can be drawn behind it.
+local function bodySize(body: GuiObject): (number, number)
+	-- offset sizes are used as they are (also correct under a UIScale); scale sizes from what is on screen
+	if body.Size.X.Scale == 0 and body.Size.Y.Scale == 0 then
+		return body.Size.X.Offset, body.Size.Y.Offset
+	end
+	return body.AbsoluteSize.X, body.AbsoluteSize.Y
+end
+
+local function placeWeapon(body: GuiObject, frameW: number, frameH: number, hand: any, weapon: ImageLabel, info: any)
+	if hand == nil then
+		weapon.Visible = false
+		return
+	end
+	local bw, bh = bodySize(body)
+	local sx, sy = bw / frameW, bh / frameH -- screen pixels per art pixel
+	local w, h = info.size[1], info.size[2]
+	local gx, gy = info.grip[1], info.grip[2]
+	local image, rect = info.image, info.rect
+	if hand.flip then
+		-- ImageLabels cannot mirror: use the mirrored picture, which holds the weapon at the mirrored point
+		gx = w - gx
+		image, rect = info.flipImage or info.image, info.flipRect or info.rect
+	end
+	if weapon.Image ~= image then
+		weapon.Image = image
+	end
+	if rect then
+		weapon.ImageRectOffset = Vector2.new(rect[1], rect[2])
+		weapon.ImageRectSize = Vector2.new(w, h)
+	end
+	weapon.Size = UDim2.fromOffset(w * sx, h * sy)
+	weapon.AnchorPoint = Vector2.new(gx / w, gy / h)
+	weapon.Rotation = hand.angle
+	-- Roblox turns a GuiObject around its centre, not its AnchorPoint: shift it so the grip stays on the hand
+	local dx, dy = (gx - w / 2) * sx, (gy - h / 2) * sy
+	local r = math.rad(hand.angle)
+	local c, s = math.cos(r), math.sin(r)
+	local px = hand.x * sx - body.AnchorPoint.X * bw + dx - (c * dx - s * dy)
+	local py = hand.y * sy - body.AnchorPoint.Y * bh + dy - (s * dx + c * dy)
+	local bp = body.Position
+	weapon.Position = UDim2.new(bp.X.Scale, bp.X.Offset + px, bp.Y.Scale, bp.Y.Offset + py)
+	weapon.ZIndex = body.ZIndex + (if hand.behind then -1 else 1)
+	weapon.Visible = true
+end
+`;
+
+/** mirrored copy of a picture (left ↔ right) */
+export function mirrorRgba(rgba, w, h) {
+  const out = new Uint8ClampedArray(rgba.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const s = (y * w + x) * 4, d = (y * w + (w - 1 - x)) * 4;
+    out[d] = rgba[s]; out[d + 1] = rgba[s + 1]; out[d + 2] = rgba[s + 2]; out[d + 3] = rgba[s + 3];
+  }
+  return out;
+}
+
 // every frame on the same cw×ch canvas (centred horizontally; pivot decides vertical placement)
 function normalizeFrames(animations, pivot) {
   let cw = 0, ch = 0;
   for (const a of animations) for (const f of a.frames) { cw = Math.max(cw, f.w); ch = Math.max(ch, f.h); }
+  const offsetOf = f => [Math.floor((cw - f.w) / 2), pivot === "bottom" ? ch - f.h : Math.floor((ch - f.h) / 2)];
   const place = f => {
     if (f.w === cw && f.h === ch) return f.rgba;
     const out = new Uint8ClampedArray(cw * ch * 4);
-    const ox = Math.floor((cw - f.w) / 2), oy = pivot === "bottom" ? ch - f.h : Math.floor((ch - f.h) / 2);
+    const [ox, oy] = offsetOf(f);
     for (let y = 0; y < f.h; y++) out.set(f.rgba.subarray(y * f.w * 4, (y + 1) * f.w * 4), ((y + oy) * cw + ox) * 4);
     return out;
   };
   return {
-    cw, ch,
-    anims: animations.map((a, i) => ({
-      name: a.name || `anim${i}`,
-      id: asciiId(a.name, `anim${i}`).toLowerCase(),
-      fps: Math.max(1, +a.fps || 8),
-      loop: a.loop !== false,
-      frames: a.frames.map(place)
-    }))
+    cw, ch, offsetOf,
+    anims: animations.map((a, i) => {
+      // hand points move with their frame onto the shared canvas
+      const hands = cleanExportHands(a.hands, a.frames.length);
+      return {
+        name: a.name || `anim${i}`,
+        id: asciiId(a.name, `anim${i}`).toLowerCase(),
+        fps: Math.max(1, +a.fps || 8),
+        loop: a.loop !== false,
+        frames: a.frames.map(place),
+        hands: hands && hands.map((h, k) => { const [ox, oy] = offsetOf(a.frames[k]); return { ...h, x: num(h.x + ox), y: num(h.y + oy) }; })
+      };
+    })
   };
 }
 
@@ -128,7 +391,8 @@ function exportGeneric(ctx, o) {
         rotated: false, trimmed: false,
         spriteSourceSize: { x: 0, y: 0, w: rc.w, h: rc.h },
         sourceSize: { w: rc.w, h: rc.h },
-        duration: Math.round(1000 / a.fps)
+        duration: Math.round(1000 / a.fps),
+        ...(a.hands ? { hand: a.hands[i] } : {})
       });
       k++;
     });
@@ -145,7 +409,9 @@ function exportGeneric(ctx, o) {
       frameTags: tags,
       pixelSprite: {
         name: ctx.name, frameSize: { w: cw, h: ch }, pivot: ctx.pivot,
-        animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length }))
+        animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length })),
+        ...(ctx.hasHands ? { handSpace: HAND_SPACE } : {}),
+        ...(ctx.grip ? { grip: ctx.grip, gripSpace: GRIP_SPACE } : {})
       }
     }
   };
@@ -155,12 +421,16 @@ function exportGeneric(ctx, o) {
 
 // ─── Unity ─────────────────────────────────────────────────────────────────────
 
+/** pivot: "bottom" | "center" | { x, y } (normalized, bottom-left origin — a weapon's grip); sprites may each have one */
 export function unityTextureMeta({ guid, sprites, single, ppu, texW, texH, pivot }) {
   const maxSize = [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384].find(s => s >= Math.max(texW, texH)) || 16384;
-  const pv = pivot === "bottom" ? "{x: 0.5, y: 0}" : "{x: 0.5, y: 0.5}";
-  const align = pivot === "bottom" ? 7 : 0;   // 7 = Bottom Center, 0 = Center
-  const sAlign = s => (s.pivot ? (s.pivot === "bottom" ? 7 : 0) : align);
-  const sPv = s => (s.pivot ? (s.pivot === "bottom" ? "{x: 0.5, y: 0}" : "{x: 0.5, y: 0.5}") : pv);
+  const custom = p => p && typeof p === "object";
+  const pvOf = p => (custom(p) ? `{x: ${p.x}, y: ${p.y}}` : p === "bottom" ? "{x: 0.5, y: 0}" : "{x: 0.5, y: 0.5}");
+  const alignOf = p => (custom(p) ? 9 : p === "bottom" ? 7 : 0);   // 9 = Custom, 7 = Bottom Center, 0 = Center
+  const pv = pvOf(pivot);
+  const align = alignOf(pivot);
+  const sAlign = s => (s.pivot ? alignOf(s.pivot) : align);
+  const sPv = s => (s.pivot ? pvOf(s.pivot) : pv);
   const spriteYaml = single ? "" : sprites.map(s => `    - serializedVersion: 2
       name: ${s.name}
       rect:
@@ -360,6 +630,36 @@ ${sprites.map(s => `    - ${ref(s)}`).join("\n")}
 `;
 }
 
+/**
+ * Adds the stepped "Hand" Transform curves to a clip written by unityAnim / atlas unityClip (which have none).
+ * locals: one unityHandLocal() per key; times: the key times (same as the sprite keys).
+ */
+export function addUnityHandCurves(clip, locals, times) {
+  const hc = unityHandCurves(locals, times);
+  const swap = (s, from, to) => {
+    if (!s.includes(from)) throw new Error(`Unity 动画模板里找不到「${from.trim()}」`);
+    return s.replace(from, () => to);
+  };
+  let t = clip;
+  t = swap(t, "  m_EulerCurves: []\n", `  m_EulerCurves:\n${hc.euler}\n`);
+  t = swap(t, "  m_PositionCurves: []\n", `  m_PositionCurves:\n${hc.position}\n`);
+  t = swap(t, "  m_ScaleCurves: []\n", `  m_ScaleCurves:\n${hc.scale}\n`);
+  t = swap(t, "    genericBindings:\n", `    genericBindings:\n${hc.bindings}\n`);
+  t = swap(t, "  m_EditorCurves: []\n", `  m_EditorCurves:\n${hc.editor}\n`);
+  t = swap(t, "  m_EulerEditorCurves: []\n", `  m_EulerEditorCurves:\n${hc.eulerEditor}\n`);
+  return t;
+}
+
+export const UNITY_HAND_README = ppu => [
+  `挂武器（挂点）：动画里带了每一帧手的位置。`,
+  `  1. 在播放动画的物体（SpriteRenderer + Animator）下面建一个空的子物体，名字必须叫 Hand。`,
+  `  2. 武器是另一个 SpriteRenderer（用武器自己导出的图，轴心已经在握点上），放到 Hand 下面，位置、旋转都是 0，缩放 1。`,
+  `  3. 武器和身体用同一个 Sorting Layer、同一个 Order in Layer。`,
+  `  动画每帧会改 Hand 的位置（从精灵轴心算，单位 = 像素 ÷ ${ppu}）、角度（z 轴）、左右翻转（x 缩放 -1）；`,
+  `  武器该在身体后面的帧 Hand 的 z = +0.01（离镜头远，先画），在前面的帧 z = -0.01。`,
+  `  项目要是改成了按 Y 轴排序（Transparency Sort Mode = Custom Axis），z 就不管用了：用脚本每帧看 Hand 的 z，大于 0 时把武器的 Order in Layer 设成比身体小 1。`
+];
+
 function exportUnity(ctx, o) {
   const { cw, ch, anims, id } = ctx;
   const files = [];
@@ -378,14 +678,22 @@ function exportUnity(ctx, o) {
     });
   }));
   const ppu = Math.max(1, +o.unity.pixelsPerUnit || 16);
+  // a weapon's pivot is its grip, so a SpriteRenderer under "Hand" holds it there
+  const pivot = ctx.grip ? gripPivot(ctx.grip, cw, ch) : ctx.pivot;
   files.push({ path: `${dir}/${id}.png`, kind: "image", width: sheet.texW, height: sheet.texH, rgba: sheet.rgba });
-  files.push({ path: `${dir}/${id}.png.meta`, kind: "text", text: unityTextureMeta({ guid: texGuid, sprites, single, ppu, texW: sheet.texW, texH: sheet.texH, pivot: ctx.pivot }) });
+  files.push({ path: `${dir}/${id}.png.meta`, kind: "text", text: unityTextureMeta({ guid: texGuid, sprites, single, ppu, texW: sheet.texW, texH: sheet.texH, pivot }) });
   const clips = [];
+  let withHands = 0;
   if (!single) {
     anims.forEach((a, r) => {
       const sp = sprites.filter(s => s.anim === r);
       const clipName = `${id}_${a.id}`;
-      files.push({ path: `${dir}/${clipName}.anim`, kind: "text", text: unityAnim({ name: clipName, texGuid, sprites: sp, fps: a.fps, loop: a.loop }) });
+      let text = unityAnim({ name: clipName, texGuid, sprites: sp, fps: a.fps, loop: a.loop });
+      if (a.hands) {
+        text = addUnityHandCurves(text, a.hands.map(h => unityHandLocal(h, { w: cw, h: ch, pivot, ppu })), sp.map((_, i) => num(i / a.fps)));
+        withHands++;
+      }
+      files.push({ path: `${dir}/${clipName}.anim`, kind: "text", text });
       files.push({ path: `${dir}/${clipName}.anim.meta`, kind: "text", text: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:sprite:anim:${clipName}`)}\nNativeFormatImporter:\n  externalObjects: {}\n  mainObjectFileID: 7400000\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n` });
       clips.push(clipName);
     });
@@ -394,11 +702,13 @@ function exportUnity(ctx, o) {
     path: `${dir}/README.txt`, kind: "text", text: [
       `${ctx.name} → Unity`,
       ``,
-      `把 ${id} 文件夹整个拖进 Assets（.meta 一起）。贴图已设成 Sprite、Point 过滤、不压缩，Pixels Per Unit = ${ppu}，轴心在${ctx.pivot === "bottom" ? "脚底" : "中心"}。`,
-      single ? `单张图：直接拖进场景就是一个 SpriteRenderer。` : `已切成 ${sprites.length} 个 Sprite；每段动画一个 .anim：${clips.join("、")}。拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。`
+      `把 ${id} 文件夹整个拖进 Assets（.meta 一起）。贴图已设成 Sprite、Point 过滤、不压缩，Pixels Per Unit = ${ppu}，轴心在${ctx.grip ? `握点（图上 x ${ctx.grip.x}、y ${ctx.grip.y} 像素，从左上角量）` : ctx.pivot === "bottom" ? "脚底" : "中心"}。`,
+      single ? `单张图：直接拖进场景就是一个 SpriteRenderer。` : `已切成 ${sprites.length} 个 Sprite；每段动画一个 .anim：${clips.join("、")}。拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。`,
+      ...(ctx.grip ? [`这是武器：放到人物的 Hand 子物体下面（位置、旋转 0），握点就正好在手上。武器图要朝右画。`] : []),
+      ...(withHands ? ["", ...UNITY_HAND_README(ppu)] : [])
     ].join("\n")
   });
-  return { files, info: { target: "unity", ppu, sprites: sprites.length, clips: clips.length } };
+  return { files, info: { target: "unity", ppu, sprites: sprites.length, clips: clips.length, ...(withHands ? { handClips: withHands } : {}) } };
 }
 
 // ─── Godot 4 ───────────────────────────────────────────────────────────────────
@@ -412,6 +722,10 @@ function exportGodot(ctx, o) {
   const sheet = packRows(anims, cw, ch, o.padding);
   files.push({ path: `${dir}/${lid}.png`, kind: "image", width: sheet.texW, height: sheet.texH, rgba: sheet.rgba });
   const offsetY = ctx.pivot === "bottom" ? -ch / 2 : 0;
+  // a weapon's origin is its grip: not centred, shifted by -grip (the Hand node then holds it there)
+  const placement = ctx.grip ? `centered = false\noffset = Vector2(${num(-ctx.grip.x)}, ${num(-ctx.grip.y)})` : `offset = Vector2(0, ${num(offsetY)})`;
+  const handAnims = anims.filter(a => a.hands);
+  const handScript = handAnims.length && ctx.frameCount > 1 ? `${lid}_hand.gd` : null;
   if (ctx.frameCount === 1) {
     files.push({
       path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=2 format=3]
@@ -421,7 +735,7 @@ function exportGodot(ctx, o) {
 [node name="${id}" type="Sprite2D"]
 texture_filter = 1
 texture = ExtResource("1_tex")
-offset = Vector2(0, ${num(offsetY)})
+${placement}
 `
     });
   } else {
@@ -446,18 +760,19 @@ ${subs.join("\n")}
 animations = [${animText.join(", ")}]
 `
     });
+    if (handScript) files.push({ path: `${dir}/${handScript}`, kind: "text", text: godotHandScript(`"${ctx.name}"`, handAnims.map(a => [a.id, a.hands])) });
     files.push({
-      path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=2 format=3]
+      path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=${handScript ? 3 : 2} format=3]
 
 [ext_resource type="SpriteFrames" path="${resDir}/${lid}_frames.tres" id="1_frames"]
-
+${handScript ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}
 [node name="${id}" type="AnimatedSprite2D"]
 texture_filter = 1
 sprite_frames = ExtResource("1_frames")
 animation = &"${anims[0].id}"
 autoplay = "${anims[0].id}"
-offset = Vector2(0, ${num(offsetY)})
-`
+${placement}
+${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}`
     });
   }
   files.push({
@@ -465,7 +780,15 @@ offset = Vector2(0, ${num(offsetY)})
       `${ctx.name} → Godot 4`,
       ``,
       `把 ${lid} 文件夹放到工程里的 ${resDir}（路径要对上）。${lid}.tscn 是现成场景，最近邻过滤。`,
-      ctx.frameCount === 1 ? `单张图：Sprite2D。` : `动画：${anims.map(a => `${a.id}（${a.frames.length} 帧，${a.fps} 帧/秒${a.loop ? "，循环" : ""}）`).join("、")}。`
+      ctx.frameCount === 1 ? `单张图：Sprite2D。` : `动画：${anims.map(a => `${a.id}（${a.frames.length} 帧，${a.fps} 帧/秒${a.loop ? "，循环" : ""}）`).join("、")}。`,
+      ...(ctx.grip ? [`这是武器：场景的原点就是握点（centered 关掉、offset = -握点 ${ctx.grip.x}, ${ctx.grip.y}）。把这个场景放到人物的 Hand 节点下面，位置 0，握点就在手上。武器图要朝右画。`] : []),
+      ...(handScript ? [
+        ``,
+        `挂武器（挂点）：${lid}.tscn 里 AnimatedSprite2D 下面已经有一个 Hand 节点（Node2D，脚本 ${handScript}，里面是每段动画每一帧手的位置）。`,
+        `  把武器场景（武器自己导出的 .tscn，原点是握点）拖到 Hand 下面，位置 0。`,
+        `  Hand 每帧跟着当前动画、当前帧改位置、角度（rotation_degrees）、左右翻转（scale.x = -1）；武器该在身体后面时打开 show_behind_parent。`,
+        `  没有挂点的动画（${anims.filter(a => !a.hands).map(a => a.id).join("、") || "无"}）会把 Hand 藏起来。自己做的 AnimatedSprite2D 也能用：加一个子节点 Hand 挂上 ${handScript}，动画名要和 ${lid}_frames.tres 里的一样。`
+      ] : [])
     ].join("\n")
   });
   return { files, info: { target: "godot", resDir } };
@@ -532,6 +855,75 @@ end
 return PixelSprite
 `;
 
+/** exact text replacements (each must be found once) — used to grow the players above into their hand versions */
+export function patchText(text, pairs) {
+  let t = text;
+  for (const [from, to] of pairs) {
+    if (t.split(from).length !== 2) throw new Error(`模板里找不到（或不止一处）：${from.slice(0, 60)}`);
+    t = t.replace(from, () => to);
+  }
+  return t;
+}
+
+/** PixelSprite with weapons on the hand points; the same API as ROBLOX_SPRITE_PLAYER plus h:Attach / h:Detach */
+export const ROBLOX_SPRITE_PLAYER_HANDS = patchText(ROBLOX_SPRITE_PLAYER, [
+  [`--   local h = PixelSprite.play(imageLabel, data, "walk")  -- returns a handle; h:Stop()
+`, `--   local h = PixelSprite.play(imageLabel, data, "walk")  -- returns a handle; h:Stop()
+--   h:Attach(weaponLabel, require(path.to.<weapon>_weapon)) -- the weapon follows the hand point (挂点) of every frame
+--   h:Detach()
+-- The weapon ImageLabel is moved next to the body (same Parent): it can then be drawn behind it (ZIndex - 1) or in
+-- front (ZIndex + 1). Frames whose hand is mirrored show the weapon's mirrored picture (flipImage). The body may use
+-- any Position / AnchorPoint / Size; keep its Rotation 0 and don't put it in a UIListLayout / UIGridLayout.
+`],
+  [`local PixelSprite = {}
+`, `local PixelSprite = {}
+
+${ROBLOX_PLACE_WEAPON}
+-- for your own animation code: PixelSprite.placeWeapon(body, frameW, frameH, hand, weaponLabel, weaponInfo)
+PixelSprite.placeWeapon = placeWeapon
+`],
+  [`export type Handle = { Stop: (self: Handle) -> () }`, `export type Handle = {
+	Stop: (self: Handle) -> (),
+	Attach: (self: Handle, weapon: ImageLabel, info: any) -> (),
+	Detach: (self: Handle) -> (),
+}`],
+  [`	local alive = true
+	local function show(i: number)
+		local f = frames[i] -- { sheet, x, y }
+`, `	local alive = true
+	local weapon: ImageLabel? = nil
+	local weaponInfo: any = nil
+	local current = 1
+	local function show(i: number)
+		local f = frames[i] -- { sheet, x, y, hand = { x, y, angle, flip, behind } }
+`],
+  [`		label.ImageRectOffset = Vector2.new(f[2], f[3])
+	end
+`, `		label.ImageRectOffset = Vector2.new(f[2], f[3])
+		current = i
+		if weapon then
+			placeWeapon(label, data.frameSize[1], data.frameSize[2], f.hand, weapon, weaponInfo)
+		end
+	end
+`],
+  [`		conn:Disconnect()
+	end
+	return handle :: Handle`, `		conn:Disconnect()
+	end
+	function handle:Attach(w: ImageLabel, info: any)
+		weapon, weaponInfo = w, info
+		if w.Parent ~= label.Parent then
+			w.Parent = label.Parent
+		end
+		w.ResampleMode = Enum.ResamplerMode.Pixelated
+		show(current)
+	end
+	function handle:Detach()
+		weapon = nil
+	end
+	return handle :: Handle`]
+]);
+
 function exportRoblox(ctx, o) {
   const { cw, ch, anims, base } = ctx;
   const files = [];
@@ -551,9 +943,32 @@ function exportRoblox(ctx, o) {
         `  label.Image = "rbxassetid://编号"`,
         `  label.ResampleMode = Enum.ResamplerMode.Pixelated   -- 一定要设，不然像素会糊`,
         `  label.Size = UDim2.fromOffset(${cw * 4}, ${ch * 4})          -- 整数倍放大最清楚`,
-        k > 1 ? `${base}_x${k}.png（${cw * k}x${ch * k}）：给 3D 里用（Decal、SurfaceGui、BillboardGui、粒子）。3D 贴图没有像素模式，所以先放大好了。` : ``
+        k > 1 ? `${base}_x${k}.png（${cw * k}x${ch * k}）：给 3D 里用（Decal、SurfaceGui、BillboardGui、粒子）。3D 贴图没有像素模式，所以先放大好了。` : ``,
+        ...(ctx.grip ? [
+          ``,
+          `这是武器，可以挂到人物手上（人物用 PixelSprite 播动画，导出时带了挂点）：`,
+          `1. 上传 ${base}.png 和 ${base}_flip.png（左右镜像的一张：ImageLabel 不能翻转，手朝反方向的帧用它），编号填进 ${base}_weapon.lua。`,
+          `2. ${base}_weapon.lua 建成 ModuleScript。`,
+          `3. local h = PixelSprite.play(身体的 ImageLabel, require(人物_frames), "动画名")`,
+          `   h:Attach(武器的 ImageLabel, require(${base}_weapon))   -- 武器会被放到身体旁边（同一个 Parent），每帧跟着手走`,
+          `   握点：图上 x ${ctx.grip.x}、y ${ctx.grip.y} 像素（从左上角量）。武器图要朝右画。`
+        ] : [])
       ].join("\n")
     });
+    if (ctx.grip) {
+      files.push({ path: `${dir}/${base}_flip.png`, kind: "image", width: cw, height: ch, rgba: mirrorRgba(buf, cw, ch) });
+      files.push({
+        path: `${dir}/${base}_weapon.lua`, kind: "text", text: `-- generated by PixelPipeline: ${ctx.name} (weapon)
+-- upload ${base}.png and ${base}_flip.png, put their ids below; then on a PixelSprite handle: h:Attach(weaponLabel, require(this))
+return {
+	image = "rbxassetid://0", -- ${base}.png
+	flipImage = "rbxassetid://0", -- ${base}_flip.png (mirrored left-right, for frames where the weapon is drawn mirrored)
+	size = { ${cw}, ${ch} },
+	grip = { ${ctx.grip.x}, ${ctx.grip.y} }, -- the point the hand holds: pixels from the top-left of ${base}.png (in ${base}_flip.png it is at x = ${num(cw - ctx.grip.x)})
+}
+`
+      });
+    }
     return { files, info: { target: "roblox", still: true, enlarged: k } };
   }
   // animated: every frame of every animation packed into as few sheets (≤ max px) as possible,
@@ -582,9 +997,12 @@ function exportRoblox(ctx, o) {
     files.push({ path: `${dir}/${img}`, kind: "image", width: texW, height: texH, rgba });
     sheets.push(img);
   }
+  const hands = ctx.hasHands;
   const lua = `-- generated by PixelPipeline: ${ctx.name}
 -- upload the PNG(s) below and put their ids into sheets (same order)
-return {
+${hands ? `-- hand = the hand point (挂点) of the frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
+-- (0 = the weapon points right); flip = weapon drawn mirrored; behind = weapon drawn behind the body
+` : ""}return {
 	frameSize = { ${cw}, ${ch} },
 	pivot = "${ctx.pivot}",
 	sheets = {
@@ -594,13 +1012,13 @@ ${sheets.map(f => `		"rbxassetid://0", -- ${f}`).join("\n")}
 ${anims.map((a, ai) => `		["${a.id}"] = {
 			fps = ${num(a.fps)},
 			loop = ${a.loop ? "true" : "false"},
-			frames = { ${animFrames[ai].map(f => `{ ${f.join(", ")} }`).join(", ")} }, -- { sheet, x, y }
+			frames = { ${animFrames[ai].map((f, fi) => `{ ${f.join(", ")}${a.hands ? `, hand = ${luaHand(a.hands[fi])}` : ""} }`).join(", ")} }, -- { sheet, x, y${a.hands ? ", hand" : ""} }
 		},`).join("\n")}
-	},
+	},${ctx.grip ? `\n\tgrip = { ${ctx.grip.x}, ${ctx.grip.y} }, -- weapon: the point the hand holds, frame pixels` : ""}
 }
 `;
   files.push({ path: `${dir}/${base}_frames.lua`, kind: "text", text: lua });
-  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: ROBLOX_SPRITE_PLAYER });
+  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: hands ? ROBLOX_SPRITE_PLAYER_HANDS : ROBLOX_SPRITE_PLAYER });
   files.push({
     path: `${dir}/README.txt`, kind: "text", text: [
       `${ctx.name} → Roblox`,
@@ -611,6 +1029,12 @@ ${anims.map((a, ai) => `		["${a.id}"] = {
       `3. PixelSprite.play(某个 ImageLabel, require(${base}_frames), "${anims[0].id}")`,
       `   动画名：${anims.map(a => a.id).join("、")}`,
       `   播放时会自动设 ResampleMode = Pixelated；ImageLabel 尺寸用单帧的整数倍最清楚。`,
+      ...(hands ? [
+        `4. 挂武器（挂点）：local h = PixelSprite.play(...)，再 h:Attach(武器的 ImageLabel, require(武器_weapon))。`,
+        `   武器_weapon.lua 和 武器_flip.png 来自武器自己的导出（Roblox）。武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；`,
+        `   该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张图。h:Detach() 取下。`,
+        `   身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。带挂点的动画：${anims.filter(a => a.hands).map(a => a.id).join("、")}；其他动画里武器会藏起来。`
+      ] : []),
       ...(warnings.length ? ["", "提示：", ...warnings.map(w => `- ${w}`)] : [])
     ].join("\n")
   });
@@ -618,14 +1042,19 @@ ${anims.map((a, ai) => `		["${a.id}"] = {
 }
 
 /** @returns {{ files: object[], summary: object }} */
-export function buildSpriteExport({ name, exportName, animations, pivot = "center", options = {} }) {
+export function buildSpriteExport({ name, exportName, animations, pivot = "center", grip = null, options = {} }) {
   const o = resolveOptions(options);
   const anims0 = (animations || []).filter(a => a?.frames?.length);
   if (!anims0.length) throw new Error("没有可导出的图");
-  const { cw, ch, anims } = normalizeFrames(anims0, pivot);
+  const { cw, ch, anims, offsetOf } = normalizeFrames(anims0, pivot);
   const base = safeFileName(exportName || name);
   const id = asciiId(exportName, "") || asciiId(name, "") || "PixelSprite";
-  const ctx = { name: name || base, base, id, cw, ch, anims, pivot, frameCount: anims.reduce((s, a) => s + a.frames.length, 0) };
+  // a weapon's grip moves with its (first) frame onto the shared canvas
+  const g = cleanGrip(grip), [gox, goy] = offsetOf(anims0[0].frames[0]);
+  const ctx = {
+    name: name || base, base, id, cw, ch, anims, pivot, frameCount: anims.reduce((s, a) => s + a.frames.length, 0),
+    hasHands: anims.some(a => a.hands), grip: g && { x: num(g.x + gox), y: num(g.y + goy) }
+  };
   const run = { generic: exportGeneric, roblox: exportRoblox, unity: exportUnity, godot: exportGodot };
   const files = [], targets = [];
   for (const t of o.targets) {
@@ -633,7 +1062,13 @@ export function buildSpriteExport({ name, exportName, animations, pivot = "cente
     files.push(...r.files);
     targets.push(r.info);
   }
-  return { files, summary: { name: ctx.name, base, id, frameSize: [cw, ch], animations: anims.map(a => ({ name: a.name, frames: a.frames.length, fps: a.fps })), targets } };
+  return {
+    files,
+    summary: {
+      name: ctx.name, base, id, frameSize: [cw, ch], animations: anims.map(a => ({ name: a.name, frames: a.frames.length, fps: a.fps })), targets,
+      ...(ctx.hasHands ? { handAnimations: anims.filter(a => a.hands).length } : {}), ...(ctx.grip ? { grip: ctx.grip } : {})
+    }
+  };
 }
 
 export { ROBLOX_SPRITE_PLAYER };

@@ -4,15 +4,18 @@
  *   #/character/<assetId>  work on that character
  */
 import { h, api, toast, navigate, generateImages, modal, esc, getPresets } from "./util.js";
-import { loadRgba, rgbaToDataUrl, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
+import { loadRgba, rgbaToDataUrl, rgbaToCanvas, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
 import { stylePicker } from "./styles.js";
 import { icon } from "./icons.js";
 import { pixelize } from "/shared/pixelize.js";
 import * as C from "/shared/character.js";
+import * as HD from "/shared/hands.js";
 
 const LS = "pp.character.v1";
+const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow";
 let S = null;          // state of the open character
+let W = null;          // weapon preview: { id, asset, rgba, w, h, canvas, show }
 let ticker = 0;        // preview animation timer
 
 export function leave() {
@@ -30,10 +33,13 @@ export async function render(el, { arg }) {
 
 // ─── pick a character ──────────────────────────────────────────────────────────
 
+// characters: the "character" kind, or a kind that brings its own directions / actions
+const isCharacter = (a, presets) => a.kind === "character" || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions));
+
 async function renderPick(el) {
   const { assets } = await api("/api/assets");
   const presets = await getPresets();
-  const isChar = a => a.kind === "character" || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions));
+  const isChar = a => isCharacter(a, presets);
   const chars = assets.filter(isChar);
   const others = assets.filter(a => !isChar(a));
   const thumb = a => {
@@ -169,8 +175,148 @@ async function loadState(id) {
   for (const [k, m] of Object.entries(work.cells || {})) {
     s.cells[k] = { ...m, frames: m.url ? await stripToFrames(m.url, m) : [] };
     if (s.cells[k].status === "running") s.cells[k].status = s.cells[k].frames.length ? "done" : "idle";
+    fitHands(s.cells[k], dirOfKey(k));   // work saved before 挂点 existed: first guesses
   }
   return s;
+}
+
+// ─── hands (挂点): one per frame, see shared/hands.js ──────────────────────────
+
+const dirOfKey = k => String(k).split("|")[1];
+
+/** make cell.hands line up with cell.frames: keep the ones there are, guess the missing ones */
+function fitHands(cell, d) {
+  const old = Array.isArray(cell.hands) ? cell.hands : [];
+  cell.hands = (cell.frames || []).map((f, i) => HD.cleanHand(old[i]) || HD.guessHand(f, d));
+  return cell.hands;
+}
+const handsOf = (cell, d) => (Array.isArray(cell.hands) && cell.hands.length === cell.frames.length ? cell.hands : fitHands(cell, d));
+
+// direction pictures have no hands of their own: a guess, only for the weapon preview
+const dirHandCache = new WeakMap();
+function dirHand(d) {
+  const f = S.dirs[d]?.frame;
+  if (!f) return null;
+  if (!dirHandCache.has(f)) dirHandCache.set(f, HD.guessHand(f, d));
+  return dirHandCache.get(f);
+}
+
+const weaponOn = () => Boolean(W?.show && W.canvas);
+const gripOf = () => W.asset?.grip || HD.defaultGrip(W.w, W.h);
+
+/** where the weapon picture's corners land for this hand (frame pixels on cv) */
+function weaponCorners(hand, cv) {
+  const m = HD.weaponMatrix(HD.handToFrame(hand, cv), gripOf());
+  return [[0, 0], [W.w, 0], [0, W.h], [W.w, W.h]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+}
+
+/** previews only: the shared canvas, grown so a shown weapon isn't cut off (saved strips use sharedCanvas) */
+function viewCanvas() {
+  const cv = sharedCanvas();
+  if (!weaponOn()) return cv;
+  let x0 = 0, y0 = 0, x1 = cv.w, y1 = cv.h;
+  const add = hand => {
+    if (!hand) return;
+    for (const [x, y] of weaponCorners(hand, cv)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  };
+  for (const a of S.actions) for (const d of dirSet()) for (const hd of S.cells[key(a.id, d)]?.hands || []) add(hd);
+  for (const d of dirSet()) add(dirHand(d));
+  // same amount left and right, so the body stays in the middle
+  const padX = Math.min(256, Math.ceil(Math.max(-x0, x1 - cv.w, 0))), top = Math.min(256, Math.ceil(Math.max(-y0, 0))), bottom = Math.min(256, Math.ceil(Math.max(y1 - cv.h, 0)));
+  return { w: cv.w + padX * 2, h: cv.h + top + bottom, cx: cv.cx + padX, base: cv.base + top };
+}
+
+/** one frame on a preview canvas; with 「显示武器」 the weapon is drawn at the hand (behind or in front of the body) */
+function drawFrame(canvas, frame, hand, cv, scale) {
+  const p = C.placeFrame(frame, cv);
+  drawScaled(canvas, p.rgba, p.w, p.h, scale, { checker: false });
+  canvas.dataset.view = `${cv.cx},${cv.base},${scale}`;   // canvas → frame pixels (used by the hand clicks and the tests)
+  if (!weaponOn() || !hand) return;
+  const g = canvas.getContext("2d");
+  const m = HD.weaponMatrix(HD.handToFrame(hand, cv), gripOf());
+  g.save();
+  g.imageSmoothingEnabled = false;
+  if (hand.behind) g.globalCompositeOperation = "destination-over";
+  g.setTransform(m[0] * scale, m[1] * scale, m[2] * scale, m[3] * scale, m[4] * scale, m[5] * scale);
+  g.drawImage(W.canvas, 0, 0);
+  g.restore();
+}
+
+/** a small cross at canvas pixel (x, y), optionally with a line to `to` */
+function drawMark(canvas, x, y, { size = 6, to = null, color = "#ffd84a", width = 2 } = {}) {
+  const g = canvas.getContext("2d");
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.lineCap = "round";
+  for (const [lw, col] of [[width + 2, "rgba(0, 0, 0, 0.8)"], [width, color]]) {
+    g.strokeStyle = col; g.lineWidth = lw;
+    g.beginPath();
+    g.moveTo(x - size, y); g.lineTo(x + size, y);
+    g.moveTo(x, y - size); g.lineTo(x, y + size);
+    if (to) { g.moveTo(x, y); g.lineTo(to[0], to[1]); }
+    g.stroke();
+  }
+  g.restore();
+}
+
+/** the hand: a cross plus a short line in the weapon direction (grey when the weapon is behind the body) */
+function drawHandMark(canvas, hand, cv, scale, { size = 6, len = 18, width = 2 } = {}) {
+  if (!hand) return;
+  const p = HD.handToFrame(hand, cv);
+  const x = p.x * scale, y = p.y * scale, r = p.angle * Math.PI / 180, s = p.flip ? -1 : 1;
+  drawMark(canvas, x, y, { size, width, to: [x + Math.cos(r) * s * len, y + Math.sin(r) * s * len], color: p.behind ? "#a9b4cc" : "#ffd84a" });
+}
+
+async function loadWeapon(id) {
+  W = null;
+  if (!id) return;
+  try {
+    const { asset } = await api(`/api/assets/${encodeURIComponent(id)}`);
+    const v = asset.versions.find(x => x.v === asset.current) || asset.versions.at(-1);
+    const img = await loadRgba(`/data/library/${asset.id}/${v.file}?v=${encodeURIComponent(asset.updatedAt || "")}`);
+    W = { id: asset.id, asset, rgba: img.rgba, w: img.w, h: img.h, canvas: rgbaToCanvas(img.rgba, img.w, img.h), show: localStorage.getItem(WEAPON_SHOW_LS) !== "0" };
+  } catch { W = null; }
+}
+
+/** pick a weapon picture from the library (characters left out) → asset or null */
+async function pickWeapon() {
+  const [{ assets }, presets] = await Promise.all([api("/api/assets"), getPresets()]);
+  const list = assets.filter(a => !isCharacter(a, presets));
+  return new Promise(resolve => {
+    let done = false;
+    const m = modal("选一张武器图（武器要朝右画）", { wide: true, onClose: () => { if (!done) resolve(null); } });
+    const search = h("input", { class: "inp", placeholder: "搜素材名字或标签…" });
+    const grid = h("div", { class: "thumbs compact" });
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      const shown = list.filter(a => !q || a.name.toLowerCase().includes(q) || (a.tags || []).some(t => String(t).toLowerCase().includes(q)));
+      grid.innerHTML = "";
+      if (!shown.length) {
+        grid.append(h("div", { class: "empty-state compact", style: { gridColumn: "1 / -1" } },
+          h("div", { class: "empty-state-ico" }, icon("library", 20)),
+          h("div", { class: "empty-state-title" }, list.length ? "没有对得上的素材" : "素材库里还没有武器之类的图"),
+          h("div", { class: "empty-state-desc" }, "去「出图」页把类型选成「武器」生成一张，或者在素材库上传。")));
+        return;
+      }
+      for (const a of shown) {
+        const v = a.versions.find(x => x.v === a.current) || a.versions.at(-1);
+        grid.append(h("div", { class: "thumb", onclick: () => { done = true; m.close(); resolve(a); } },
+          h("div", { class: "pic checker" }, h("img", { src: `/data/library/${a.id}/${v.file}`, class: "px" })),
+          h("div", { class: "name", title: a.name }, a.name),
+          h("div", { class: "thumb-meta" }, h("span", { class: "tag mono" }, `${v.w}×${v.h}`), a.grip ? h("span", { class: "tag" }, "有握点") : null)));
+      }
+    };
+    search.addEventListener("input", draw);
+    m.body.append(
+      h("div", { class: "row center", style: { marginBottom: "12px" } },
+        h("div", { class: "search-wrap" }, h("span", { class: "search-ico" }, icon("search", 14)), search),
+        h("span", { class: "tag" }, `${list.length} 个`)),
+      grid,
+      h("div", { class: "modal-foot" },
+        h("span", { class: "grow muted small" }, "点一张图就选上了"),
+        h("button", { class: "btn", onclick: () => m.close() }, "取消")));
+    draw();
+  });
 }
 
 // ─── saving ────────────────────────────────────────────────────────────────────
@@ -204,6 +350,7 @@ async function saveWork() {
     if (v.frames?.length) {
       const st = C.stripFromFrames(v.frames, cv);
       Object.assign(meta, { png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: v.frames.length, cx: cv.cx, base: cv.base });
+      meta.hands = handsOf(v, dirOfKey(k)).map(HD.cleanHand);
     }
     cells[k] = meta;
   }
@@ -219,7 +366,8 @@ async function saveAnimations() {
     const st = C.stripFromFrames(c.frames, cv);
     animations.push({
       actionId: a.id, actionName: a.name, direction: d, directionName: C.DIRECTIONS[d].name,
-      fps: a.fps, loop: a.loop, png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base
+      fps: a.fps, loop: a.loop, png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base,
+      hands: handsOf(c, d).map(hd => HD.handToFrame(hd, cv))
     });
   }
   if (!animations.length) throw new Error("还没有生成好的动画");
@@ -374,7 +522,7 @@ function deriveMirrors(actionId) {
     const src = mirrorSource(d);
     if (!src) continue;
     const c = S.cells[key(actionId, src)];
-    if (c?.frames?.length) S.cells[key(actionId, d)] = { frames: c.frames.map(C.mirrorFrame), status: "done", mirrored: true, warnings: [], rawFile: c.rawFile, rows: c.rows || 1 };
+    if (c?.frames?.length) S.cells[key(actionId, d)] = { frames: c.frames.map(C.mirrorFrame), hands: handsOf(c, src).map(HD.mirrorHand), status: "done", mirrored: true, warnings: [], rawFile: c.rawFile, rows: c.rows || 1 };
   }
 }
 
@@ -389,7 +537,7 @@ async function generateCell(a, d, { promptOverride } = {}) {
   drawAll();
   try {
     const r = await runGenerate({ prompt, refFrame: ref, count: a.frames, grid: gridOf(a) });
-    S.cells[k] = { frames: r.frames, rawFile: r.rawFile, rows: gridOf(a).rows, status: "done", warnings: r.warnings, prompt: promptOverride?.trim() ? prompt : (S.cells[k]?.prompt || ""), mirrored: false };
+    S.cells[k] = { frames: r.frames, hands: r.frames.map(f => HD.guessHand(f, d)), rawFile: r.rawFile, rows: gridOf(a).rows, status: "done", warnings: r.warnings, prompt: promptOverride?.trim() ? prompt : (S.cells[k]?.prompt || ""), mirrored: false };
     deriveMirrors(a.id);
   } catch (err) {
     S.cells[k] = { ...(S.cells[k] || {}), status: /abort/i.test(err.message) ? "idle" : "error", error: /abort/i.test(err.message) ? "" : err.message };
@@ -464,6 +612,7 @@ async function renderCharacter(el, id) {
         h("div", {}, h("a", { href: "#/character", class: "btn sm" }, icon("arrowLeft", 13), "回到人物列表"))));
     return;
   }
+  await loadWeapon(localStorage.getItem(WEAPON_LS));
   el.innerHTML = "";
   S.picker = await servicePicker({ onChange: () => updateSummaries() });
   S.style = await stylePicker({ onChange: () => { updateSummaries(); S?.refreshExample?.(); } });
@@ -514,6 +663,7 @@ async function renderCharacter(el, id) {
     countEl,
     h("span", { class: "grow" }),
     progressEl));
+  el.append(weaponCard());
 
   dirsEl = h("div", { class: "char-dirs" });
   gridEl = h("div", { class: "char-grid" });
@@ -532,6 +682,84 @@ async function renderCharacter(el, id) {
 
   drawAll();
   startTicker();
+}
+
+// ─── weapon preview (预览武器) ─────────────────────────────────────────────────
+
+let weaponEl = null;
+
+function weaponCard() {
+  weaponEl = h("div", { class: "card char-weapon" });
+  drawWeaponCard();
+  return weaponEl;
+}
+
+async function chooseWeapon() {
+  const a = await pickWeapon();
+  if (!a || !S) return;
+  await loadWeapon(a.id);
+  if (!W) { toast("这张图打不开", "err"); return; }
+  localStorage.setItem(WEAPON_LS, W.id);
+  W.show = true;
+  localStorage.setItem(WEAPON_SHOW_LS, "1");
+  drawWeaponCard(); drawAll();
+}
+
+function setWeaponShown(on) {
+  if (!W) return;
+  W.show = on;
+  localStorage.setItem(WEAPON_SHOW_LS, on ? "1" : "0");
+  drawWeaponCard(); drawAll();
+}
+
+async function setGrip(grip) {
+  if (!W) return;
+  const id = W.id;
+  W.asset = { ...W.asset, grip: grip || undefined };   // show it right away, the server copy follows
+  drawWeaponCard(); drawAll();
+  try {
+    const { asset } = await api(`/api/assets/${id}`, { method: "PATCH", body: { grip } });
+    if (W?.id === id) W.asset = asset;
+  } catch (err) { toast(`握点没存上：${err.message}`, "err"); }
+  drawWeaponCard(); drawAll();
+}
+
+function drawWeaponCard() {
+  if (!weaponEl) return;
+  weaponEl.innerHTML = "";
+  const head = h("div", { class: "card-head" },
+    h("h3", {}, "预览武器"),
+    h("span", { class: "muted small" }, "武器单独一张朝右的图，按每一帧的挂点画到手上。只是看效果，不会画进动画图里"));
+  if (!W) {
+    weaponEl.append(head, h("div", { class: "row center" },
+      h("button", { class: "btn sm", onclick: chooseWeapon }, icon("library", 13), "选一张武器图…"),
+      h("span", { class: "muted small" }, "选好后在武器图上点一下手握的位置（握点）")));
+    return;
+  }
+  const grip = gripOf();
+  const sc = fitScale(W.w, W.h, 220, 72);
+  const pic = h("canvas", { class: "px char-weapon-pic", title: "点一下：手握在这里" });
+  drawScaled(pic, W.rgba, W.w, W.h, sc, { checker: true });
+  drawMark(pic, grip.x * sc, grip.y * sc, { size: 7 });
+  pic.dataset.scale = String(sc);
+  pic.addEventListener("click", e => {
+    const r = pic.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) * pic.width / r.width / sc), y = Math.floor((e.clientY - r.top) * pic.height / r.height / sc);
+    setGrip({ x: Math.max(0, Math.min(W.w - 1, x)) + 0.5, y: Math.max(0, Math.min(W.h - 1, y)) + 0.5 });
+  });
+  weaponEl.append(head, h("div", { class: "char-weapon-body" },
+    h("div", { class: "char-weapon-frame" }, pic),
+    h("div", { class: "stack-sm grow" },
+      h("div", { class: "row center" },
+        h("b", { class: "char-weapon-name" }, W.asset.name),
+        h("span", { class: "tag mono" }, `${W.w}×${W.h}`),
+        h("span", { class: `tag mono${W.asset.grip ? " blue" : ""}` }, `握点 ${grip.x}, ${grip.y}${W.asset.grip ? "" : "（默认）"}`)),
+      h("div", { class: "muted small" }, "在左边的武器图上点手握的位置，就是握点，会存进这张武器素材。"),
+      h("div", { class: "row center" },
+        h("label", { class: "check" }, h("input", { type: "checkbox", checked: W.show, onchange: e => setWeaponShown(e.target.checked) }), "显示武器"),
+        h("button", { class: "btn ghost sm", onclick: chooseWeapon }, "换一张…"),
+        h("button", { class: "btn ghost sm", disabled: !W.asset.grip, onclick: () => setGrip(null) }, "握点用默认"),
+        h("button", { class: "btn ghost sm", onclick: () => { localStorage.removeItem(WEAPON_LS); W = null; drawWeaponCard(); drawAll(); } }, "不用武器")))));
 }
 
 function updateSummaries() {
@@ -732,7 +960,7 @@ function drawAll() {
   updateStepper();
   const { dirsReq, cellReq } = requestCount();
   if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}）`;
-  const cv = sharedCanvas();
+  const cv = viewCanvas();
   const scale = fitScale(cv.w, cv.h, 112, 112);
   previews = [];
   // directions
@@ -740,7 +968,7 @@ function drawAll() {
   for (const d of dirSet()) {
     const v = S.dirs[d] || { status: "idle" };
     const c = h("canvas", { class: "px" });
-    if (v.frame) { const p = C.placeFrame(v.frame, cv); drawScaled(c, p.rgba, p.w, p.h, scale, { checker: false }); }
+    if (v.frame) drawFrame(c, v.frame, dirHand(d), cv, scale);
     else { c.width = cv.w * scale; c.height = cv.h * scale; }
     const src = mirrorSource(d);
     dirsEl.append(tile({
@@ -765,7 +993,8 @@ function drawAll() {
       const v = S.cells[k] || { status: "idle" };
       const c = h("canvas", { class: "px" });
       c.width = cv.w * scale; c.height = cv.h * scale;
-      if (v.frames?.length) previews.push({ canvas: c, frames: v.frames, a, cv, scale, last: -1 });
+      if (v.frames?.length) { handsOf(v, d); previews.push({ canvas: c, cell: v, a, cv, scale, last: -1 }); }
+      c.dataset.cell = k;
       const src = mirrorSource(d);
       const st = tileStatus(v, Boolean(v.frames?.length));
       gridEl.append(tile({
@@ -789,14 +1018,14 @@ function startTicker() {
     if (!S) return;
     const t = (now - t0) / 1000;
     for (const p of previews) {
-      const n = p.frames.length;
+      const n = p.cell.frames.length;
+      if (!n) continue;
       let i;
       if (p.a.loop) i = Math.floor(t * p.a.fps) % n;
       else { const cycle = n / p.a.fps + 0.8; i = Math.min(n - 1, Math.floor((t % cycle) * p.a.fps)); }
       if (i === p.last) continue;
       p.last = i;
-      const pl = C.placeFrame(p.frames[i], p.cv);
-      drawScaled(p.canvas, pl.rgba, pl.w, pl.h, p.scale, { checker: false });
+      drawFrame(p.canvas, p.cell.frames[i], p.cell.hands?.[i], p.cv, p.scale);
     }
     ticker = requestAnimationFrame(step);
   };
@@ -837,42 +1066,137 @@ function openCell(a, d) {
   const k = key(a.id, d);
   const cell = S.cells[k];
   if (!cell?.frames?.length) return;
+  handsOf(cell, d);
   const src = mirrorSource(d);
   const m = modal(`${a.name} × ${C.DIRECTIONS[d].name}${src ? "（镜像）" : ""}`, { wide: true, onClose: () => { clearInterval(play); drawAll(); scheduleSave(); } });
-  const big = h("canvas", { class: "px" });
+  const big = h("canvas", { class: "px char-cell-big", tabindex: "0", title: "点一下：把选中那一帧的挂点放到这里；方向键挪 1 像素" });
   const stripEl = h("div", { class: "char-frames" });
-  let play = 0;
+  let play = 0, playing = true, shown = 0, sel = 0;
 
   const applyMirrorBack = () => {
     // a mirrored cell is edited through its source so both stay in step
-    if (src) S.cells[key(a.id, src)] = { ...S.cells[key(a.id, src)], frames: cell.frames.map(C.mirrorFrame) };
+    if (src) S.cells[key(a.id, src)] = { ...S.cells[key(a.id, src)], frames: cell.frames.map(C.mirrorFrame), hands: cell.hands.map(HD.mirrorHand) };
     else deriveMirrors(a.id);
   };
 
+  // ── big preview: plays the animation, or stays on the selected frame while its 挂点 is edited
+  const drawBig = () => {
+    const n = cell.frames.length;
+    if (!n) return;
+    const cv = viewCanvas();
+    const i = Math.min(playing ? shown : sel, n - 1);
+    const sc = fitScale(cv.w, cv.h, 240, 240);
+    drawFrame(big, cell.frames[i], cell.hands[i], cv, sc);
+    if (!playing) drawHandMark(big, cell.hands[i], cv, sc);
+  };
+  const playBtn = h("button", { class: "btn sm", onclick: () => setPlaying(!playing) });
+  const setPlaying = on => {
+    playing = on;
+    playBtn.replaceChildren(...(on ? ["停下来改挂点"] : [icon("play", 12), "播放"]));
+    drawBig();
+  };
+
+  // ── 挂点 of the selected frame
+  // the angle on screen (0 = right, 90 = down) whether or not the weapon is drawn flipped
+  const screenAngle = hd => HD.normAngle(hd.flip ? hd.angle + 180 : hd.angle);
+  const withScreenAngle = (hd, t) => ({ ...hd, angle: HD.normAngle(hd.flip ? t + 180 : t) });
+  const handInfo = h("div", { class: "muted xs mono" });
+  const angleNum = h("input", { class: "inp", type: "number", min: -180, max: 180, step: 1, style: { width: "72px", flex: "none" }, onchange: e => editHand(hd => withScreenAngle(hd, +e.target.value || 0)) });
+  const angleRange = h("input", { type: "range", min: -180, max: 180, step: 1, oninput: e => editHand(hd => withScreenAngle(hd, +e.target.value), { strip: false }), onchange: () => drawFrames() });
+  const behindInp = h("input", { type: "checkbox", onchange: e => editHand(hd => ({ ...hd, behind: e.target.checked })) });
+  const flipInp = h("input", { type: "checkbox", onchange: e => editHand(hd => withScreenAngle({ ...hd, flip: e.target.checked }, screenAngle(hd))) });
+  const syncHand = () => {
+    sel = Math.max(0, Math.min(cell.frames.length - 1, sel));
+    const hd = cell.hands[sel];
+    if (!hd) return;
+    angleNum.value = screenAngle(hd);
+    angleRange.value = screenAngle(hd);
+    behindInp.checked = hd.behind;
+    flipInp.checked = hd.flip;
+    const p = HD.handToFrame(hd, sharedCanvas());
+    handInfo.textContent = `第 ${sel + 1} 帧 · 手在 (${p.x}, ${p.y}) · ${screenAngle(hd)}°${hd.behind ? " · 在身体后面" : ""}`;
+    drawBig();
+  };
+  // after any change of the hands: keep the mirrored side in step, redraw, save
+  const handsChanged = ({ strip = true } = {}) => { applyMirrorBack(); if (strip) drawFrames(); syncHand(); scheduleSave(); };
+  const editHand = (fn, opts) => {
+    if (playing) setPlaying(false);
+    cell.hands[sel] = HD.cleanHand(fn({ ...cell.hands[sel] }));
+    handsChanged(opts);
+  };
+  const selectFrame = i => { sel = i; if (playing) setPlaying(false); drawFrames(); syncHand(); };
+
+  big.addEventListener("click", e => {
+    const [cx, base, sc] = String(big.dataset.view || "").split(",").map(Number);
+    if (!sc) return;
+    const r = big.getBoundingClientRect();
+    // the centre of the art pixel that was clicked
+    const x = Math.floor((e.clientX - r.left) * big.width / r.width / sc) + 0.5, y = Math.floor((e.clientY - r.top) * big.height / r.height / sc) + 0.5;
+    editHand(hd => HD.frameToHand({ x, y }, { cx, base }, hd));
+  });
+  big.addEventListener("keydown", e => {
+    const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!mv) return;
+    e.preventDefault();
+    editHand(hd => ({ ...hd, dx: hd.dx + mv[0], dy: hd.dy + mv[1] }));
+  });
+
+  const QUICK = [["→", 0, "右"], ["↘", 45, "右下"], ["↓", 90, "下"], ["↑", -90, "上"], ["←", 180, "左"]];
+  const weaponRow = W
+    ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: W.show, onchange: e => { setWeaponShown(e.target.checked); drawFrames(); drawBig(); } }), `显示武器（${W.asset.name}）`)
+    : h("div", { class: "muted xs" }, "想看武器拿在手上的样子：关掉这个窗口，在「预览武器」里选一张武器图。");
+  const handBox = h("div", { class: "char-cell-box char-hand-box" },
+    h("div", { class: "section-title" }, "挂点（武器拿在哪）", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, src ? "（这是右边翻过来的，改这里会同步改右边）" : "（改完自动保存）")),
+    handInfo,
+    h("div", { class: "muted xs" }, "在「逐帧编辑」里点一帧的图，再点上面大图里手的位置。点过大图后，方向键可以挪 1 像素。"),
+    h("label", { class: "field" }, h("span", {}, "角度（0 朝右，90 朝下）"), h("div", { class: "row center nowrap" }, angleNum, angleRange)),
+    h("div", { class: "char-hand-quick" }, QUICK.map(([arrow, deg, name]) =>
+      h("button", { class: "btn ghost sm", title: `武器朝${name}（${deg}°）`, onclick: () => editHand(hd => withScreenAngle(hd, deg)) }, arrow))),
+    h("label", { class: "check" }, behindInp, "武器画在身体后面"),
+    h("label", { class: "check", title: "方向不变，武器上下翻过来（比如斧刃朝上还是朝下）" }, flipInp, "武器翻面"),
+    h("div", { class: "row center" },
+      h("button", { class: "btn sm", title: "整段每一帧都用这一帧的位置、角度和前后", onclick: () => {
+        const hd = cell.hands[sel];
+        cell.hands.splice(0, cell.hands.length, ...cell.frames.map(() => ({ ...hd })));
+        handsChanged();
+        toast(`${cell.frames.length} 帧都用了第 ${sel + 1} 帧的挂点`, "ok");
+      } }, "这一帧的挂点用到整段"),
+      h("button", { class: "btn ghost sm", title: "整段每一帧都重新自动找手的位置（手动改过的会被换掉）", onclick: () => {
+        cell.hands.splice(0, cell.hands.length, ...cell.frames.map(f => HD.guessHand(f, d)));
+        handsChanged();
+      } }, "重新自动猜")),
+    weaponRow);
+
   const drawFrames = () => {
-    const cv = sharedCanvas();
+    const cv = viewCanvas();
     const sc = fitScale(cv.w, cv.h, 88, 88);
     stripEl.innerHTML = "";
     cell.frames.forEach((f, i) => {
       const c = h("canvas", { class: "px" });
-      const p = C.placeFrame(f, cv);
-      drawScaled(c, p.rgba, p.w, p.h, sc, { checker: false });
-      const act = (fn) => () => { fn(); applyMirrorBack(); drawFrames(); scheduleSave(); };
-      const nudge = (dx, dy) => act(() => { f.ax -= dx; f.by -= dy; });
-      stripEl.append(h("div", { class: "char-frame" },
+      drawFrame(c, f, cell.hands[i], cv, sc);
+      drawHandMark(c, cell.hands[i], cv, sc, { size: 3, len: 8, width: 1 });
+      const act = (fn) => () => { fn(); applyMirrorBack(); drawFrames(); syncHand(); scheduleSave(); };
+      // frames and their hands move together
+      const swap = j => act(() => {
+        [cell.frames[j], cell.frames[i]] = [cell.frames[i], cell.frames[j]];
+        [cell.hands[j], cell.hands[i]] = [cell.hands[i], cell.hands[j]];
+        if (sel === i) sel = j; else if (sel === j) sel = i;
+      });
+      const nudge = (dx, dy) => act(() => { f.ax -= dx; f.by -= dy; cell.hands[i] = HD.cleanHand({ ...cell.hands[i], dx: cell.hands[i].dx + dx, dy: cell.hands[i].dy + dy }); });
+      stripEl.append(h("div", { class: `char-frame${i === sel ? " is-sel" : ""}` },
         h("div", { class: "muted xs mono" }, `#${i + 1}`),
-        h("div", { class: "char-frame-canvas checker" }, c),
+        h("div", { class: "char-frame-canvas checker", title: "点一下：改这一帧的挂点", onclick: () => selectFrame(i) }, c),
         h("div", { class: "char-frame-btns" },
-          h("button", { class: "btn ghost sm", title: "往前挪", disabled: i === 0, onclick: act(() => { [cell.frames[i - 1], cell.frames[i]] = [cell.frames[i], cell.frames[i - 1]]; }) }, "←"),
-          h("button", { class: "btn ghost sm", title: "往后挪", disabled: i === cell.frames.length - 1, onclick: act(() => { [cell.frames[i + 1], cell.frames[i]] = [cell.frames[i], cell.frames[i + 1]]; }) }, "→"),
-          h("button", { class: "btn ghost sm", title: "复制一帧", onclick: act(() => cell.frames.splice(i + 1, 0, C.cloneFrame(f))) }, "复制"),
-          h("button", { class: "btn ghost sm danger", title: "删掉这一帧", disabled: cell.frames.length <= 1, onclick: act(() => cell.frames.splice(i, 1)) }, "删")),
+          h("button", { class: "btn ghost sm", title: "往前挪", disabled: i === 0, onclick: swap(i - 1) }, "←"),
+          h("button", { class: "btn ghost sm", title: "往后挪", disabled: i === cell.frames.length - 1, onclick: swap(i + 1) }, "→"),
+          h("button", { class: "btn ghost sm", title: "复制一帧", onclick: act(() => { cell.frames.splice(i + 1, 0, C.cloneFrame(f)); cell.hands.splice(i + 1, 0, { ...cell.hands[i] }); if (sel > i) sel++; }) }, "复制"),
+          h("button", { class: "btn ghost sm danger", title: "删掉这一帧", disabled: cell.frames.length <= 1, onclick: act(() => { cell.frames.splice(i, 1); cell.hands.splice(i, 1); if (sel > i) sel--; }) }, "删")),
         h("div", { class: "char-frame-btns" },
           h("button", { class: "btn ghost sm", title: "整帧左移 1 像素", onclick: nudge(-1, 0) }, "◀"),
           h("button", { class: "btn ghost sm", title: "整帧右移 1 像素", onclick: nudge(1, 0) }, "▶"),
           h("button", { class: "btn ghost sm", title: "整帧上移 1 像素", onclick: nudge(0, -1) }, "▲"),
           h("button", { class: "btn ghost sm", title: "整帧下移 1 像素", onclick: nudge(0, 1) }, "▼"),
-          h("button", { class: "btn sm", onclick: async () => { const nf = await editFrame(f, `改第 ${i + 1} 帧`); if (nf) { cell.frames[i] = nf; applyMirrorBack(); drawFrames(); scheduleSave(); } } }, "改"))));
+          h("button", { class: "btn sm", onclick: async () => { const nf = await editFrame(f, `改第 ${i + 1} 帧`); if (nf) { cell.frames[i] = nf; applyMirrorBack(); drawFrames(); syncHand(); scheduleSave(); } } }, "改"))));
     });
   };
 
@@ -882,12 +1206,11 @@ function openCell(a, d) {
     clearInterval(play);
     let i = 0;
     play = setInterval(() => {
-      const cv = sharedCanvas();
       const n = cell.frames.length;
-      if (!n) return;
+      if (!n || !playing) return;
       const hold = a.loop ? 0 : Math.max(1, Math.floor(a.fps * 0.8));   // one-shot: hold the last frame a moment
-      const p = C.placeFrame(cell.frames[Math.min(i, n - 1)], cv);
-      drawScaled(big, p.rgba, p.w, p.h, fitScale(cv.w, cv.h, 240, 240), { checker: false });
+      shown = Math.min(i, n - 1);
+      drawBig();
       i = (i + 1) % (n + hold);
     }, 1000 / a.fps);
   };
@@ -902,7 +1225,10 @@ function openCell(a, d) {
         h("div", { class: "char-cell-preview checker" }, big),
         h("div", { class: "row" },
           h("label", { class: "field", style: { flex: "none" } }, h("span", {}, "帧/秒"), fpsInp),
-          h("label", { class: "check", style: { height: "34px" } }, loopInp, "循环播放")),
+          h("label", { class: "check", style: { height: "34px" } }, loopInp, "循环播放"),
+          h("span", { class: "grow" }),
+          playBtn),
+        handBox,
         rawFile ? h("div", { class: "char-cell-box" },
           h("div", { class: "muted small" }, "模型给的原图（点击看大图）"),
           h("a", { href: `/data/raw/${rawFile}`, target: "_blank" }, h("img", { src: `/data/raw/${rawFile}`, class: "char-raw" }))) : null,
@@ -910,7 +1236,7 @@ function openCell(a, d) {
 
       h("div", { class: "char-cell-right" },
         h("div", { class: "stack-sm" },
-          h("div", { class: "section-title" }, "逐帧编辑", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, src ? "（这是右边翻过来的，改这里会同步改右边）" : "（改完自动保存）")),
+          h("div", { class: "section-title" }, "逐帧编辑", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, src ? "（这是右边翻过来的，改这里会同步改右边）" : "（改完自动保存；点帧的图可以改它的挂点）")),
           stripEl),
         h("div", { class: "char-cell-box" },
           h("div", { class: "section-title" }, "重新切原图", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, "帧数不对时用，不花钱")),
@@ -925,8 +1251,9 @@ function openCell(a, d) {
                 const r = C.processStrip(raw.rgba, raw.w, raw.h, { count: n, rows, cols: Math.ceil(n / rows), ...procOpts(ref.by + 1) });
                 const frames = src ? r.frames.map(C.mirrorFrame) : r.frames;
                 cell.frames.splice(0, cell.frames.length, ...frames);
+                cell.hands.splice(0, cell.hands.length, ...frames.map(f => HD.guessHand(f, d)));
                 cell.warnings = r.warnings;
-                applyMirrorBack(); drawFrames(); scheduleSave();
+                applyMirrorBack(); drawFrames(); syncHand(); scheduleSave();
                 toast(`重新切成了 ${frames.length} 帧`, "ok");
               } catch (err) { toast(`重新切失败：${err.message}`, "err"); }
             } }, icon("crop", 13), "重新切"))),
@@ -943,8 +1270,10 @@ function openCell(a, d) {
             } }, icon("refresh", 13), "按这个重做"),
             h("button", { class: "btn sm ghost", onclick: () => { promptTa.value = stripPrompt(a, src || d); } }, "用默认提示词"))))),
     h("div", { class: "modal-foot" },
-      h("span", { class: "grow muted small" }, "所有逐帧微调均自动保存"),
+      h("span", { class: "grow muted small" }, "所有逐帧微调和挂点都自动保存"),
       h("button", { class: "btn primary", onclick: () => m.close() }, "完成")));
+  setPlaying(true);
   drawFrames();
+  syncHand();
   restart();
 }

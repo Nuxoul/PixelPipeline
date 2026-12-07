@@ -4,6 +4,9 @@
  *   PUT  /api/character/<id>/work         save it (pictures as PNG data URLs; omitted pictures keep the saved file)
  *   PUT  /api/character/<id>/animations   write the finished animations into the asset (asset.animations + strip PNGs)
  *
+ * Hand anchor points (挂点): work cells keep `hands` (one per frame, { dx, dy, angle, flip, behind } from the frame
+ * anchor); saved animations keep `hands` (one per frame, { x, y, angle, flip, behind } in frame pixels).
+ *
  * Files inside the asset folder:
  *   char/work.json, char/dir_<dir>.png, char/cell_<action>_<dir>.png   working state
  *   anim_<action>_<dir>.png                                              saved animations (read by the exporter)
@@ -12,10 +15,32 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { cleanHand, normAngle } from "../shared/hands.js";
 
 const DIRS = new Set(["down", "up", "left", "right", "down_right", "down_left", "up_right", "up_left"]);
 const cleanId = s => String(s || "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 40);
 const num = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+const round2 = v => Math.round(v * 100) / 100;
+
+// hand anchor points (挂点, see shared/hands.js) of a work cell: one per frame, relative to the frame anchor
+function workHands(list, count) {
+  if (!Array.isArray(list) || !(count > 0)) return undefined;
+  return list.slice(0, count).map(x => {
+    const c = cleanHand(x);
+    return c && { ...c, dx: round2(num(c.dx, -4096, 4096, 0)), dy: round2(num(c.dy, -4096, 4096, 0)) };
+  });
+}
+
+// hands of a saved animation: exactly one per frame, frame pixel coordinates (a little outside the frame is allowed)
+function animationHands(list, count, fw, fh) {
+  if (!Array.isArray(list) || list.length !== count) return null;
+  const out = [];
+  for (const p of list) {
+    if (!p || typeof p !== "object") return null;
+    out.push({ x: round2(num(p.x, -fw, fw * 2, fw / 2)), y: round2(num(p.y, -fh, fh * 2, fh / 2)), angle: normAngle(p.angle), flip: Boolean(p.flip), behind: Boolean(p.behind) });
+  }
+  return out;
+}
 
 function writeJson(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -97,6 +122,8 @@ export async function handleCharacterApi(req, res, url, ctx) {
       }
       const has = fs.existsSync(path.join(dir, rel));
       work.cells[`${a}|${d}`] = { ...cleanMeta(v, ["rawFile", "rows", "mirrored", "warnings", "status", "error", "frameW", "frameH", "count", "cx", "base", "prompt"]), file: has ? rel : null };
+      const hands = has ? workHands(v.hands, Math.round(num(v.count, 0, 256, 0))) : undefined;
+      if (hands) work.cells[`${a}|${d}`].hands = hands;
       if (has) keepFiles.add(rel);
     }
     // drop pictures of directions / cells that no longer exist
@@ -123,13 +150,15 @@ export async function handleCharacterApi(req, res, url, ctx) {
       if (files.has(file)) { sendJson(res, 400, { ok: false, error: `重复的动画：${act}_${d}` }); return true; }
       files.add(file);
       fs.writeFileSync(path.join(dir, file), png.buf);
+      const hands = animationHands(a.hands, count, frameW, png.h);
       anims.push({
         id: `${act}_${d}`, name: `${act}_${d}`,
         action: String(a.actionName || act).slice(0, 40), actionId: act,
         direction: d, directionName: String(a.directionName || d).slice(0, 20),
         fps: num(a.fps, 1, 60, 8), loop: a.loop !== false,
         file, frameW, frameH: png.h, count,
-        cx: Math.round(num(a.cx, 0, frameW, frameW / 2)), base: Math.round(num(a.base, 0, png.h, png.h - 1))
+        cx: Math.round(num(a.cx, 0, frameW, frameW / 2)), base: Math.round(num(a.base, 0, png.h, png.h - 1)),
+        ...(hands ? { hands } : {})
       });
     }
     for (const f of fs.readdirSync(dir)) if (/^anim_.+\.png$/i.test(f) && !files.has(f)) fs.rmSync(path.join(dir, f), { force: true });
