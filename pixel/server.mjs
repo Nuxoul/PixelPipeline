@@ -14,7 +14,7 @@ import { encodePng, decodePng, dataUrlToBuffer, sniffImage } from "./lib/png.mjs
 import { buildSpriteExport, safeFileName, SPRITE_TARGETS } from "./shared/sprite-export.js";
 import { handleCharacterApi } from "./lib/character-routes.mjs";
 import { buildAtlasExport, ATLAS_TARGETS } from "./shared/atlas.js";
-import { defaultGrip } from "./shared/hands.js";
+import { defaultGrip, weaponAim, normAngle } from "./shared/hands.js";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.PP_DATA_DIR || path.join(DIR, "data"));
@@ -180,6 +180,18 @@ export function assetGrip(asset, animations) {
   return WEAPON_KIND.test(String(asset.kind || "")) && f ? defaultGrip(f.w, f.h) : null;
 }
 
+/**
+ * Where a weapon points in its own picture (degrees clockwise, 0 = right, -45 = up-right) for export: the one set on
+ * the character page, else worked out from the picture (from the grip toward the far end). No grip → null (not a weapon).
+ */
+export function assetAim(asset, animations, grip = assetGrip(asset, animations)) {
+  if (!grip) return null;
+  const a = asset.aim;
+  if (a !== null && a !== undefined && a !== "" && Number.isFinite(+a)) return normAngle(+a);
+  const f = animations?.[0]?.frames?.[0];
+  return f ? weaponAim(f.rgba, f.w, f.h, grip) : 0;
+}
+
 function exportAsset(asset, options) {
   const exportName = String(options.exportName || "").trim() || asset.name;
   const base = safeFileName(exportName);
@@ -187,8 +199,8 @@ function exportAsset(asset, options) {
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("导出名不合法"), { status: 400 });
   const targets = (options.targets || SPRITE_TARGETS).filter(t => SPRITE_TARGETS.includes(t));
   for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
-  const animations = assetAnimations(asset);
-  const r = buildSpriteExport({ name: asset.name, exportName, animations, pivot: asset.pivot, grip: assetGrip(asset, animations), options: { ...options, targets } });
+  const animations = assetAnimations(asset), grip = assetGrip(asset, animations);
+  const r = buildSpriteExport({ name: asset.name, exportName, animations, pivot: asset.pivot, grip, aim: assetAim(asset, animations, grip), options: { ...options, targets } });
   const written = [];
   for (const f of r.files) {
     const full = path.resolve(outDir, f.path);
@@ -213,7 +225,7 @@ function exportAtlas(assetIds, options) {
   for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
   const items = assets.map(a => {
     const animations = assetAnimations(a), grip = assetGrip(a, animations);
-    return { asset: { id: a.id, name: a.name, pivot: a.pivot, ...(grip ? { grip } : {}) }, animations };
+    return { asset: { id: a.id, name: a.name, pivot: a.pivot, ...(grip ? { grip, aim: assetAim(a, animations, grip) } : {}) }, animations };
   });
   const r = buildAtlasExport({ name, items, options: { ...options, targets } });
   const written = [];
