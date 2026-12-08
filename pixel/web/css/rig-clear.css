@@ -1,0 +1,11 @@
+/* 清除骨骼（web/js/rig-clear.js） */
+.rig-clear-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rig-clear-two > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); }
+.rig-clear-two ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.8; }
+.rig-clear-baked { align-items: flex-start; }
+.rig-clear-baked small { display: block; margin-top: 2px; }
+.rig-restore { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rig-restore.hidden { display: none; }
+.thumb-meta .rig-clear-one { margin-left: auto; }
+.thumb.no-pick { opacity: 0.45; cursor: default; }
+.is-picking .rig-clear-one { visibility: hidden; }

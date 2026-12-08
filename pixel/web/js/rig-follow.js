@@ -3,6 +3,7 @@
  * Nothing unsaved here → the new version is taken at once, as one step of undo, with a message (撤回 takes an AI's change back on the disk too).
  * Something unsaved → a line over the editor: 都要 when both changed different actions, 用我的, 用 AI 的. Nothing of his ever goes without a click,
  * and after 用 AI 的 his own is one Ctrl+Z away. The same line comes when saving meets a newer version on the disk (409, base in rig-routes.mjs).
+ * The skeleton was cleared elsewhere (rig-clear.js): the start page, or, with something unsaved here, the same line: 放回去，留着我的 / 清掉吧.
  * rig.js calls createFollow(R): S.rev = the version on the disk this document belongs to.
  */
 import { h, api, toast } from "./util.js";
@@ -50,12 +51,27 @@ export function createFollow(R) {
         if (busy()) { await new Promise(r => setTimeout(r, 400)); continue; }
         const s = S, list = news.splice(0), last = [...list].reverse().find(c => !c.reset) || {};
         const data = await api(`/api/rig/${s.id}`);
-        if (S !== s || !s.doc || !data.rig || data.rev === s.rev) continue;
+        if (S !== s || !s.doc || data.rev === s.rev) continue;
+        if (!data.rig && !busy()) { gone({ by: last.by || null, text: last.text || "", undo: list.length === 1 ? last.undo : null }); continue; }
         if (busy()) { news.unshift(...list); continue; }   // meanwhile he has begun something
         await decide(data, { by: last.by || null, what: last.what, text: list.filter(c => c.by === "mcp" && c.text).map(c => c.text).join("；"), undo: list.length === 1 ? last.undo : null });
       }
     } catch (err) { console.warn("changes:", err.message); } finally { looking = false; }
   }
+
+  /** there is no skeleton any more */
+  function gone({ by, text, undo }) {
+    if (R.dirty()) { clash = { cleared: true, by, text }; draw(); return; }
+    R.reopen(S.id);
+    if (by === "mcp") said(by, "clear", text, undo); else toast("这个人物的骨骼在另一个窗口里清掉了", "ok");
+  }
+  const goneBar = btn => [h("span", { class: "grow" }, h("b", {}, clash.by === "mcp" ? "AI 把这个人物的骨骼清掉了。" : "这个人物的骨骼在别处清掉了。"), "你这边还有没保存的改动。"),
+    btn("gone-back", "primary", "放回去，留着我的", "骨骼恢复，再保存你的改动", () => end(async () => {
+      const { rev } = await api(`/api/rig-clear/${S.id}/restore`, { method: "POST", body: {} });
+      S.rev = rev;
+      if (await R.save()) toast("骨骼回来了，你的改动也保存了", "ok");
+    })),
+    btn("gone-ok", "", "清掉吧", "你没保存的改动就没有了", () => end(async () => { R.reopen(S.id); }))];
 
   async function decide(data, { by, what, text, undo }) {
     const s = S;
@@ -90,12 +106,15 @@ export function createFollow(R) {
     return { mine: diff(S.doc.anims), theirs: diff(theirs) };
   }
 
+  const button = (act, cls, text, title, onclick) => h("button", { type: "button", class: `btn sm ${cls}`, "data-act": act, title, onclick: async e => { for (const b of e.currentTarget.parentNode.querySelectorAll("button")) b.disabled = true; try { await onclick(); } catch (err) { toast(`没弄成：${err.message}`, "err"); } draw(); } }, text);
+
   function draw() {
     if (!box) return;
     box.classList.toggle("hidden", !clash);
     if (!clash) { box.replaceChildren(); return; }
+    if (clash.cleared) { box.replaceChildren(h("div", { class: "callout warn rig-notice", "data-notice": "gone" }, icon("warn", 15), ...goneBar(button))); return; }
     const ai = clash.by === "mcp", d = sides(), both = d && !d.mine.some(k => d.theirs.includes(k)), names = l => l.map(k => `「${R.actionName(k)}」`).join("");
-    const btn = (act, cls, text, title, onclick) => h("button", { type: "button", class: `btn sm ${cls}`, "data-act": act, title, onclick: async e => { for (const b of e.currentTarget.parentNode.querySelectorAll("button")) b.disabled = true; try { await onclick(); } catch (err) { toast(`没弄成：${err.message}`, "err"); } draw(); } }, text);
+    const btn = button;
     box.replaceChildren(h("div", { class: "callout warn rig-notice", "data-notice": "clash" }, icon("warn", 15),
       h("span", { class: "grow" }, h("b", {}, ai ? "AI 也改了这个人物" : "你在另一个窗口里也改了这个人物"), ai && clash.text ? `：${clash.text}。` : "。",
         both && d.mine.length ? `你改的是${names(d.mine)}，不冲突。` : "你这边还有没保存的改动。"),
@@ -114,6 +133,7 @@ export function createFollow(R) {
   async function refused(r) {
     const s = S, data = await api(`/api/rig/${s.id}`);
     if (S !== s) return;
+    if (!data.rig) { clash = { cleared: true, by: r.by, text: r.text || "" }; draw(); toast("这个人物的骨骼在别处清掉了，先选一下", "err"); return; }
     clash = { data, by: r.by, text: r.by === "mcp" ? r.text || "" : "" };
     draw();
     toast(r.by === "mcp" ? "AI 刚改过这个人物，先选一下用哪边的" : "这个人物在别处改过，先选一下用哪边的", "err");

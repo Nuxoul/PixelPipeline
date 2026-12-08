@@ -62,6 +62,7 @@ import { clipsFor, dropCopies } from "./fx-routes.mjs";
 import { isMotionKey, readMotion } from "./motion-routes.mjs";
 import { motionFrames } from "../shared/motion.js";
 import { noteChange, whoMade } from "./changes.mjs";
+import { during } from "./busy.mjs";
 import { createHash } from "node:crypto";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -674,7 +675,8 @@ function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
   return { poses: poses?.length ? poses : null, fps: num(fps, 1, 60, 8), loop: loop !== false };
 }
 
-async function bake(ctx, id, dir, b) {
+const bake = (ctx, id, dir, b) => during(id, "正在烘动画", () => bakeNow(ctx, id, dir, b));
+async function bakeNow(ctx, id, dir, b) {
   const { store } = ctx, ready = readyToBake(ctx, dir, b), { rigJson, rig, kind, aim } = ready;
   // anchor column: the body centre of the rig standing (the page's rule), the same for every action
   // (still.ax = the rig's anchor column in that picture, so the shift in world pixels is the difference)
@@ -803,7 +805,8 @@ export function orderParts(ctx, id, z, { base } = {}) {
   return revOf(dir);
 }
 /** the forward feet, for somebody else than the page: { foot_front: { rgba, w, h, pivot, own } | null }. null = his own one away, what the program makes of the standing picture is back. → rev */
-export async function setSides(ctx, id, sides, { base } = {}) {
+export const setSides = (ctx, id, sides, o) => during(id, "正在换朝前的脚", () => setSidesNow(ctx, id, sides, o));
+async function setSidesNow(ctx, id, sides, { base } = {}) {
   const dir = ctx.store.assetDir(id), rig = readRig(dir);
   if (!rig) throw fail(400, "还没有骨骼");
   sameAsSeen(id, dir, base);

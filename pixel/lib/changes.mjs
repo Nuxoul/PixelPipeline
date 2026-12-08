@@ -4,7 +4,7 @@
  *   GET /api/changes                 { ok, cursor, changes: [] }   at once: where we are now
  *   GET /api/changes?since=<cursor>  waits until there is something new (at most 25 seconds), → { ok, cursor, changes: [change], reset? }
  *                                    reset: true = the server was started again (or it is too long ago): read everything again
- *   change   { n, at, by: "mcp" | "page", client, id (character, null = not about one), name, what: "rig" | "action" | "effects" | "bake" | "motion" | "effect" | "asset" | "actions" | "cells" (cells: their keys) | "undo",
+ *   change   { n, at, by: "mcp" | "page", client, id (character, null = not about one), name, what: "rig" | "action" | "effects" | "bake" | "motion" | "effect" | "asset" | "actions" | "cells" (cells: their keys) | "undo" | "clear" (no skeleton any more) | "restore",
  *              act, actName, text (中文, what to tell him), rev (the skeleton's, after it), undo (number for POST /api/mcp/undo, null = can't be) }
  *   client   what the page sent as header X-PP-Client when it saved: it knows its own changes by that
  */

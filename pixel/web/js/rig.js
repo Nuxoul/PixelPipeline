@@ -30,6 +30,7 @@ import { KINDS, kindOf, guessKind } from "/shared/bodies.js";
 import { createFx } from "./rig-fx.js";
 import { createMotions, isScript } from "./rig-motions.js";
 import { createFollow } from "./rig-follow.js";
+import { createClear } from "./rig-clear.js";
 import { createFeet } from "./rig-feet.js";
 import { isThing, nearThing, withWeapon } from "/shared/held.js";
 
@@ -144,16 +145,16 @@ async function renderPick(el) {
   const [{ assets }, presets] = await Promise.all([api("/api/assets"), getPresets()]);
   if (my !== token) return;
   const chars = assets.filter(a => a.kind === "character" || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions)));
-  const tags = new Map();
+  const tags = new Map(), grid = h("div", { class: "thumbs" }), pick = CLR.picker(grid, id => { [tags.get(id).className, tags.get(id).textContent] = ["tag blue", "可以做骨骼"]; });
   el.append(
     h("div", { class: "card stack-sm" },
       h("h3", { style: { fontSize: "var(--fs-lg)" } }, "骨骼编辑器"),
       h("div", { class: "muted small" }, "把人物拆成头、身体、胳膊、腿，用关节摆姿势做动画：每一帧都是同一个人，剑夹在身体和手中间，改动作不用再花钱出图。"),
       KINDS.length > 1 ? h("div", { class: "muted small" }, `不是人也行：${KINDS.slice(1).map(k => `${k.name}（${k.about}）`).join("、")}。`) : null),
     h("div", { class: "card" },
-      h("div", { class: "card-head" }, h("h3", {}, "选一个人物"), h("span", { class: "tag blue" }, `${chars.length} 个`)),
+      h("div", { class: "card-head" }, h("h3", {}, "选一个人物"), h("span", { class: "tag blue" }, `${chars.length} 个`), h("span", { class: "grow" }), pick.tools),
       chars.length
-        ? h("div", { class: "thumbs" }, chars.map(a => {
+        ? (grid.append(...chars.map(a => {
             const v = a.versions.find(x => x.v === a.current) || a.versions.at(-1);
             const tag = h("span", { class: "tag" }, "…");
             tags.set(a.id, tag);
@@ -161,18 +162,19 @@ async function renderPick(el) {
               h("div", { class: "pic checker" }, h("img", { src: `/data/library/${a.id}/${v.file}`, class: "px" })),
               h("div", { class: "name", title: a.name }, a.name),
               h("div", { class: "thumb-meta" }, tag));
-          }))
+          })), grid)
         : h("div", { class: "empty-state compact" },
             h("div", { class: "empty-state-ico" }, icon("character", 20)),
             h("div", { class: "empty-state-title" }, "素材库里还没有人物"),
             h("div", { class: "empty-state-desc" }, "先在「人物动画」页上传或生成一张人物定稿。"),
-            h("button", { class: "btn", onclick: () => navigate("#/character") }, "去人物动画页"))));
+            h("button", { class: "btn", onclick: () => navigate("#/character") }, "去人物动画页"))), pick.bar);
   // how far each one is (one after another: every answer reads the weapon pictures too)
   for (const a of chars) {
     const r = await api(`/api/rig/${a.id}`).catch(() => null);
     if (my !== token) return;
     const tag = tags.get(a.id);
     [tag.className, tag.textContent] = !r ? ["tag err", "读不出来"] : r.rig ? (badMatch(r) ? ["tag accent", "部件不像，要重切"] : ["tag ok", "有骨骼"]) : r.stand ? ["tag blue", "可以做骨骼"] : ["tag", "还没有朝右的图"];
+    if (r?.rig) pick.add(a, tag.closest(".thumb"));
   }
 }
 
@@ -275,7 +277,7 @@ async function showNoRig() {
         h("div", { class: "text-2" }, `程序直接把左边这张站立图切成${kind.pieces}${person ? "，再装上关节" : ""}。用的就是图上原来的像素，所以站着的时候和原图一模一样。切得不对的地方，涂几下就能改。`),
         h("div", { class: "rig-kind-pick", "data-guess": g.id, "data-sure": String(g.sure) }, h("b", {}, "体型"), seg.el, h("span", { class: `small ${g.sure || kind.id !== g.id ? "muted" : "warn-text"}` }, why)),
         h("div", {}, h("button", { class: "btn primary lg", "data-act": "slice", onclick: () => sliceFromStand() }, icon("crop", 15), "从站立图切部件（不花钱）")),
-        S.failed ? failedBox() : null,
+        S.failed ? failedBox() : null, S.restore ||= CLR.restoreBox(S.id, S.asset.name),
         person ? otherWays(() => {}) : null))));
 }
 
@@ -431,8 +433,9 @@ function showRejected(r) {
 async function replaceRig(text, path, body, mode = "joints") {
   const s = S, my = token, done = busy(text);
   try {
-    const r = await post(path, s.doc && s.rev ? { ...body, base: s.rev } : body);
+    const r = await post(path, s.doc ? (s.rev ? { ...body, base: s.rev } : body) : { ...body, base: s.data.rev ?? null });   // (none here: one made in another window meanwhile isn't overwritten)
     if (!r.ok) {
+      if (r.changed && !r.raw && !s.doc && S === s) { done(); toast("这个人物在别处刚做了骨骼，换成那一套了", "ok"); reopen(s.id); return false; }
       if (r.raw) s.failed = { error: r.error, raw: r.raw };
       if (S === s && !s.doc) showNoRig();
       toast(`没做成：${r.error}${s.doc ? "（原来的骨骼没动）" : ""}`, "err");
@@ -504,6 +507,7 @@ function openSheetDialog() {
         : h("button", { class: "btn primary", "data-act": "slice", onclick: async () => { if (await sliceFromStand()) m.close(); } }, icon("crop", 14), "从站立图切部件（不花钱）"))),
     S.failed ? failedBox() : null,
     !cut && S.data.rig?.sheet?.report ? h("div", { class: "stack-sm" }, h("b", {}, "现在用的这套部件（AI 部件图切的）"), reportBox(S.data.rig.sheet.report)) : null,
+    CLR.restoreBox(S.id, S.asset.name, { close: () => m.close() }),
     K().id === "human" ? otherWays(() => m.close()) : null));
 }
 
@@ -1251,6 +1255,7 @@ function showEditor() {
       h("span", { class: "grow" }),
       U.state,
       h("button", { class: "btn ghost sm", "data-act": "parts-sheet", title: "从站立图切，或者用 AI 部件图", onclick: openSheetDialog }, icon("image", 13), "换部件…"),
+      h("button", { class: "btn ghost sm danger", "data-act": "clear-rig", title: "把这个人物的骨骼整个清掉，从头再来（能恢复）", onclick: clearClick }, icon("trash", 13), "清除骨骼"),
       h("a", { class: "btn ghost sm", href: `#/character/${S.id}` }, icon("character", 13), "人物动画页"),
       U.saveBtn,
       h("button", { class: "btn primary sm", "data-act": "bake", title: "做成一帧帧的图，放进人物动画页", onclick: openBake }, icon("layers", 13), "烘成动画…")),
@@ -2668,5 +2673,24 @@ const MOT = createMotions({ K, partList, rigNow: rigOut, weaponNow, weaponHidden
 const kindOfAct = act => { const t = S.doc.anims[act]?.template; return t && !isScript(t) ? t : MOT.groupOf(act); };
 const FT = createFeet({ rigNow: () => rigNow(), poseNow: () => poseNow(), framesOf: act => framesOf(act), ownFrames: () => ownFrames(), edit, group, segmented, actBtn, busy, syncs: () => U.syncs, kindOfAct, seen: () => seenList(), setSeen: k => setSeen(k) });
 
+/** 清除骨骼 (rig-clear.js) */
+const CLR = createClear({ reopen });
+/** everything from the server again, whatever is open here of that character → was it */
+function reopen(id) {
+  if (S?.id !== id) return false;
+  const { el } = S;
+  leave();
+  el.replaceChildren();
+  renderRig(el, id, {});
+  return true;
+}
+async function clearClick() {
+  const s = S;
+  if (s.busy || s.saving) return;
+  if (s.live) endLive();
+  setPlaying(false);
+  if ((await CLR.clear([{ id: s.id, name: s.asset.name }], { dirty: dirty(), save, base: () => s.rev }))?.length) reopen(s.id);
+}
+
 /** what others change while it is open here (rig-follow.js) */
-const FOL = createFollow({ dirty, save, ask, redraw: () => changed(), take: takeDisk, animsOf, actionName: k => S.data.actions.find(a => a.id === k)?.name || k, motionsChanged: () => MOT.reread() });
+const FOL = createFollow({ reopen, dirty, save, ask, redraw: () => changed(), take: takeDisk, animsOf, actionName: k => S.data.actions.find(a => a.id === k)?.name || k, motionsChanged: () => MOT.reread() });

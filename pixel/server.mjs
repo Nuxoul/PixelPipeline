@@ -407,6 +407,7 @@ async function handleApi(req, res, url) {
   if (p === "/api/changes" && m === "GET") return (await import("./lib/changes.mjs")).handleChangesApi(req, res, url, ctx);
   if (p.startsWith("/api/mcp/") && await (await import("./lib/mcp-routes.mjs")).handleMcpApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/character/") && await handleCharacterApi(req, res, url, ctx)) return;
+  if (p.startsWith("/api/rig-clear/") && await (await import("./lib/rig-clear.mjs")).handleRigClearApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/rig/") && await (await import("./lib/rig-routes.mjs")).handleRigApi(req, res, url, ctx)) return;
   if (/^\/api\/motions(\/|$)/.test(p) && await (await import("./lib/motion-routes.mjs")).handleMotionApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/fx/") && await (await import("./lib/fx-routes.mjs")).handleFxApi(req, res, url, ctx)) return;

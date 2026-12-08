@@ -33,6 +33,7 @@ import { actionsFor, figureOf, posesFor, drawPoses, editedByHand, changeAction, 
 import { isMotionKey, readMotion, listMotions, saveMotion, motionJob } from "./motion-routes.mjs";
 import { clipsFor, clipPixels } from "./fx-routes.mjs";
 import { noteChange } from "./changes.mjs";
+import { during } from "./busy.mjs";
 import { sheetOf } from "./mcp-draw.mjs";
 
 export const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
@@ -152,7 +153,8 @@ const entry = (ctx, n) => readJson(path.join(undoDir(ctx), String(n), "entry.jso
  * info: { id, name, what, act, actName, text }. make() may give back files: [new files], info: more of it, moves: [{ from, to }]: folders (inside DATA_DIR) it has moved
  * itself (deleted = moved into the trash), and info.vfx: the number of the change in the VFX workbench that belongs to it: both come back together
  */
-export async function undoable(ctx, files, info, make) {
+export const undoable = (ctx, files, info, make) => during(info.id, "AI 正在改这个人物", () => undoableNow(ctx, files, info, make));
+async function undoableNow(ctx, files, info, make) {
   const n = (entries(ctx).at(-1) || 0) + 1, dir = path.join(undoDir(ctx), String(n)), rel = f => path.relative(ctx.DATA_DIR, f).replace(/\\/g, "/");
   fs.mkdirSync(dir, { recursive: true });
   let kept;
@@ -174,7 +176,7 @@ export async function undoable(ctx, files, info, make) {
 /** folders that a taken-back new character leaves empty */
 function bare(ctx, d) { const top = ctx.store.paths.library; while (d.startsWith(top + path.sep)) { try { fs.rmdirSync(d); } catch { return; } d = path.dirname(d); } }
 
-function undo(ctx, b) {
+async function undo(ctx, b) {
   const all = entries(ctx);
   let n = null;
   if (b.undo !== undefined && b.undo !== null) { n = all.find(k => k === Number(b.undo)); if (!n) throw fail(404, "这次改动已经撤回过，或者太久了，撤不了"); } else {
@@ -184,6 +186,7 @@ function undo(ctx, b) {
   }
   const e = entry(ctx, n), dir = path.join(undoDir(ctx), String(n)), at = k => path.join(ctx.DATA_DIR, k.file);
   if (!e) throw fail(500, "撤回用的记录坏了");
+  if (e.cleared || e.restored) await (await import("./mcp-clear.mjs")).undoClear(ctx, e);   // (a skeleton cleared or brought back: rig-clear.mjs)
   const moves = (e.moves || []).map(m => ({ from: path.join(ctx.DATA_DIR, m.from), to: path.join(ctx.DATA_DIR, m.to) }));
   if (moves.some(m => !fs.existsSync(m.to) || fs.existsSync(m.from))) throw fail(409, "后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
   const asLeft = e.files.every(k => sha(at(k)) === k.after), rigFile = e.files.findIndex(k => k.file.endsWith("char/rig/rig.json"));
@@ -411,8 +414,8 @@ export async function handleMcpApi(req, res, url, ctx) {
   const { sendJson } = ctx, what = url.pathname.slice("/api/mcp/".length), m = req.method || "GET";
   try {
     if (!ownOrigin(req)) throw fail(403, "别的网页不能用");
-    // (mcp-make.mjs: new pictures, characters, skeletons; mcp-rest.mjs: the library and everything around it. A route of theirs takes the place of one here)
-    const more = await Promise.all([import("./mcp-make.mjs"), import("./mcp-rest.mjs")]), tables = [...more, { GET, POST }].map(t => (m === "GET" ? t.GET : m === "POST" ? t.POST : null)).filter(Boolean), run = tables.find(t => Object.hasOwn(t, what))?.[what];
+    // (mcp-make.mjs: new pictures, characters, skeletons; mcp-rest.mjs: the library and everything around it; mcp-clear.mjs: a skeleton away and back. A route of theirs takes the place of one here)
+    const more = await Promise.all([import("./mcp-make.mjs"), import("./mcp-rest.mjs"), import("./mcp-clear.mjs")]), tables = [...more, { GET, POST }].map(t => (m === "GET" ? t.GET : m === "POST" ? t.POST : null)).filter(Boolean), run = tables.find(t => Object.hasOwn(t, what))?.[what];
     if (!run) return false;
     if (m === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] || "")) throw fail(415, "要用 JSON");
     const b = m === "POST" ? await ctx.readJsonBody(req, 64 * 1024 * 1024) : null;

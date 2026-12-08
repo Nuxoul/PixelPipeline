@@ -187,6 +187,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       const a = cleanId(act);
       if (!a || !DIRS.has(d) || !v) continue;
       const rel = `char/cell_${a}_${d}.png`;
+      if (v.mode === "rig" && !v.png && !old.cells?.[`${a}|${d}`]) continue;   // cleared with its skeleton since the page read it (rig-clear.mjs)
       const was = v.mode === "rig" ? old.cells?.[`${a}|${d}`] : null, src = was && savedLayers(dir, was);
       // baked again since the page read it: the files are the new ones, so are the sizes, hands and speed
       if ((src || was?.noHands) && !v.png && (Boolean(v.noHands) !== Boolean(was.noHands) || ["frameW", "frameH", "count", "cx", "base"].some(k => v[k] !== was[k]))) v = was;

@@ -13,6 +13,7 @@ import { effectSheet } from "./effect-sheet.mjs";
 import { no, change, q, parsed, one, str, WHO, ACT, obj, READ } from "./common.mjs";
 import { CHARACTER_TOOLS } from "./tools-character.mjs";
 import { REST_TOOLS } from "./tools-rest.mjs";
+import { CLEAR_TOOLS } from "./tools-clear.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -64,7 +65,7 @@ export function createSession() {
   };
   s.vfx = async (where, opts) => { if (!s.vfxUrl && !await s.connect()) throw no(OFF); return ask("vfx", where, opts); };
   /** what the skeleton was like when the AI last looked at it: saving says so, and fails when the user changed it since */
-  s.saw = r => { if (r?.id && r.rev) s.seen.set(r.id, r.rev); return r; };
+  s.saw = r => { if (r?.id && r.rev) s.seen.set(r.id, r.rev); else if (r?.id && r.rev === null) s.seen.delete(r.id); return r; };   // (null: no skeleton any more)
   s.draft = motion => { const id = `draft:${++s.n}`; s.drafts.set(id, motion); if (s.drafts.size > 50) s.drafts.delete(s.drafts.keys().next().value); return id; };
   return s;
 }
@@ -257,5 +258,5 @@ const OWN = [
 ];
 
 /** a tool of the same name in one of the other files takes the place of the one here */
-const MORE = [...CHARACTER_TOOLS, ...REST_TOOLS];
+const MORE = [...CHARACTER_TOOLS, ...CLEAR_TOOLS, ...REST_TOOLS];
 export const TOOLS = [...OWN.filter(t => !MORE.some(m => m.name === t.name)), ...MORE];

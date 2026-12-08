@@ -1,5 +1,5 @@
 /**
- * What all tool files of the MCP server share (tools.mjs, tools-character.mjs, tools-rest.mjs).
+ * What all tool files of the MCP server share (tools.mjs, tools-character.mjs, tools-clear.mjs, tools-rest.mjs).
  *   no(text)             an error the other AI is meant to read
  *   change(s, what, who, body, signal)   a change to a character through /api/mcp/<what>, with what it saw last
  *   str / obj / WHO / ACT / READ         the words of the input schemas
@@ -10,6 +10,7 @@ export const no = message => Object.assign(new Error(message), { expected: true 
 export async function change(s, what, who, body, signal) {
   const { id } = await s.pixel(`/api/mcp/who?${q({ who })}`, { signal }), base = s.seen.get(id);
   try { return s.saw(await s.pixel(`/api/mcp/${what}`, { body: { who: id, ...body, ...(base ? { base } : {}) }, signal })); } catch (err) {
+    if (err.body?.changed && err.body.rev === null) { s.seen.delete(id); throw no("The user has cleared the skeleton of this character since you last looked. Nothing was changed. If he wants a new one: cut_skeleton. To bring the old one back, when he asks for it: clear_skeleton with \"restore\"."); }
     if (err.body?.changed) throw no(`${err.message}. Nothing was changed. The user (or another program) saved this character after you last looked at it: call get_character or look again, check that your change still fits, then repeat it.`);
     throw err;
   }

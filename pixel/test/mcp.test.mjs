@@ -59,7 +59,7 @@ try {
   const versions = []; for (const v of ["2024-11-05", "2025-11-25", "2027-01-01", "1.0", undefined]) versions.push((await c.request("initialize", { protocolVersion: v, capabilities: {}, clientInfo: {} })).result.protocolVersion);
   check(versions.join() === "2024-11-05,2025-11-25,2027-01-01,2025-11-25,2025-11-25", `协议版本跟着客户端（${versions.join("、")}）`);
   const tools = await c.tools(), bytes = JSON.stringify(tools).length;
-  check(tools.length >= 26 && tools.every(t => /^[a-z_]+$/.test(t.name) && t.description.length > 20 && t.inputSchema.type === "object") && bytes < 26500, `${tools.length} 个工具，整张表 ${bytes} 个字符`);
+  check(tools.length >= 26 && tools.every(t => /^[a-z_]+$/.test(t.name) && t.description.length > 20 && t.inputSchema.type === "object") && bytes < 28000, `${tools.length} 个工具，整张表 ${bytes} 个字符`);
   const words = JSON.stringify(tools);
   check(!tools.some(t => /service|key$|config/.test(t.name)) && !/api key|secret/i.test(words) && /no need to ask first/.test(tools.find(t => t.name === "generate_image").description), "没有碰服务和密钥的工具；出图直接能用，不要求先问");
   check((await c.request("ping")).result && (await c.request("resources/list")).result.resources.length === 0 && (await c.request("nope/nope")).error?.code === -32601, "ping、空的资源表、不认识的方法");

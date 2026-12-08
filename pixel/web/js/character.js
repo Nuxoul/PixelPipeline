@@ -346,13 +346,13 @@ function watchOthers() {
       // (its window may be open: the same lists, filled again)
       if (old?.frames && !isRig(old) && !isRig(cell)) { old.frames.splice(0, Infinity, ...cell.frames); old.hands?.splice(0, Infinity, ...(cell.hands || [])); s.cells[k] = Object.assign(old, { ...cell, frames: old.frames, hands: old.hands || cell.hands }); } else s.cells[k] = cell;
     }
-    // (taken back: the cell that was baked is gone)
-    if (c.what === "undo") for (const k of Object.keys(s.cells)) if ((isRig(s.cells[k]) || drawn(k)) && !work.cells?.[k]) delete s.cells[k];
+    // (taken back, or cleared with its skeleton: the cell that was baked is gone)
+    if (["undo", "clear"].includes(c.what)) for (const k of Object.keys(s.cells)) if ((isRig(s.cells[k]) || (c.what === "undo" && drawn(k))) && !work.cells?.[k]) delete s.cells[k];
     if (c.by === "mcp" && c.what === "undo" && c.act && !(work.actions?.length ? work.actions : s.kindActions || C.DEFAULT_ACTIONS).some(x => x.id === c.act) && !Object.keys(s.cells).some(k => k.startsWith(`${c.act}|`))) s.actions = s.actions.filter(x => x.id !== c.act);
     // (when a weapon is seen: this page saves its list of actions by itself)
     if (c.by === "mcp") for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (mine && a.weapon) mine.weapon = a.weapon; }
     drawAll();
-    if (c.by === "mcp" && ["bake", "undo", "actions", "cells"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
+    if (c.by === "mcp" && ["bake", "undo", "actions", "cells", "clear", "restore"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
   });
 }
 
@@ -1369,7 +1369,7 @@ function openRigCell(a, d) {
       }))),
     h("div", { class: "modal-foot" },
       h("button", { class: "btn ghost danger", title: "清空以后，这个动作就能用 AI 重新生成", onclick: () => {
-        if (!confirm(`清空「${a.name}」骨骼做的格子（朝右和朝左）？骨骼编辑器里的动作还在，随时能再烘。`)) return;
+        if (!confirm(`清空「${a.name}」骨骼做的格子（朝右和朝左）？骨骼还在的话，随时能再烘。`)) return;
         for (const k of [key(a.id, "right"), key(a.id, "left")]) if (isRig(S.cells[k])) delete S.cells[k];
         m.close(); drawAll(); scheduleSave();
       } }, "清空这一格"),
