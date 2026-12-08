@@ -262,7 +262,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
       if (lay) for (const k of ["back", "front"]) { fs.writeFileSync(path.join(dir, layers[k]), lay[k]); files.add(layers[k]); }
       const cell = work.cells?.[`${act}|${d}`], fps = num(a.fps, 1, 60, 8);
       // (an effect's hit is so many seconds after its start: at another speed that is another number of frames)
-      const fx = cell?.mode === "rig" && cell.fx && cell.count === count ? cell.fx.map(e => timeFx(e, { v: e.v, name: e.name, loop: e.loop, fps: 1, hitFrame: e.hit === null ? -1 : (e.hit - e.start) / (cell.fps || fps) }, { fps })) : null;
+      const fx = cell?.mode === "rig" && cell.fx && cell.count === count ? cell.fx.map(e => timeFx(e, { played: true, v: e.v, name: e.name, loop: e.loop, fps: 1, hitFrame: e.hit === null ? -1 : (e.hit - e.start) / (cell.fps || fps) }, { fps })) : null;
       anims.push({
         id: `${act}_${d}`, name: `${act}_${d}`,
         action: String(a.actionName || act).slice(0, 40), actionId: act,

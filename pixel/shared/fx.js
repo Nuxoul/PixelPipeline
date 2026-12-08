@@ -11,6 +11,7 @@
  *   fxLength(entries, clips, action)           seconds until the last effect is over
  *   fxSprite / drawFx / fxMatrix / fxBox       drawing one of those cells
  *   fxFrame(cell, clip)                        the four corners of a cell, turned with it, for the handles
+ *   fxSpan(f, clip, action)                    from which frame to which it is there; pullFx(…) one of those ends is dragged: what changes
  *   fxDrag(entry, frame, ddx, ddy)             he drags it on some frame: what to add to dx, dy of the keyframe
  *
  * A clip is one effect as a strip of cells (GET /api/fx/clip): { v, name, fps, count, loop, w, h, marks, hitFrame, travel }.
@@ -18,12 +19,15 @@
  * Points are like hands (hands.js): dx from the middle of the anchor column, dy from the feet line, y down, angle clockwise. They always lie in the
  * middle of a pixel (dx whole, dy = whole − 0.5), and a clip's mark is a whole pixel of the cell. That pixel goes onto that pixel, so there is nothing
  * to round when a picture is mirrored, whatever its size.
+ * Faster, slower, cut, several times: fx-play.js. Everything here takes the clip as it was made and asks fxPlay() itself.
  * The two frame rates have nothing to do with each other: everything goes by time.
  */
 import { posePlacements, renderPose, restInfo, handFor } from "./rig.js";
 import { kindOf } from "./bodies.js";
 import { bodyCenterX } from "./character.js";
 import { normAngle } from "./hands.js";
+import { cleanPlay, fxPlay, speedIn, MIN_SPEED, MAX_SPEED } from "./fx-play.js";
+export * from "./fx-play.js";
 
 export const MAX_FX = 32, MIN_SCALE = 0.25, MAX_SCALE = 8;
 /** nothing starts or changes because of a rounding error in the time (parts of a frame) */
@@ -70,7 +74,7 @@ export function cleanFx(src, { count = 0, parts = null, hands = true } = {}) {
     ids.add(id);
     let at = ["hand", "tip", "body", "ground"].includes(f.at) || (typeof f.at === "string" && f.at.startsWith("part:") && PART.test(f.at.slice(5))) ? f.at : "body";
     if (parts && at.startsWith("part:") && !parts.includes(at.slice(5))) { lost.push({ id, part: at.slice(5) }); at = "body"; }
-    if (at === "tip" && parts && !parts.includes("held")) { lost.push({ id, part: "held" }); at = "hand"; }
+    if (at === "tip" && parts && !HELD.some(h => parts.includes(h))) { lost.push({ id, part: "held" }); at = "hand"; }
     if (at === "hand" && !hands) { lost.push({ id, part: "hand" }); at = mouthIn(parts || []); }
     list.push({
       id, frame: int(f.frame, 0, (count > 0 ? count : 120) - 1, 0), effect: f.effect, at,
@@ -81,6 +85,7 @@ export function cleanFx(src, { count = 0, parts = null, hands = true } = {}) {
       ...(f.flipX === true ? { flipX: true } : {}), ...(f.flipY === true ? { flipY: true } : {}),
       // (not there = the effect itself says what of it is behind him and what in front)
       ...(f.layer === "front" || f.layer === "back" ? { layer: f.layer } : {}),
+      ...cleanPlay(f),
       // (what it was called when he chose it, for the day it can't be found any more)
       ...(typeof f.name === "string" && f.name.trim() ? { name: f.name.trim().slice(0, 80) } : {})
     });
@@ -100,7 +105,9 @@ export function moveFx(list, change, count) {
     if (change.count > 0 && count > 0 && change.count !== count) return Math.min(change.count - 1, Math.round(f * (change.count - 1) / Math.max(1, count - 1)));
     return f;
   };
-  return (list || []).map(f => ({ ...f, frame: to(f.frame) }));
+  // (one that goes round for so many frames: its end goes along like its beginning)
+  const end = e => (change.insert !== undefined ? (change.insert < e ? e + 1 : e) : change.remove !== undefined ? (change.remove < e ? e - 1 : e) : change.count > 0 && count > 0 ? e * change.count / count : e);
+  return (list || []).map(f => { const frame = to(f.frame); return { ...f, frame, ...(f.lasts ? { lasts: Math.max(1, Math.round((end(f.frame + f.lasts) - frame) * 100) / 100) } : {}) }; });
 }
 
 /**
@@ -117,7 +124,7 @@ export function motionFx(list, was, now) {
     const i = Math.max(1, at.findIndex(([a]) => a >= f)), [a, A] = at[i - 1], [b, B] = at[i];
     return b > a ? A + (f - a) * (B - A) / (b - a) : B;
   };
-  return list.map(f => ({ ...f, frame: Math.max(0, Math.min(now.count - 1, Math.round(move(Math.min(f.frame, was.count - 1))))) }));
+  return list.map(f => ({ ...f, frame: Math.max(0, Math.min(now.count - 1, Math.round(move(Math.min(f.frame, was.count - 1))))), ...(f.lasts ? { lasts: Math.max(1, Math.round(f.lasts * now.count / was.count)) } : {}) }));
 }
 
 /**
@@ -133,14 +140,20 @@ export function fxDefaults(rig, item, frame, { armed = false, dying = false } = 
   };
 }
 
+/** the things drawn in his hands: in the near one, in the far one. With both, "tip" is the near one (it strikes first); the far one is part:held */
+const HELD = ["held_front", "held"];
+
 export const mouthOf = rig => mouthIn((rig?.parts || []).map(p => p.id));
 
 /**
- * The end of a long thing drawn in the hand (the part `held`), in its own pixels: the top of a staff or spear, the point of a sword. Magic comes from
+ * The end of a long thing drawn in the hand (the part `held_front` or `held`: `part` says which), in its own pixels: the top of a staff or spear, the point of a sword. Magic comes from
  * there, and not from the other hand, where a weapon of the library would be. null = nothing in the hand, or nothing long (a shield, a book).
  */
 export function tipOf(rig) {
-  const p = (rig?.parts || []).find(q => q.id === "held");
+  for (const id of HELD) { const t = tipOn(rig, (rig?.parts || []).find(q => q.id === id)); if (t) return { ...t, part: id }; }
+  return null;
+}
+function tipOn(rig, p) {
   if (!p?.rgba) return null;
   const pv = p.pivot || { x: p.w / 2, y: p.h / 2 }, px = [];
   for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) if (p.rgba[(y * p.w + x) * 4 + 3] >= 128) px.push([x + 0.5 - pv.x, y + 0.5 - pv.y]);
@@ -158,7 +171,7 @@ export function tipOf(rig) {
 export function handPlace(rig, { armed = false } = {}) {
   if (!kindOf(rig).hands || !rig.grip) return mouthOf(rig);
   const t = armed ? null : tipOf(rig);
-  return t?.staff ? "tip" : t?.middle ? "part:held" : "hand";
+  return t?.staff ? "tip" : t?.middle ? `part:${t.part}` : "hand";
 }
 
 /** → [{ at, name }], in the order to show them */
@@ -193,8 +206,8 @@ function placeIn(rig, S, pose, at, opts) {
     const h = kindOf(rig).hands ? handFor(rig, pose, opts) : null;
     if (h) return { x: S.rest.ax + 0.5 + h.dx, y: S.rest.by + 1 + h.dy, angle: h.angle };
   }
-  const { map } = posePlacements(rig, pose), pl = at.startsWith("part:") ? map.get(at.slice(5)) : null, tip = at === "tip" && map.get("held");
-  if (tip) { const q = tipOf(rig) || { x: tip.part.w / 2, y: tip.part.h / 2 }; return { ...onPart(tip, q.x, q.y), angle: normAngle(tip.angle) }; }
+  const { map } = posePlacements(rig, pose), pl = at.startsWith("part:") ? map.get(at.slice(5)) : null, end = at === "tip" ? tipOf(rig) : null, tip = at === "tip" && (end ? map.get(end.part) : HELD.map(h => map.get(h)).find(Boolean));
+  if (tip) { const q = end || { x: tip.part.w / 2, y: tip.part.h / 2 }; return { ...onPart(tip, q.x, q.y), angle: normAngle(tip.angle) }; }
   if (pl) return { ...onPart(pl, pl.part.w / 2, pl.part.h / 2), angle: normAngle(pl.angle) };
   const was = S.map.get(S.root), now = map.get(S.root);
   if (!was || !now) return { x: S.x + 0.5, y: S.mid + 0.5, angle: 0 };
@@ -232,9 +245,52 @@ export function bakeFx(rig, anim, fxList, clips, { snap, aim, shift = 0 } = {}) 
 
 /** start / hit / late of an entry for this clip and this speed (the effect was changed, the action plays faster: the places stay, the times don't) */
 export function timeFx(e, clip, { fps }) {
-  const ahead = clip && clip.hitFrame >= 0 ? clip.hitFrame / clip.fps * fps : null, want = e.frame - (e.align === "hit" && ahead !== null ? ahead : 0), start = Math.max(0, near(want));
+  const p = clip && fxPlay(clip, e, { fps }), ahead = p && p.hitFrame >= 0 ? p.hitFrame / p.fps * fps : null, want = e.frame - (e.align === "hit" && ahead !== null ? ahead : 0), start = Math.max(0, near(want));
   const hit = ahead === null ? null : near(start + ahead), late = want < 0 && hit !== null ? Math.max(0, Math.floor(hit + EPS) - e.frame) : 0;
-  return { id: e.id, effect: e.effect, v: clip?.v ?? e.v ?? null, name: clip?.name || e.name || "", frame: e.frame, start, hit, late, align: e.align, at: e.at, mark: e.mark, turn: e.turn, follow: e.follow, loop: clip ? Boolean(clip.loop) : Boolean(e.loop), scale: e.scale, sound: e.sound, ...(e.layer ? { layer: e.layer } : {}), points: e.points };
+  return { id: e.id, effect: e.effect, v: clip?.v ?? e.v ?? null, name: clip?.name || e.name || "", frame: e.frame, start, hit, late, align: e.align, at: e.at, mark: e.mark, turn: e.turn, follow: e.follow, loop: p ? Boolean(p.loop) : Boolean(e.loop), scale: e.scale, sound: e.sound, ...(e.layer ? { layer: e.layer } : {}), ...cleanPlay(e), points: e.points };
+}
+
+/** where it is in the action, in frames (parts of one too): { start, end, sec, p = the clip as it is played }. One that goes round ends with the action. f: a keyframe */
+export function fxSpan(f, clip, { fps, count }) {
+  const p = fxPlay(clip, f, { fps }), { start } = timeFx(f, clip, { fps }), end = p.loop ? Math.max(start, count) : p.ends ? start + f.lasts : start + p.count / p.fps * fps;   // (lasts: to the nearest picture, said as he set it)
+  return { start, end, sec: (end - start) / fps, p };
+}
+
+/** the speed at which that end of it ("start", "end") lies on frame x; the nearest one there is */
+function speedFor(f, clip, A, side, x) {
+  let lo = Math.log(MIN_SPEED), hi = Math.log(MAX_SPEED);
+  const at = s => fxSpan({ ...f, speed: Math.exp(s) }, clip, A)[side], later = side === "start";   // (faster: it ends earlier, and starts later when it has to hit)
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (at(m) < x === later) lo = m; else hi = m; }
+  return speedIn(Math.exp((lo + hi) / 2));
+}
+
+/**
+ * He drags one end of its bar to frame x. side: "start" | "end". cut: pictures are cut off there, otherwise it plays faster or slower. → the fields that are different then
+ * (undefined = the field goes away).
+ * Set to hit on its frame, it goes on hitting there: the keyframe stays, faster and slower it gives way on both sides of it, and the picture that hits can't be cut off this way.
+ * Set to start on its frame: the other end stays where it is; the beginning goes from frame to frame.
+ * One that goes round: its end says how long, its beginning when.
+ */
+export function pullFx(f, clip, A, { side, x, cut = false }) {
+  const { start, end, p } = fxSpan(f, clip, A), n = clip.count, a = p.from || 0, long = p.long || n, again = clip.loop ? 1 : f.times || 1, per = p.fps / A.fps, hits = f.align === "hit" && p.hitFrame >= 0, hold = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), one = v => (v === 1 ? undefined : v);
+  if (clip.loop) {
+    if (side === "end") { const l = Math.max(1, Math.round(x - start)), to = start + l; return { lasts: A.loop ? (to >= A.count - 0.01 ? undefined : l) : Math.abs(to - A.count) < 0.51 && Math.abs(x - A.count) < 0.51 ? undefined : l }; }
+    const d = hold(Math.round(x - start), -f.frame, Math.min(A.count - 1 - f.frame, Math.ceil(end) - 1 - Math.floor(start)));
+    return { frame: f.frame + d, ...(f.lasts ? { lasts: Math.max(1, f.lasts - d) } : {}) };
+  }
+  if (side === "end") {
+    if (!cut) return { speed: one(speedFor(f, clip, A, "end", x)) };
+    const l = a + hold(Math.round((x - start) * per / again), hits ? p.hitFrame + 1 : 1, n - a) - 1;
+    return { last: l === n - 1 ? undefined : l };
+  }
+  if (hits && p.hitFrame > 0 && !cut) return { speed: one(speedFor(f, clip, A, "start", Math.max(0, x))) };
+  if (hits && cut) { const h = a + p.hitFrame; return { first: hold(h - Math.round((f.frame - x) * per), 0, h) || undefined }; }
+  if (!cut) {
+    const all = long * again / clip.fps * A.fps, frame = hold(Math.round(x), Math.max(0, Math.ceil(end - all / MIN_SPEED - 0.01)), Math.min(A.count - 1, Math.floor(end - all / MAX_SPEED + 0.01)));
+    return { frame, speed: one(frame === f.frame ? f.speed || 1 : speedIn(all / (end - frame))) };
+  }
+  const frame = hold(Math.round(x), Math.max(0, f.frame - Math.round(a * again / per)), Math.min(A.count - 1, f.frame + Math.floor((long - 1) * again / per + 0.01)));   // (pictures are no whole frames: dragged back, all of them come back)
+  return { frame, first: hold(a + Math.round((frame - f.frame) * per / again), 0, a + long - 1) || undefined };
 }
 
 /** like mirrorFrame in character.js and mirrorHand in hands.js */
@@ -266,15 +322,16 @@ export function layerStrips(back, front, layer) {
  * t: seconds since the action started, running on through the rounds of a looping action. action: { fps, count, loop }.
  * A looping action fires it again every round, so the tail of one can still be there when the next starts; a looping effect is there once.
  */
-export function fxCells(e, clip, t, { fps, count, loop }) {
-  if (!clip || !e.points?.length || !(count > 0)) return [];
+export function fxCells(e, made, t, { fps, count, loop }) {
+  if (!made || !e.points?.length || !(count > 0)) return [];
+  const clip = fxPlay(made, e, { fps });
   const round = count / fps, t0 = e.start / fps, long = clip.count / clip.fps, now = frameAt(t, fps), out = [];
   const point = e.points[e.points.length === 1 ? 0 : loop ? ((now % count) + count) % count : Math.max(0, Math.min(count - 1, now))];
   const add = age => {
     const i = frameAt(age, clip.fps);
     if (i < 0 || (!clip.loop && i >= clip.count)) return;
     const k = i % clip.count, [px, py] = clip.travel?.path[k] || [0, 0], [x, y] = turned((point.flip ? -px : px) * e.scale, py * e.scale, point.angle);
-    out.push({ i: k, dx: point.dx + whole(near(x), e.scale) || 0, dy: point.dy + whole(near(y), e.scale), angle: point.angle, flip: point.flip, scale: e.scale, mark: e.mark, ...(e.layer ? { layer: e.layer } : {}) });
+    out.push({ i: clip.order ? clip.order[k] : k, dx: point.dx + whole(near(x), e.scale) || 0, dy: point.dy + whole(near(y), e.scale), angle: point.angle, flip: point.flip, scale: e.scale, mark: e.mark, ...(e.layer ? { layer: e.layer } : {}) });
   };
   if (clip.loop) { if (loop || now < count) add(t - t0); return out; }
   const last = loop ? Math.max(0, Math.floor((t - t0) / round + EPS / clip.fps)) : 0, first = loop ? Math.max(0, Math.ceil((t - t0 - long) / round - EPS)) : 0;
@@ -288,7 +345,7 @@ const whole = (v, scale) => (Number.isInteger(scale) ? Math.round(v) : Math.sign
 /** seconds until everything is over: one round, or longer when an effect goes on after the action */
 export function fxLength(entries, clips, { fps, count, loop }) {
   let end = count / fps;
-  if (!loop) for (const e of entries || []) { const c = typeof clips === "function" ? clips(e.effect) : clips?.get?.(e.effect); if (c && !c.loop) end = Math.max(end, e.start / fps + c.count / c.fps); }
+  if (!loop) for (const e of entries || []) { const made = typeof clips === "function" ? clips(e.effect) : clips?.get?.(e.effect), c = made && fxPlay(made, e, { fps }); if (c && !c.loop) end = Math.max(end, e.start / fps + c.count / c.fps); }
   return end;
 }
 

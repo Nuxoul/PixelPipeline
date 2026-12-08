@@ -29,7 +29,7 @@ const QUIET_MS = 4000, LOOK_MS = 2500;
 const CODE = {
   servers: [["start.mjs"], ["pixel/server.mjs"], ["pixel/lib", /\.m?js$/], ["pixel/shared", /\.m?js$/], ["vfx/vfx-studio/server.mjs"], ["vfx/vfx-studio/pp-routes.mjs"], ["vfx/vfx-studio/pp-own-page.mjs"], ["vfx/vfx-studio/app/pp/ai-uses.js"], ["vfx/vfx-studio/ai", /\.m?js$/], ["vfx/vfx-studio/sdk", /\.(m?js|json)$/]],
   pixel: [["pixel/web", /\.(js|css|html)$/], ["pixel/shared", /\.js$/]],
-  vfx: [["vfx/vfx-studio/app", /\.(js|css|html)$/], ["vfx/vfx-studio/sdk", /\.js$/], ["pixel/shared/life.js"]]
+  vfx: [["vfx/vfx-studio/app", /\.(js|css|html)$/], ["vfx/vfx-studio/sdk", /\.js$/], ["pixel/shared/life.js"], ["pixel/shared/fx-play.js"]]
 };
 const known = new Map();   // file → { stamp, sum }
 function sumOf(file) {

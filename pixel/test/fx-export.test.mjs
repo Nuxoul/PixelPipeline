@@ -137,6 +137,32 @@ function drawGeneric(json, files, dir, anim, t, W, H, X0, Y0) {
   check(!bad && /frontFlip = \{/.test(lua), `Roblox：翻转的用镜像图，四个角都在对的地方（${bad} 个不对）`);
 }
 
+{
+  // played faster, cut, several times, for so long: every way is an effect of its own, and drawn as the file says it is what the editor shows
+  const P = (key, o) => entry(key, { points: [{ dx: 3, dy: -8.5, angle: 0, flip: false }], ...o }), list = [
+    P("tpl:slash", { id: "p1", frame: 3, align: "hit", speed: 1.5 }), P("tpl:slash", { id: "p2", frame: 0 }), P("tpl:slash", { id: "p3", frame: 1, first: 1, last: 4, times: 3, speed: 0.75 }), P("file:技能/火球.vfx.json", { id: "p4", frame: 1, mark: "hand", speed: 2, first: 2 }), P("file:别的/Slash.vfx.json", { id: "p5", frame: 1, lasts: 2.5, follow: true, points: fxR[2].points }), P("file:别的/Slash.vfx.json", { id: "p6", frame: 0, speed: 2 }), P("tpl:slash", { id: "p7", frame: 2, speed: 1.5 })
+  ], left = list.map(F.mirrorFx), an = [{ name: "go_right", fps: 10, loop: false, frames: frames(15), fx: toFrame(list) }, { name: "go_left", fps: 10, loop: false, frames: frames(20), fx: toFrame(left, FW - 1 - CX) }, { name: "turn_right", fps: 10, loop: true, frames: frames(25), fx: toFrame(list.slice(0, 4)) }], r = buildSpriteExport({ name: "骑士", exportName: "Hero", animations: an, pivot: "bottom", effects, options: {} }), files = byPath(r), json = JSON.parse(r.files.find(f => /^generic\/[^/]+\.json$/.test(f.path) && JSON.parse(f.text).meta?.image).text), W = 150, H = 130, X0 = 60, Y0 = 70;
+  let wrong = 0, shown = 0, n = 0;
+  for (const [anim, l, cx, loop] of [["go_right", list, CX, false], ["go_left", left, FW - 1 - CX, false], ["turn_right", list.slice(0, 4), CX, true]]) for (let t = 0.011; t < 1.6; t += 0.043) {
+    const got = drawGeneric(json, files, "generic", anim, t, W, H, X0, Y0);
+    for (const L of ["back", "front"]) { const want = new Uint8ClampedArray(W * H * 4); for (const e of l) { const x = effects.get(e.effect); for (const cell of F.fxCells(e, x.clip, t, { fps: 10, count: COUNT, loop })) if (x[L]) F.drawFx(want, W, H, x[L], x.clip, cell, { cx: X0 + cx, base: Y0 + BASE }); } n++; if (want.some((v, i) => i % 4 === 3 && v)) shown++; if (Buffer.compare(Buffer.from(got[L]), Buffer.from(want))) wrong++; }
+  }
+  check(!wrong && shown > 60, `通用格式：变快、截过、放几遍的也一个像素不差（${n} 张，${shown} 张上有特效，${wrong} 张不对）`);
+  const used = json.meta.pixelSprite.animations[0].fx.map(f => f.effect), E = id => JSON.parse(files.get(`generic/${json.meta.pixelSprite.effects[id].file}`).text), M = id => E(id).meta.pixelEffect;
+  check(new Set(used).size === 6 && used[0] === used[6] && M(used[0]).fps === 36 && M(used[1]).fps === 24 && M(used[2]).frames === 12 && M(used[2]).fps === 18 && M(used[3]).frames === 6 && M(used[3]).fps === 48 && !M(used[4]).loop && M(used[4]).frames === 6 && M(used[5]).loop && M(used[5]).fps === 48, `设得不一样的是不同的特效，一样的只有一份（${used.join("、")}）`);
+  const rect = id => new Set(E(id).frames.map(f => JSON.stringify(f.frame))).size; check(rect(used[2]) === 4 && rect(used[4]) === 5 && files.get(`generic/fx/${M(used[2]).layers.front}`).width <= 4 * 23, "放几遍：图只有一份，不变大");
+  // the engines
+  const texts = r.files.filter(f => f.kind === "text"), gdText = texts.find(f => f.path.endsWith("_fx.gd")).text, lua = texts.find(f => f.path.endsWith("_frames.lua")).text, prefab = texts.find(f => f.path.endsWith("_body.prefab")).text, bad = [];
+  for (const id of new Set(used)) {
+    const m = M(id), order = E(id).frames.map(f => JSON.stringify(f.frame)), first = order.map(o => order.indexOf(o)), pat = l => l.map(o => l.indexOf(o));
+    const g = new RegExp(`"${id}": \\{.*?\\n\\t\\t.*?"columns": (\\d+), "count": (\\d+), "fps": ([\\d.]+), "loop": (\\w+), "hit": (-?\\d+), "order": \\[([\\d, ]*)\\]`).exec(gdText); if (!g || +g[2] !== m.frames || +g[3] !== m.fps || (g[4] === "true") !== m.loop || +g[5] !== m.hitFrame || !same(g[6] ? pat(g[6].split(", ")) : [...first.keys()], first)) bad.push(`godot ${id}`);
+    const u = new RegExp(`  - id: ${id}\\n    title: .*\\n    front:\\n((?:    - .*\\n)+)(?:    back:.*\\n(?:    - .*\\n)*)    sound: .*\\n    fps: (\\S+)\\n    loop: (\\d)\\n    hit: (\\S+)`).exec(prefab); if (!u || +u[2] !== m.fps || (u[3] === "1") !== m.loop || +u[4] !== m.hitFrame || !same(pat(u[1].trim().split("\n").map(x => x.trim())), first)) bad.push(`unity ${id}`);
+    const l = new RegExp(`\\["${id}"\\] = \\{\\n.*count = (\\d+), fps = ([\\d.]+), loop = (\\w+), hit = (-?\\d+),[\\s\\S]*?front = \\{ (.*) \\},\\n`).exec(lua); if (!l || +l[1] !== m.frames || +l[2] !== m.fps || (l[3] === "true") !== m.loop || +l[4] !== m.hitFrame || !same(pat(l[5].match(/\{ \d+, \d+, \d+ \}/g)), first)) bad.push(`roblox ${id}`);
+  }
+  check(!bad.length && texts.every(f => !/NaN|undefined|\[object/.test(f.text)), `Godot、Unity、Roblox：每个特效的速度、张数、哪一张在什么时候，和通用格式一样（${bad.slice(0, 4)}）`);
+  check(/c % int\(e\.columns\)/.test(gdText) && !/e\.order|"order": \[/.test(byPath(build(true)).get([...byPath(build(true)).keys()].find(p => p.endsWith("_fx.gd"))).text), "Godot：只有放几遍的才多一份顺序，别的脚本和以前一样");
+}
+
 // ─── the engines' files ───
 const ids = r => r.files.map(f => f.path);
 {

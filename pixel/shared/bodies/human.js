@@ -13,7 +13,7 @@ import { kind } from "./kind.js";
 const knee = side => has => (has(`leg_${side}_upper`) ? "膝盖" : "脚踝");
 const AT = {
   neck: "脖子", waist: "腰（全身的根）", shoulder_front: "肩", shoulder_back: "肩", elbow_front: "肘", elbow_back: "肘",
-  hip_front: "胯", hip_back: "胯", knee_front: knee("front"), knee_back: knee("back"), ankle_front: "脚踝", ankle_back: "脚踝", cape: "披风 / 长发挂的地方", held: "手握着的地方"
+  hip_front: "胯", hip_back: "胯", knee_front: knee("front"), knee_back: knee("back"), ankle_front: "脚踝", ankle_back: "脚踝", cape: "披风 / 长发挂的地方", held: "手握着的地方", held_front: "手握着的地方"
 };
 const near = (a, b) => Boolean(a && b) && Math.hypot(a.x - b.x, a.y - b.y) < 0.01;
 
@@ -22,7 +22,7 @@ function follow(frame, had, now, J, theirs) {
   const out = {};
   for (const side of ["front", "back"]) {
     const id = `hand_${side}`, v = human.label[`arm_${side}_lower`];
-    if (!J[id] || near(J[id], J.held) || !now.some((l, i) => l !== had[i] && (l === v || had[i] === v))) continue;
+    if (!J[id] || near(J[id], J.held) || near(J[id], J.held_front) || !now.some((l, i) => l !== had[i] && (l === v || had[i] === v))) continue;
     const before = S.handOf(frame, had, J, side), after = S.handOf(frame, now, J, side);
     if (after && !near(before, after) && (near(J[id], before) || theirs(id))) out[id] = after;
   }

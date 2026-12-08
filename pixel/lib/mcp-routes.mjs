@@ -17,6 +17,7 @@
  * Undo: every change knows its files as they were and what they were like right after it. It is only taken back where nobody changed them since; a skeleton that
  * was changed since gets back just that one action, when at least that is as it was left.
  */
+import { isThing } from "../shared/held.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -82,7 +83,7 @@ function actionView(ctx, ready, a) {
   const hit = isMotionKey(key) ? readMotion(ctx.DATA_DIR, key, ready.kind.id)?.hit || [] : [];
   return {
     id: a.id, name: a.name, motion: key || null, motion_name: motionName(ctx, ready.kind, key), edited_by_user: editedByHand(ready, a.id), frames: p.poses?.length || 0, fps: p.poses ? p.fps : null, loop: p.poses ? p.loop : null, hit,
-    effects: (an?.fx || []).map(f => ({ id: f.id, effect: f.effect, name: one(f.name), frame: f.frame + 1, at: f.at, align: f.align, dx: f.dx, dy: f.dy, angle: f.angle, follow: f.follow, turn: f.turn, scale: f.scale, flip_x: Boolean(f.flipX), flip_y: Boolean(f.flipY), sound: f.sound }))
+    effects: (an?.fx || []).map(f => ({ id: f.id, effect: f.effect, name: one(f.name), frame: f.frame + 1, at: f.at, align: f.align, dx: f.dx, dy: f.dy, angle: f.angle, follow: f.follow, turn: f.turn, scale: f.scale, flip_x: Boolean(f.flipX), flip_y: Boolean(f.flipY), sound: f.sound, speed: Math.round((f.speed || 1) * 1000) / 1000, ...(f.first ? { first_picture: f.first + 1 } : {}), ...(f.last !== undefined ? { last_picture: f.last + 1 } : {}), ...(f.times ? { times: f.times } : {}), ...(f.lasts ? { lasts: f.lasts } : {}) }))
   };
 }
 
@@ -101,7 +102,7 @@ function endOf(p) {
 function hitHints(ready, an, motion) {
   if (motion.kind !== "attack" || ready.kind.id !== "human" || !an.hit?.length) return [];
   const { rig, weapon } = ready, { L, A } = M.motionUnits(rig), by = R.restInfo(rig).by + 1, part = id => rig.parts.find(p => p.id === id), kick = /踢|腿|膝|kick|knee/i.test(`${motion.name} ${motion.id}`), out = [];
-  if (!kick && (weapon || part("held"))) return [];
+  if (!kick && (weapon || rig.parts.some(p => isThing(p.id)))) return [];
   for (const n of an.hit) {
     const pose = an.frames[n - 1];
     if (!pose) continue;
@@ -115,21 +116,28 @@ function hitHints(ready, an, motion) {
 
 // ─── pictures ──────────────────────────────────────────────────────────────────
 
+/** when an effect is over: { ends: frame it is last seen on (may be behind the last one of the action), seconds, hit_cut?: the picture that hits isn't shown } */
+function endOfFx(e, clip, A) {
+  if (!clip) return {};
+  const s = F.fxSpan(e, clip, A);
+  return { ends: Math.max(1, Math.ceil(s.end - 0.01)), seconds: Math.round(s.sec * 100) / 100, ...(clip.hitFrame >= 0 && s.p.hitFrame < 0 ? { hit_cut: true } : {}) };
+}
+
 /** poses of a figure with the effects fx on them → { png, … } */
 export async function picture(ctx, id, ready, { poses, fps, loop, hit = [], fx = [] }) {
   const d = drawPoses(ready, poses);
-  let effects = null, missing = [];
+  let effects = null, missing = [], r2 = new Map();
   if (fx.length) {
     const r = await clipsFor(ctx, ctx.store.assetDir(id), fx.map(f => f.effect), [], { save: false }), entries = F.bakeFx(ready.rig, { fps, loop, frames: poses }, fx, r.clips, { snap: true, aim: ready.aim }), A = { fps, loop, count: poses.length };
     const px = new Map([...r.clips].map(([k, c]) => [k, clipPixels(c)])), box = { x0: 0, y0: 0, x1: 0, y1: 0 };
-    missing = [...r.missing];
+    missing = [...r.missing]; r2 = r.clips;
     const cells = poses.map((_, i) => entries.flatMap(e => { const c = r.clips.get(e.effect); return c ? F.fxCells(e, c, i / fps + 1e-6, A).map(q => [c, q]) : []; }));
     for (const list of cells) for (const [c, q] of list) { const b = F.fxBox(q, c); box.x0 = Math.min(box.x0, b.x0); box.y0 = Math.min(box.y0, b.y0); box.x1 = Math.max(box.x1, b.x1); box.y1 = Math.max(box.y1, b.y1); }
     const lay = L => (dst, w, h, at, i) => { for (const [c, q] of cells[i]) { const s = px.get(c.key)[L]; if (s) F.drawFx(dst, w, h, s, c, q, at); } };
     effects = { box, back: lay("back"), front: lay("front"), entries };
   }
   const s = sheetOf({ ...d, hits: hit, effects });
-  return { png: s.png.toString("base64"), picture: { w: s.w, h: s.h, scale: s.scale, shown: s.shown }, ...(effects ? { effects: effects.entries.map(e => ({ id: e.id, effect: e.effect, name: one(e.name), starts: Math.floor(e.start + 1e-3) + 1, hits: e.hit === null ? null : Math.floor(e.hit + 1e-3) + 1, late: e.late })) } : {}), ...(missing.length ? { missing } : {}) };
+  return { png: s.png.toString("base64"), picture: { w: s.w, h: s.h, scale: s.scale, shown: s.shown }, ...(effects ? { effects: effects.entries.map(e => ({ id: e.id, effect: e.effect, name: one(e.name), starts: Math.floor(e.start + 1e-3) + 1, hits: e.hit === null ? null : Math.floor(e.hit + 1e-3) + 1, late: e.late, ...endOfFx(e, r2.get(e.effect), { fps, count: poses.length }) })) } : {}), ...(missing.length ? { missing } : {}) };
 }
 
 // ─── taking back ───────────────────────────────────────────────────────────────
@@ -343,8 +351,11 @@ export const POST = {
       const frame = f.frame ?? (was ? was.frame + 1 : undefined);
       if (!Number.isInteger(frame) || frame < 1 || frame > N) throw fail(400, `frame 要是 1 到 ${N} 的整数（「${x.name}」有 ${N} 帧）`);
       if (f.at !== undefined && !places.includes(f.at)) throw fail(400, `没有 at「${String(f.at).slice(0, 40)}」。有：${places.join("、")}`);
-      const take = Object.fromEntries(["at", "dx", "dy", "angle", "follow", "turn", "align", "scale", "sound"].filter(k => f[k] !== undefined && f[k] !== null).map(k => [k, f[k]]));
+      const take = Object.fromEntries(["at", "dx", "dy", "angle", "follow", "turn", "align", "scale", "sound", "speed", "times"].filter(k => f[k] !== undefined && f[k] !== null).map(k => [k, f[k]]));
       for (const [k, to] of [["flip_x", "flipX"], ["flip_y", "flipY"]]) if (typeof f[k] === "boolean") take[to] = f[k];
+      // (pictures are counted from 1 here; 0 = this setting goes away)
+      for (const [k, to] of [["first_picture", "first"], ["last_picture", "last"]]) if (Number.isFinite(f[k])) take[to] = f[k] >= 1 ? f[k] - 1 : undefined;
+      if (Number.isFinite(f.lasts)) take.lasts = f.lasts > 0 ? f.lasts : undefined;
       let id = was?.id;
       for (let n = 1; !id; n++) if (!list.some(q => q.id === `fx${n}`) && !old.some(q => q.id === `fx${n}`)) id = `fx${n}`;
       const next = { ...(was || F.fxDefaults(ready.rig, item, 0, { armed: Boolean(ready.weapon), dying })), ...(item ? { effect: item.key, name: item.name } : { effect: key }), ...take, frame: frame - 1, id };

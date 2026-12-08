@@ -25,6 +25,7 @@ let editor = null;   // the skeleton editor's window
 let bar = null;
 let tick = null;     // effect frames since the action began (null = not decided yet)
 let set = -1;        // the frame given to the preview last; another one now = somebody moved it by hand
+let P = null;        // /pp-shared/fx-play.js: how an effect is played on a keyframe (not there: as made)
 let known = null;    // things of the effect that cost time, until it changes
 
 const pathOf = key => (key?.startsWith("file:") ? key.slice(5) : null);
@@ -33,6 +34,7 @@ const active = () => Boolean(on && D && A && H && H.tabs.activePath === pathOf(A
 // @section start | 打开页面时：有没有人叫我们打开哪个特效
 export async function start(hooks) {
   H = hooks;
+  import("/pp-shared/fx-play.js").then(m => { P = m; known = null; }, () => null);
   editor = window.opener;
   listen();
   // (?pp-ai=1: the skeleton editor sends him here to set up the AI, which both workbenches use)
@@ -150,12 +152,28 @@ function timing(rt, file) {
   let round = loops ? action : Math.max(action, from + N);
   // a looping action is always seen whole; one that plays once stands a moment at the end
   round = D.loop ? Math.max(1, Math.ceil(round / action - 0.02)) * action : round + (loops ? Math.round(R.fps * 0.5) : Math.max(0, Math.round(action + R.fps * 0.5) - round));
-  let marks = null;
+  let marks = null, own = null;
+  // faster or slower, only some pictures, several times: counted in pictures of what is played. A step is still 1 / fps of the effect as made
+  if (e && P && Object.keys(P.cleanPlay(e)).length) {
+    let last = N - 1;
+    if (!loops) while (last > first && !some(R.frames[last])) last--;
+    const clip = { fps: R.fps, count: last - first + 1, loop: loops, hitFrame: hit >= 0 ? hit - first : -1, travel: null }, p = P.fxPlay(clip, e, { fps: D.fps });
+    if (p !== clip) {
+      const at = Math.max(0, key - (e.align === "hit" && p.hitFrame >= 0 ? p.hitFrame / p.pace : 0)), long = p.loop ? Math.max(0, action - at) : p.count / p.pace;
+      own = { p, clip, first, at };
+      round = D.loop ? Math.max(1, Math.ceil((p.loop ? action : at + long) / action - 0.02)) * action : Math.round(Math.max(action, at + long) + R.fps * 0.5);
+      try { marks = effectMarks(file, R, compileFile(file, window.__vfxStudio.registry)); } catch (err) { console.warn("[rig-stage]", err); }
+      return (known = { rt, version: rt.version, render: R, entry: D.entry, N, loops, per, from: Math.round(at), round, action, hit: Math.max(0, p.hitFrame) / p.pace, marks, own });
+    }
+  }
   try { marks = effectMarks(file, R, compileFile(file, window.__vfxStudio.registry)); } catch (err) { console.warn("[rig-stage]", err); }
   return (known = { rt, version: rt.version, render: R, entry: D.entry, N, loops, per, from, round, action, hit: hit < 0 ? first : hit, marks });
 }
+/** own: which picture of what is played, null = it isn't there */
+const ownAt = (T, t) => { const { p, at } = T.own, k = Math.floor((t - at) * p.pace + 1e-3); return t < 0 || k < 0 || (p.loop ? !D.loop && t >= T.action : k >= p.count) ? null : k; };
 /** the effect's frame at this moment, null = it isn't there */
-const frameAt = (T, t) => { const i = t - T.from; return i < 0 ? null : T.loops ? (D.loop || t < T.action ? i % T.N : null) : i < T.N ? i : null; };
+const frameAt = (T, t) => {
+  if (T.own) { const k = ownAt(T, t); return k === null ? null : T.own.first + T.own.p.order[k % T.own.p.count]; } const i = t - T.from; return i < 0 ? null : T.loops ? (D.loop || t < T.action ? i % T.N : null) : i < T.N ? i : null; };
 const give = (T, t) => { const i = frameAt(T, t); return (set = i ?? T.N - 1); };   // not there: the last frame is held, so that frame 0 (its sound) comes when it starts
 
 /** main.js' loop: the next frame of the open file, null = as usual */
@@ -170,14 +188,25 @@ export function step(rt, key) {
 export function rewind(rt) {
   if (!rt?.render || !active()) return false;
   const T = timing(rt, H.tabs.activeTab.store.file);
+  if (T.own) { tick = -1; rt.frame = give(T, 0); return true; }   // (the first step is the beginning, with its sound)
   tick = 0;
   rt.frame = give(T, 0);
   return frameAt(T, 0) !== 0;
 }
+/** main.js' loop, after a step: the sound that begins now [left, right], [] = none now, null = as usual */
+export function sound(rt, key) {
+  if (key !== "__file_stage__" || !active() || !rt.baked) return null;
+  const T = timing(rt, H.tabs.activeTab.store.file);
+  if (!T.own) return null;
+  const { p, clip, first } = T.own, k = ownAt(T, tick), was = tick ? ownAt(T, tick - 1) : null;
+  if (k === null || (was !== null && Math.floor(k / p.count) === Math.floor(was / p.count))) return [];
+  T.heard ??= (() => { const n = rt.baked.sampleRate || 44100, from = Math.round(first / clip.fps * n); return P.fxSound([rt.baked.wetL, rt.baked.wetR].map(c => c.subarray(from)), n, clip, D.entry, { fps: D.fps }); })();
+  return T.heard;
+}
 /** somebody else set the frame (the curve editor), or nothing was shown yet: then the moment it hits */
 function follow(T, rt) {
-  if (tick === null || tick >= T.round) { tick = Math.min(T.round - 1, Math.max(0, T.from + T.hit)); rt.frame = give(T, tick); }
-  else if (rt.frame !== set) { tick = Math.max(0, Math.min(T.round - 1, T.from + rt.frame)); set = rt.frame; }
+  if (tick === null || tick >= T.round) { tick = Math.min(T.round - 1, Math.max(0, Math.ceil(T.from + T.hit))); rt.frame = give(T, tick); }
+  else if (rt.frame !== set) { tick = Math.max(0, Math.min(T.round - 1, T.own ? Math.ceil(T.own.at + Math.max(0, T.own.p.order.indexOf(rt.frame - T.own.first)) / T.own.p.pace) : T.from + rt.frame)); set = rt.frame; }
 }
 
 // @section draw | 画一帧：身后的特效、人物、身前的特效
@@ -189,7 +218,7 @@ export function drawRigStage(ctx, cw, ch, { file, rt, nowSec }) {
   if (!active()) return false;
   const T = timing(rt, file), R = rt.render;
   follow(T, rt);
-  const i = frameAt(T, tick), k = Math.floor(tick / T.per + 1e-6), pose = D.loop ? k % D.count : Math.min(D.count - 1, k);
+  const at0 = Math.max(0, tick), i = frameAt(T, at0), k = Math.floor(at0 / T.per + 1e-6), pose = D.loop ? k % D.count : Math.min(D.count - 1, k);
   const zoom = Math.max(1, Math.min(3, file.stage?.zoom ?? 2)) * (cw / 320), e = D.entry, s = e?.scale || 1, u = zoom / s;   // u = one pixel of the character
   const mark = T.marks?.[e?.mark || "body"] || { x: R.width * 0.42, y: R.height * 0.6 };
   const points = e?.points?.length ? e.points : [{ dx: 0, dy: -Math.round((D.height || 54) / 2) - 0.5, angle: 0 }], at = points.length > 1 ? points[pose] : points[0], home = points.length > 1 ? points[e.frame] : points[0];

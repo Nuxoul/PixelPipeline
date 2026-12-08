@@ -51,6 +51,7 @@ import { generateImages } from "./ai.mjs";
 import { readPicture, readableRaw } from "./pictures.mjs";
 import * as R from "../shared/rig.js";
 import { missing, withSides } from "../shared/feet.js";
+import { withWeapon, isThing } from "../shared/held.js";
 import * as P from "../shared/parts.js";
 import { kindOf, isKind, guessKind } from "../shared/bodies.js";
 import * as C from "../shared/character.js";
@@ -597,7 +598,8 @@ function readyToBake(ctx, dir, b = {}) {
     // the one saved in the rig may have been deleted from the library since: bake as without a weapon
     else if (b.weapon !== undefined) throw fail(400, "找不到这把武器");
   }
-  return { rigJson, rig, kind, weapon, aim: weapon ? weapon.aim : -45 };
+  // (with a weapon of the library the one drawn in that hand is put away, as on the page)
+  return { rigJson, rig: withWeapon(rig, weapon), kind, weapon, aim: weapon ? weapon.aim : -45 };
 }
 
 /** what a character can do, as the pages show it: [{ id, name, template }] */
@@ -660,8 +662,8 @@ function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
   if (script) {
     try { const t = motionFrames(rig, script, { weapon: weapon || undefined }); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
   }
-  // an action nobody changed by hand, saved before the feet could point forward: the template as it is now, when it has the same frames
-  if (poses && an.own === false && TEMPLATES.has(tpl) && (an.v || 1) < kind.templateVersion && rig.parts.some(p => p.side)) {
+  // an action nobody changed by hand follows its template, as on the page: it may have been saved by an older version, or with another weapon (when it has the same frames)
+  if (poses && an.own === false && TEMPLATES.has(tpl) && kind.id === "human" && (rig.parts.some(p => p.side) || rigJson.parts.some(p => isThing(p.id)))) {
     try { const t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); if (t.frames.length === poses.length) poses = t.frames; } catch (err) { console.error(err); }
   }
   if (!poses && tpl && TEMPLATES.has(tpl)) {

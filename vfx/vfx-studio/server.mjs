@@ -710,7 +710,7 @@ export function createStudioServer() {
       if (reqPath === "/api/pp/info") return sendJson(res, 200, { ok: true, app: "pixelpipeline", life: ppLife.info() });
       if (reqPath === "/api/pp/restart") return ppLife.restart(req, res);
       if (reqPath === "/api/pp/page-settings") return void import("../../pixel/lib/page-settings.mjs").then(m => m.handlePageSettings(req, res, path.join(PROJECTS_DIR, ".page-settings.json"), urlObj.searchParams.has("take"))).catch(err => sendJson(res, 500, { ok: false, error: err.message }));
-      const shared = /^\/pp-shared\/(life\.js|first\.js|take\.html|icon-vfx\.png)$/.exec(reqPath), sharedFile = shared && path.resolve(DIR, "../../pixel/shared", shared[1]);
+      const shared = /^\/pp-shared\/(life\.js|fx-play\.js|first\.js|take\.html|icon-vfx\.png)$/.exec(reqPath), sharedFile = shared && path.resolve(DIR, "../../pixel/shared", shared[1]);
       if (shared && fs.existsSync(sharedFile)) { res.writeHead(200, { "Content-Type": MIME[path.extname(sharedFile)] || "application/octet-stream", "Cache-Control": "no-store" }); return void fs.createReadStream(sharedFile).pipe(res); }
     }
     if (reqPath.startsWith("/api/")) {

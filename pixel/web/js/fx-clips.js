@@ -222,11 +222,23 @@ export function loadSound(key) {
   if (!sounds.has(id)) sounds.set(id, fetch(`/api/fx/sound?key=${encodeURIComponent(key)}&v=${encodeURIComponent(clip.v)}&id=${encodeURIComponent(asset)}`).then(r => (r.ok ? r.arrayBuffer() : null)).then(b => (b ? audio.decodeAudioData(b) : null)).catch(() => null));
   return sounds.get(id);
 }
-/** plays the sound of an effect now (an effect without one: nothing) */
-export async function playSound(key) {
+const shaped = new Map();   // key|v|how it is played → AudioBuffer
+/** plays the sound of an effect now (an effect without one: nothing). f: the entry that says how it is played, action { fps } */
+export async function playSound(key, f = {}, action = { fps: 10 }) {
   try {
-    const buffer = await loadSound(key);
-    if (!buffer) return;
+    let buffer = await loadSound(key);
+    const clip = clips.get(key)?.clip;
+    if (!buffer || !clip) return;
+    if (FX.fxPlay(clip, f, action) !== clip) {
+      const id = JSON.stringify([key, clip.v, FX.cleanPlay(f), f.lasts ? action.fps : 0]);
+      if (!shaped.has(id)) {
+        const ch = FX.fxSound(Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)), buffer.sampleRate, clip, f, action), own = audio.createBuffer(ch.length, ch[0].length, buffer.sampleRate);
+        ch.forEach((c, i) => own.copyToChannel(c, i));
+        if (shaped.size > 30) shaped.delete(shaped.keys().next().value);
+        shaped.set(id, own);
+      }
+      buffer = shaped.get(id);
+    }
     if (audio.state === "suspended") await audio.resume();
     const src = audio.createBufferSource();
     src.buffer = buffer;

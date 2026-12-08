@@ -1153,7 +1153,8 @@ function loop(now) {
         rt.acc %= step;
         const nextF = ppRigStage.step(rt, key) ?? (rt.frame + 1) % rt.render.frameCount; // PixelPipeline: in step with the character's action
         rt.frame = nextF;
-        if (key === "__file_stage__" && nextF === 0 && rt.baked && tabs.activeTab?.store.file.pipeline === "pixel") {
+        const own = ppRigStage.sound(rt, key); // PixelPipeline: played faster, cut or several times on that keyframe: its sound too (null = as usual)
+        if (own) { if (own.length) playStereoBuffer(own[0], own[1] || own[0]); } else if (key === "__file_stage__" && nextF === 0 && rt.baked && tabs.activeTab?.store.file.pipeline === "pixel") {
           playStereoBuffer(rt.baked.wetL, rt.baked.wetR);
         }
       }

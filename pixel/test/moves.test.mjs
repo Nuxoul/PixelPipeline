@@ -15,6 +15,7 @@ const at = (rig, p) => posePlacements(rig, p).map;
 const V2_SUM = 2422051507;   // the same number came out of animationFor in the rig.js of version 2 (12-08, before the change)
 const V3_SUM = 4018681133;   // … of version 3 (a4ee0fa)
 const V4_SUM = 1428661632;   // … of version 4 (live on 12-08 before the feet pointed forward), with feet
+const V5_SUM = 1134450766;   // … of version 5 (the feet, before the drawn blades)
 const ACTS = ["walk", "idle", "swing", "death"];
 const plain = { lower: "none", hat: null, holds: null, shield: false, cape: false, kind: "person", turn: 0.9, back: null, blade: false };
 const person = (seed, H, head, more) => { const g = castFigure(seed, { ...plain, H, head, ...more }); return { name: `头占 ${Math.round(head * 100)}%、高 ${H}`, rig: { ...rigFromLabels(g.f, g.main, g.J).rig, slice: true } }; };
@@ -35,8 +36,12 @@ const legOf = rig => { const m = at(rig, {}), by = restInfo(rig).by + 1; return 
   const feet = { ...rig, parts: [...rig.parts.filter(p => !/^leg_.*_lower$/.test(p.id)), ...["front", "back"].flatMap((s, i) => [part(`leg_${s}_lower`, 8, 10, [4.5, 1.5], `leg_${s}_upper`, [[3.5, 5.5][i], 12.5], 4 - i), part(`foot_${s}`, 11, 5, [4.5, 1.5], `leg_${s}_lower`, [4.5, 8.5], 3.9 - i)])] };
   const numbers = v => ACTS.flatMap(k => [undefined, { aim: -45, reach: 30 }].map(weapon => oldAnimationFor(rig, k, { weapon, v }))), sum = v => hash([...JSON.stringify(numbers(v), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
   check(sum(2) === V2_SUM, `第 2 版模板的数字没变（${sum(2)}）`);
-  check(TEMPLATE_VERSION === 5 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
+  check(TEMPLATE_VERSION === 6 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
   const sum4 = hash([...JSON.stringify(ACTS.flatMap(k => [undefined, { aim: -45, reach: 20 }].map(weapon => oldAnimationFor(feet, k, { weapon, v: 4 }))), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
+  // … and with a sword in the near hand and a foot that has a second picture
+  const sword = { ...feet, parts: [...feet.parts.map(p => (p.id === "foot_front" ? { ...p, side: { rgba: new Uint8ClampedArray(15 * 5 * 4).fill(200), w: 15, h: 5, pivot: { ...p.pivot } } } : p)), part("held", 24, 4, [3.5, 1.5], "arm_front_lower", [3.5, 9.5], 8.4)] };
+  const sum5 = hash([...JSON.stringify(ACTS.map(k => oldAnimationFor(sword, k, { v: 5 })), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
+  check(sum5 === V5_SUM, `第 5 版的数字没变（${sum5}）`);
   check(Boolean(legAngles(feet)) && sum4 === V4_SUM, `第 4 版的数字没变（${sum4}）`);
   check(ACTS.every(k => JSON.stringify(oldAnimationFor(rig, k, { v: 3 })) === JSON.stringify(animationFor(rig, k))), "没有单独的脚的骨骼：动作还是第 3 版的");
   // (a small figure with empty hands breathes as before)
@@ -182,6 +187,48 @@ for (const head of [0.45, 0.3]) {
   check(!bad.under.length, `脚尖脚跟都不陷进地里${say(bad.under)}`);
   check(!bad.slide.length, `踩着换图的时候脚踝不动${say(bad.slide)}`);
   check(!bad.step.length, `步子和原来一样长，两只脚都不滑${say(bad.step)}`);
+}
+
+// ─── a blade drawn in the hand ───
+{
+  /** a sword that goes off at a slant from the fist, long × thick, with `grip` pixels behind it */
+  const blade = (long, dir, grip, thick) => { const c = Math.cos(dir * Math.PI / 180), n = Math.sin(dir * Math.PI / 180), R = long + grip + 3, all = []; for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) { const u = x * c + y * n, v = Math.abs(y * c - x * n); if (u >= -grip && u <= long && v <= thick) all.push([x, y]); } const x0 = Math.min(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), w = Math.max(...all.map(p => p[0])) - x0 + 1, h = Math.max(...all.map(p => p[1])) - y0 + 1, rgba = new Uint8ClampedArray(w * h * 4); for (const [x, y] of all) rgba.set([210, 220, 235, 255], ((y - y0) * w + x - x0) * 4); return { rgba, w, h, pivot: { x: 0.5 - x0, y: 0.5 - y0 } }; };
+  const give = (rig, id, side, b) => { const arm = rig.parts.find(p => p.id === `arm_${side}_lower`), g = rig.grip?.part === arm.id ? rig.grip : { x: arm.pivot.x, y: arm.h - 2.5 }; return { ...rig, parts: [...rig.parts, { id, ...b, parent: arm.id, at: { x: Math.floor(g.x) + 0.5, y: Math.floor(g.y) + 0.5 }, z: side === "front" ? 8.4 : 1.5 }] }; };
+  const bad = { under: [], hand: [], knee: [], blow: [], twice: [], lie: [], walk: [] }; let n = 0, done = 0;
+  for (let i = 1; i <= 20; i++) {
+    const { rig } = ofCut(`人 ${i}`, castFigure(i, { holds: null, shield: false, farArm: true, lower: "none" }).f), H = rig.height, has = id => rig.parts.some(p => p.id === id);
+    if (!legAngles(rig) || !has("arm_front_lower") || !has("arm_back_lower")) continue;
+    const long = b => blade(Math.round(b * H), 24, Math.round(0.4 * b * H), Math.max(0.6, 0.015 * H)), one = give(rig, "held", "front", long(0.42)), two = give(give(rig, "held", "back", long(0.26)), "held_front", "front", long(0.22)), by = restInfo(rig).by;
+    n++;
+    for (const [name, r, ids] of [[`${i} 近侧`, one, ["held"]], [`${i} 两把`, two, ["held", "held_front"]]]) {
+      if (restInfo(r).by !== by) continue;   // (the made-up sword would stick in the ground as he stands: nobody is drawn like that)
+      done++;
+      const tip = (p, id) => { const m = at(r, p).get(id), q = m.part; let far = 0, best = null; for (let y = 0; y < q.h; y++) for (let x = 0; x < q.w; x++) if (q.rgba[(y * q.w + x) * 4 + 3] >= 128) { const d = Math.hypot(x + 0.5 - q.pivot.x, y + 0.5 - q.pivot.y); if (d > far) { far = d; best = [x + 0.5 - q.pivot.x, y + 0.5 - q.pivot.y]; } } const a = m.angle * Math.PI / 180; return { x: m.P.x + best[0] * Math.cos(a) - best[1] * Math.sin(a), y: m.P.y + best[0] * Math.sin(a) + best[1] * Math.cos(a), fist: m.P }; };
+      for (const id of ACTS) {
+        const f = animationFor(r, id).frames;
+        f.forEach((p, k) => {
+          const m = at(r, p), a = legAngles(r, p);
+          if (Math.max(...[...m.values()].filter(v => v.spr.w).map(v => v.y + v.spr.h - 1)) > by) bad.under.push(`${name} ${id} ${k + 1}`);
+          if (Math.min(a.front.knee, a.back.knee) < -3) bad.knee.push(`${name} ${id} ${k + 1}`);
+          for (const h of ids) if (id !== "death") { const q = m.get(h), arm = m.get(q.part.parent), w = arm.angle * Math.PI / 180, x = q.part.at.x - arm.part.pivot.x, y = q.part.at.y - arm.part.pivot.y; if (Math.hypot(arm.P.x + x * Math.cos(w) - y * Math.sin(w) - q.P.x, arm.P.y + x * Math.sin(w) + y * Math.cos(w) - q.P.y) > 1.5) bad.hand.push(`${name} ${id} ${k + 1}`); }
+        });
+        if (id === "walk" && ids.some(h => new Set(f.map(p => Math.round(at(r, p).get(h).angle))).size !== 1)) bad.walk.push(name);
+        if (id === "swing") {
+          const main = ids.at(-1), t = f.map(p => tip(p, main)), body = Math.max(...["torso", "head"].map(v => { const m = at(r, f[6]).get(v); return m.x + m.spr.w; }));
+          if (!(Math.min(t[2].y, t[3].y) < t[2].fist.y && t[6].x > body && t[6].y > t[6].fist.y && t[6].x > Math.max(t[0].x, t[3].x))) bad.blow.push(name);
+          if (ids.length > 1) { const s = f.map(p => tip(p, "held")); if (!(s[7].y > s[5].y + 0.1 * H && s[7].x > s[0].fist.x)) bad.twice.push(name); }
+        }
+        if (id === "death") { const m = at(r, f.at(-1)), feet = Math.max(...["foot_front", "foot_back"].map(v => m.get(v).x + m.get(v).spr.w)); for (const h of ids) { const q = m.get(h); if (by - (q.y + q.spr.h - 1) > 1 || q.spr.h > 0.25 * q.spr.w + 4 || (h === ids.at(-1) && q.x < feet - 0.1 * H)) bad.lie.push(`${name} ${h}`); } }
+      }
+    }
+  }
+  const say = l => (l.length ? `：${l.length} 处，${l.slice(0, 4).join("；")}` : "");
+  check(n >= 12 && done >= 1.5 * n && !bad.under.length, `${n} 个人，近侧手一把刀、两手各一把：刀一帧都不进地里${say(bad.under)}`);
+  check(!bad.hand.length && !bad.walk.length, `刀一直在手里，走路时方向不变${say([...bad.hand, ...bad.walk])}`);
+  check(!bad.knee.length, `膝盖不往后弯${say(bad.knee)}`);
+  check(!bad.blow.length, `攻击是真的砍：先举起来，第 7 帧刀尖砍到身体前面${say(bad.blow)}`);
+  check(!bad.twice.length, `两把刀：远侧的晚一拍也砍下去${say(bad.twice)}`);
+  check(!bad.lie.length, `死了刀平躺在地上，不压在腿上${say(bad.lie)}`);
 }
 
 console.log(fails ? `${fails} 项没过` : `全部通过（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`);

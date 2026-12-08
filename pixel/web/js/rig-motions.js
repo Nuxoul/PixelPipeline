@@ -5,6 +5,7 @@
  * rig.js calls createMotions(R) and asks frames() whenever an action follows a script: every script that is used is here before the document is made (ready()).
  * The cards are drawn in a worker (rig-motions-worker.js), only the ones that are seen.
  */
+import { isThing } from "/shared/held.js";
 import { h, api, toast, modal } from "./util.js";
 import { icon } from "./icons.js";
 import { motionFrames } from "/shared/motion.js";
@@ -141,7 +142,7 @@ export function createMotions(R) {
 
   // ─── the window ──────────────────────────────────────────────────────────────
 
-  const holds = () => Boolean(R.weaponNow()) || R.partList().some(p => p.id === "held");
+  const holds = () => Boolean(R.weaponNow()) || R.partList().some(p => isThing(p.id));
   const misfit = i => (i.needs === "weapon" && !holds() ? "要拿武器才像" : i.needs === "bare" && holds() ? "空手的动作" : "");
   /** he takes it all the same: what becomes of the weapon */
   const aboutWeapon = i => (!misfit(i) ? "" : i.needs === "weapon" ? `这是拿武器的动作，现在空着手。右边「武器」里可以选一把。` : R.weaponNow() ? `这是空手的动作，「${R.weaponNow().name}」还在手里跟着动。不要它就在右边「武器」里选「空手」。` : "这是空手的动作，手里画着的东西会跟着手动。");

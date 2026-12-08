@@ -22,7 +22,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), human = KINDS[0]
 // ── the list ──
 check(human.id === "human" && new Set(KINDS.map(k => k.id)).size === KINDS.length && KINDS.every(k => isKind(k.id) && kindOf({ body: k.id }) === k), `${KINDS.length} 种体型：${KINDS.map(k => k.name).join("、")}，人在第一个`);
 check([undefined, null, {}, { body: null }, { body: "robot" }, { body: "toString" }].every(r => kindOf(r) === human && bodyTypeOf(r) === "human") && !isKind("toString") && !isKind(undefined), "没写、不认识的体型都当人");
-check(same(human.parts, S.SLICE_PARTS) && same(human.joints.map(({ id, name, part }) => ({ id, name, part })), S.SLICE_JOINTS) && same(HUMAN.parts, S.SLICE_PARTS.slice(0, 13).map(p => p.id)) && S.SLICE_PARTS.slice(13).map(p => p.id).join() === "foot_back,foot_front", "人的部件和关节还是原来那张表，后面加了两只脚（小模型不认脚）");
+check(same(human.parts, S.SLICE_PARTS) && same(human.joints.map(({ id, name, part }) => ({ id, name, part })), S.SLICE_JOINTS) && same(HUMAN.parts, S.SLICE_PARTS.slice(0, 13).map(p => p.id)) && S.SLICE_PARTS.slice(13).map(p => p.id).join() === "foot_back,foot_front,held_front", "人的部件和关节还是原来那张表，后面加了两只脚（小模型不认脚）");
 
 // ── the human, seen through its module: the same as without it ──
 await human.ready();

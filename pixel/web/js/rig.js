@@ -31,6 +31,7 @@ import { createFx } from "./rig-fx.js";
 import { createMotions, isScript } from "./rig-motions.js";
 import { createFollow } from "./rig-follow.js";
 import { createFeet } from "./rig-feet.js";
+import { isThing, nearThing, withWeapon } from "/shared/held.js";
 
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -47,7 +48,8 @@ const clone = v => JSON.parse(JSON.stringify(v));
 const K = () => kindOf(S.doc || S.data.rig);
 /** the joint a part turns around (the grip is the hand) */
 const jointOf = id => (id === "grip" ? K().gripJoint : K().jointOf[id]);
-const partName = id => (id === "weapon" ? "武器" : id === "grip" ? "握点" : K().info.get(id)?.name || PART_SPEC[id]?.name || id);
+/** (two things in his hands: which one is said) */
+const partName = id => (id === "weapon" ? "武器" : id === "grip" ? "握点" : id === "held" && S?.rig?.parts.some(p => p.id === "held_front") ? "远侧手里的东西" : K().info.get(id)?.name || PART_SPEC[id]?.name || id);
 const jointName = id => { const at = K().joints.find(j => j.part === id)?.at || "关节"; return typeof at === "function" ? at(q => partList().some(p => p.id === q)) : at; };
 const round = (v, k = 1) => Math.round(v * k) / k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -540,7 +542,7 @@ async function loadDoc() {
   // a fresh skeleton starts with the weapon previewed on the character page
   const known = localStorage.getItem(WEAPON_LS);
   // (not when he holds something in the picture already)
-  if (kind.hands && !doc.weapon && !rig.parts.some(p => p.id === "held") && !Object.keys(rig.anims || {}).length && s.data.weapons.some(w => w.id === known)) doc.weapon = known;
+  if (kind.hands && !doc.weapon && !rig.parts.some(p => isThing(p.id)) && !Object.keys(rig.anims || {}).length && s.data.weapons.some(w => w.id === known)) doc.weapon = known;
   Object.assign(s, {
     doc, undo: [], redo: [], live: null, cuts: new Map(), found: null, lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, broken: new Map(), pictures: new Map(), derived: new Map(), base: rig,
     mode: s.keep?.mode || "pose", act: s.keep?.act && s.data.actions.some(a => a.id === s.keep.act) ? s.keep.act : s.data.actions[0]?.id,
@@ -571,7 +573,8 @@ async function loadDoc() {
  * A template's animation. One that fails on this figure (it should not) gives the standing figure instead: he can go on working,
  * and a line over the editor says which actions are affected.
  */
-function animFor(rig, template, opts) {
+function animFor(all, template, opts) {
+  const rig = withWeapon(all, opts?.weapon);
   try {
     const t = isScript(template) ? MOT.frames(rig, template, opts) : K().animationFor(rig, template, opts);
     if (t && S.broken.delete(template)) queueMicrotask(syncNews);
@@ -729,7 +732,7 @@ function jointPoint(id) {
 function restDiff() {
   const rig = rigNow();
   if (S.diff?.rev === S.rigRev) return S.diff.n;
-  const rest = restNow(), f = S.stand, r = R.renderPose(rig, {}, { canvas: { x0: 0, y0: 0, w: f.w, h: f.h, ax: rest.ax, by: rest.by } }).all.rgba, b = rest.box;
+  const rest = S.rest, f = S.stand, r = R.renderPose(rig, {}, { canvas: { x0: 0, y0: 0, w: f.w, h: f.h, ax: rest.ax, by: rest.by } }).all.rgba, b = rest.box;
   let n = b.x0 < 0 || b.y0 < 0 || b.x1 > f.w || b.y1 > f.h ? 1 : 0;
   for (let i = 0; i < r.length; i += 4) {
     const on = r[i + 3] >= 128;
@@ -763,7 +766,14 @@ function rigNow() {
   }
   return S.rig;
 }
-const restNow = () => { rigNow(); return S.rest; };
+/** the figure as it is shown and baked: with a weapon of the library the one drawn in that hand is put away (shared/held.js). 调关节: all parts, as they were cut */
+function rigOut() {
+  const all = rigNow(), w = S.mode === "joints" ? null : weaponNow();
+  if (!w || !nearThing(all)) return all;
+  if (S.out?.of !== all) { const rig = withWeapon(all, w); S.out = { of: all, rig, rest: R.restInfo(rig) }; }
+  return S.out.rig;
+}
+const restNow = () => (rigOut() === S.rig ? S.rest : S.out.rest);
 
 async function loadWeapon(id) {
   const s = S;
@@ -984,10 +994,10 @@ async function staleCells(work) {
   return out;
 }
 /** the server's anchor: the body centre of the skeleton standing, so many columns right of the rig's own */
-function bakeShift() { const still = R.renderPose(rigNow(), {}, { margin: 0 }).all; return C.bodyCenterX(still.rgba, still.w, still.h) - still.ax; }
+function bakeShift() { const still = R.renderPose(rigOut(), {}, { margin: 0 }).all; return C.bodyCenterX(still.rgba, still.w, still.h) - still.ax; }
 function sameBaked(c, im, an, poses) {
   if (c.count !== poses.length || c.fps !== an.fps || (c.loop !== false) !== an.loop || im.w !== c.frameW * c.count) return false;
-  const rig = rigNow(), dx = bakeShift();
+  const rig = rigOut(), dx = bakeShift();
   const b = R.bakeAnimation(rig, { frames: poses }, snapOpts()), near = (u, v) => Math.abs(u - v) < 0.03;
   const solid = (px, i) => px[i * 4 + 3] >= 128;
   return b.frames.every(({ all: f }, k) => {
@@ -1083,7 +1093,7 @@ const handAt = (hand, rest) => ({ x: rest.ax + 0.5 + hand.dx, y: rest.by + 1 + h
 
 /** the world box of some poses, weapon included: { x0, y0, x1, y1 } */
 function boxOf(poses, weapon) {
-  const rig = rigNow(), rest = restNow(), w = weapon ? weaponNow() : null;
+  const rig = rigOut(), rest = restNow(), w = weapon ? weaponNow() : null;
   const cv = R.canvasForAnimation(rig, poses, 1);
   let x0 = cv.x0, y0 = cv.y0, x1 = cv.x0 + cv.w, y1 = cv.y0 + cv.h;
   if (w) for (const p of poses) {
@@ -1103,8 +1113,8 @@ function boxOf(poses, weapon) {
  * Drawn like the game draws the baked layers: back → weapon → front.
  */
 function picture(pose, { layer = "all", weapon = true, hidden = null } = {}) {
-  const rig = rigNow(), rest = restNow(), w = weapon && layer === "all" ? weaponNow() : null;
-  const key = `${S.rigRev}|${w ? w.id : ""}|${S.doc.weapon}|${layer}|${hidden ? [...hidden].join() : ""}|${JSON.stringify(pose)}`;
+  const rig = rigOut(), rest = restNow(), w = weapon && layer === "all" ? weaponNow() : null;
+  const key = `${S.rigRev}|${rig === S.rig ? "" : "out"}|${w ? w.id : ""}|${S.doc.weapon}|${layer}|${hidden ? [...hidden].join() : ""}|${JSON.stringify(pose)}`;
   const have = S.pictures.get(key);
   if (have) return have;
   const b = boxOf([pose], Boolean(w)), W = b.x1 - b.x0, H = b.y1 - b.y0;
@@ -1465,11 +1475,12 @@ function drawParts() {
   }
   if (slice) { drawSliceParts(); return; }
   const top = U.parts.scrollTop, sel = S.fxSel && S.mode === "pose" ? null : S.sel === "grip" ? "weapon" : S.sel;
+  const there = new Set(rigOut().parts.map(p => p.id));
   U.parts.replaceChildren(...zList().map(({ id }) => {
-    const off = S.hidden.has(id);
-    return h("div", { class: `rig-part${id === sel ? " on" : ""}${off ? " off" : ""}${id === "weapon" ? " weapon" : ""}`, "data-part": id, onclick: () => select(id === "weapon" && S.mode === "joints" ? "grip" : id) },
+    const off = S.hidden.has(id), away = id !== "weapon" && !there.has(id);
+    return h("div", { class: `rig-part${id === sel ? " on" : ""}${off || away ? " off" : ""}${id === "weapon" ? " weapon" : ""}`, "data-part": id, ...(away ? { "data-away": "1", title: "这只手拿了素材库的武器，图上画的这件先收起来。武器选「空手」它就回来" } : {}), onclick: () => select(id === "weapon" && S.mode === "joints" ? "grip" : id) },
       h("i", { style: { background: id === "weapon" ? COLORS.grip : sideColor(id) } }),
-      h("span", { class: "grow" }, id === "weapon" ? (S.mode === "joints" ? "武器（握点）" : weaponNow() ? `武器：${weaponNow().name}` : "武器（没选）") : partName(id)),
+      h("span", { class: "grow" }, id === "weapon" ? (S.mode === "joints" ? "武器（握点）" : weaponNow() ? `武器：${weaponNow().name}` : "武器（没选）") : away ? `${partName(id).replace("的东西", "的")}（收起）` : partName(id)),
       h("button", { type: "button", title: off ? "现在藏着，点一下显示" : "先藏起来（只影响看，不影响动画）", onclick: e => { e.stopPropagation(); off ? S.hidden.delete(id) : S.hidden.add(id); drawParts(); requestDraw(); } }, icon(off ? "eyeOff" : "eye", 13)));
   }));
   U.parts.scrollTop = top;
@@ -2032,8 +2043,8 @@ const resetPart = () => edit(() => {
   if (S.sel !== "weapon") { setShift(S.sel, "x", 0); setShift(S.sel, "y", 0); setBend(S.sel, "x", 0); setBend(S.sel, "fold", 0); if (poseNow().size?.[S.sel]) for (const k of SIZE_KEYS.slice().reverse()) setSize(S.sel, k, 0); }
 });
 const resetFrame = () => edit(() => { ownFrames()[S.frame] = standPose(); });
-const groundFrame = () => edit(() => { const f = ownFrames(); f[S.frame] = R.groundPose(rigNow(), f[S.frame]); });
-const groundAll = () => edit(() => { const f = ownFrames(); f.forEach((p, i) => { f[i] = R.groundPose(rigNow(), p); }); });
+const groundFrame = () => edit(() => { const f = ownFrames(); f[S.frame] = R.groundPose(rigOut(), f[S.frame]); });
+const groundAll = () => edit(() => { const f = ownFrames(); f.forEach((p, i) => { f[i] = R.groundPose(rigOut(), p); }); });
 function straighten() {
   const w = weaponNow(), hand = w && R.handFor(rigNow(), poseNow());
   if (!hand) return;
@@ -2279,7 +2290,7 @@ const viewPose = () => (S.mode === "joints" ? { rot: S.test && S.sel !== "grip" 
 
 /** joints, grip, the turning knob of the selected part: world points of the current view */
 function handles(pose) {
-  const rig = rigNow(), pl = R.posePlacements(rig, pose), out = { joints: [], grip: null, knob: null, list: pl.list, map: pl.map };
+  const rig = rigOut(), pl = R.posePlacements(rig, pose), out = { joints: [], grip: null, knob: null, list: pl.list, map: pl.map };
   for (const p of partList()) { const q = pl.map.get(p.id); if (q && (S.mode !== "joints" || !S.doc.slice || jointOf(p.id))) out.joints.push({ id: p.id, x: q.P.x, y: q.P.y, angle: q.angle, parent: p.parent }); }
   const hand = R.handFor(rig, pose, snapOpts());
   if (hand) out.grip = handAt(hand, restNow());
@@ -2619,6 +2630,7 @@ function onKey(e) {
     if (k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (k === "y") { e.preventDefault(); redo(); }
     else if (k === "s") { e.preventDefault(); if (!e.repeat) saveClick(); }
+    else if (FXT.ctrl(e, k)) e.preventDefault();   // an effect: copy, paste, once more
     return;
   }
   if (S.mode === "slice" && e.key === "Alt") { e.preventDefault(); return; }   // Alt + click picks a part; alone it would open the browser's menu
@@ -2643,14 +2655,14 @@ function onKey(e) {
 
 /** what rig-fx.js needs of the editor */
 const FXT = createFx({
-  K, partList, partName, gripNow, rigNow, restNow, framesOf, frameCount, ownFrames, snapOpts,
+  K, partList: () => (S.doc.slice ? rigOut().parts : S.doc.parts), partName, gripNow, rigNow: rigOut, restNow, framesOf, frameCount, ownFrames, snapOpts,
   edit, liveEdit, endLive, cancelLive, changed, syncPanel, requestDraw, fitIfAuto, dirty, save, saveOpts,
   setMode, setPlaying, selectFrame, markFrame,
   dpr, toScreen, toWorld, mirrored, tag, numberRow, segmented, group
 });
 
 /** the window 换一个动作… and the scripts behind it (rig-motions.js) */
-const MOT = createMotions({ K, partList, rigNow, weaponNow, weaponHidden, setPlaying, ask, use: useMotion });
+const MOT = createMotions({ K, partList, rigNow: rigOut, weaponNow, weaponHidden, setPlaying, ask, use: useMotion });
 
 /** the kind of motion an action is, for the feet: one of the program's own, or the kind of a script */
 const kindOfAct = act => { const t = S.doc.anims[act]?.template; return t && !isScript(t) ? t : MOT.groupOf(act); };

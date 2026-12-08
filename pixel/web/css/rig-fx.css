@@ -8,7 +8,8 @@
 .rig-gutter { flex: none; width: 46px; display: flex; flex-direction: column; font-size: var(--fs-sm); color: var(--muted); }
 .rig-gutter b { font-weight: 600; }
 .rig-gutter > b { height: 100px; padding: 6px 0 0 4px; flex: none; }
-.rig-scroll { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; position: relative; }
+/* （滚动条的位置一直留着：特效拖长了、拖短了，页面不跳） */
+.rig-scroll { flex: 1; min-width: 0; overflow-x: scroll; overflow-y: hidden; position: relative; }
 .rig-scroll .rig-thumbs { overflow: visible; width: max-content; }
 
 .fx-label { display: flex; flex-direction: column; gap: 2px; padding-left: 4px; color: #d3b5ff; }
@@ -55,14 +56,34 @@
 .fx-item { position: absolute; height: 21px; pointer-events: auto; cursor: grab; }
 .fx-track.dragging, .fx-track.dragging * { cursor: grabbing; }
 .fx-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: #4a3a68; border: 1px solid #6f58a0; }
-.fx-item.over .fx-bar { border-right-color: transparent; border-radius: 4px 0 0 4px; background: linear-gradient(90deg, #4a3a68 calc(100% - 26px), transparent); }
-.fx-key { position: absolute; top: 4px; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 2px; transform: rotate(45deg); background: #c79bff; border: 1.5px solid #1a1226; }
+/* 两头的把手：一直看得见，拖它改长短 */
+.fx-end { position: absolute; top: 2px; bottom: 2px; width: 12px; cursor: ew-resize; z-index: 1; touch-action: none; }
+.fx-end.start { margin-left: -3px; }
+.fx-end.end { margin-left: -9px; }
+.fx-end::before { content: ""; position: absolute; top: 0; bottom: 0; width: 6px; background: #8b6fc4; }
+.fx-end.start::before { left: 3px; border-radius: 4px 0 0 4px; }
+.fx-end.end::before { right: 3px; border-radius: 0 4px 4px 0; }
+.fx-end::after { content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px; background: #1a1226; }
+.fx-end.start::after { left: 5px; }
+.fx-end.end::after { right: 5px; }
+.fx-item:hover .fx-end::before { background: #b593f2; }
+.fx-item.on .fx-end::before { background: #e3cfff; }
+.fx-item .fx-end:hover::before { background: #fff; }
+.fx-track.pulling, .fx-track.pulling * { cursor: ew-resize; }
+/* 最后一帧后面：动作已经完了，特效还在放 */
+.fx-after { position: absolute; top: 0; height: calc(var(--lanes, 2) * 21px + 2px); z-index: 3; border-left: 2px solid #ffb454; background: repeating-linear-gradient(135deg, rgba(10, 12, 18, 0.42) 0 6px, rgba(10, 12, 18, 0.22) 6px 12px); pointer-events: none; }
+.fx-after.hidden, .fx-after-note.hidden, .fx-playhead.hidden { display: none; }
+.fx-after-note { position: absolute; top: 6px; height: 92px; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 5px; font-size: var(--fs-xs); line-height: 1.5; color: #e0b27a; overflow: hidden; }
+.fx-after-note span { max-width: 190px; }
+.fx-playhead { position: absolute; top: 0; height: calc(var(--lanes, 2) * 21px + 2px); width: 2px; z-index: 4; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
+.fx-tip { position: fixed; z-index: 60; transform: translateX(-50%); padding: 3px 9px; border-radius: 6px; background: #f3ecff; color: #21153a; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; pointer-events: none; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5); }
+.fx-adds { display: contents; }
+.fx-key { position: absolute; z-index: 1; top: 4px; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 2px; transform: rotate(45deg); background: #c79bff; border: 1.5px solid #1a1226; }
 .fx-key em { display: block; transform: rotate(-45deg); color: #2a0f0f; font: 700 11px/10px var(--font-sans); text-align: center; }
 .fx-name { position: absolute; top: 0; line-height: 21px; font-size: var(--fs-xs); color: #eadcff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .fx-item:hover .fx-bar { border-color: #a183dc; }
 .fx-item.on { z-index: 2; }
 .fx-item.on .fx-bar { background: #66509a; border-color: #d9bfff; }
-.fx-item.on.over .fx-bar { background: linear-gradient(90deg, #66509a calc(100% - 26px), transparent); }
 .fx-item.on .fx-key { background: #fff; }
 .fx-item.on .fx-name { color: #fff; font-weight: 600; }
 .fx-item.loading .fx-bar, .fx-item.off .fx-bar { background: #2b2f3c; border: 1px dashed #59617a; }
@@ -104,10 +125,19 @@
 .fx-head-pic { flex: none; display: flex; align-items: center; justify-content: center; width: 58px; height: 58px; border-radius: 6px; border: 1px solid var(--border); background: #1b202b; color: var(--warn); overflow: hidden; }
 .fx-head-text { display: flex; flex-direction: column; gap: 6px; }
 .fx-head-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-head-btns { flex-wrap: wrap; gap: 4px; }
+.fx-head-btns .icon-only { width: 26px; padding: 0; }
 .fx-note { padding: 6px 9px; line-height: 1.6; }
 .fx-note .btn { margin-top: 6px; max-width: 100%; white-space: normal; height: auto; padding-top: 3px; padding-bottom: 3px; }
 .fx-when { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 20px; }
 .rig-props .rig-group > .rig-seg { align-self: flex-start; }
 .fx-flips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .fx-flips > button { height: 28px; margin: 0; padding: 0 8px; }
+.fx-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: var(--fs-sm); color: var(--text-2); }
+.fx-line label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.fx-line input.inp { width: 58px; height: 26px; padding: 2px 6px; }
+.fx-pics { gap: 6px 7px; }
+.fx-pics input.inp { width: 44px; }
+.fx-play-note { min-height: 17px; }
+.fx-play-note.warn-text { color: var(--warn); }
 .fx-edit { width: 100%; justify-content: center; }

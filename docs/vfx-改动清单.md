@@ -97,7 +97,7 @@
 
 | 文件 | 改了什么 |
 |---|---|
-| `vfx-studio/app/main.js`（上游，4 处，都标了 `// PixelPipeline:`） | 1. 引入 `pp/rig-stage.js`；2. 点「播放」：有人物时从动作开头放，声音等特效开始才响（`ppRigStage.rewind`）；3. 主循环里下一帧先问 `ppRigStage.step`，没有人物时返回 null，和原来一样；4. `boot()` 里先调 `ppRigStage.start`，网址带 `pp-key` 就打开那个特效，不带就照旧打开第一个文件 |
+| `vfx-studio/app/main.js`（上游，5 处，都标了 `// PixelPipeline:`） | 1. 引入 `pp/rig-stage.js`；2. 点「播放」：有人物时从动作开头放，声音等特效开始才响（`ppRigStage.rewind`）；3. 主循环里下一帧先问 `ppRigStage.step`，没有人物时返回 null，和原来一样；4. `boot()` 里先调 `ppRigStage.start`，网址带 `pp-key` 就打开那个特效，不带就照旧打开第一个文件；5. 主循环里放声音前先问 `ppRigStage.sound`：关键帧上变快、截过、放几遍的，声音也跟着变，别的返回 null，和原来一样 |
 | `vfx-studio/app/stage-panel.js`（上游，2 处） | 引入 `drawRigStage`；`renderFrameToCanvas` 开头一行：有人物就由它画整张预览 |
 | `vfx-studio/pp-routes.mjs`（我们的） | 多 4 个接口：`GET /api/pp/effects`、`/api/pp/clip`、`/api/pp/sound`，`POST /api/pp/effects/new` |
 | `vfx-studio/sdk/export/engine-export.js`（我们的） | 导出 `buildHeadTargets`；`prepareFrames` 多返回 `shifts` |
@@ -157,7 +157,7 @@ Node 24 没有「不许上网」的开关，网络是靠空的世界和 `lock.mj
 
 | 文件 | 改了什么 |
 |---|---|
-| `vfx-studio/server.mjs`（上游，2 处，标了 `// PixelPipeline:`） | 引入 `../../pixel/lib/restart.mjs`（没有就算了）；收到请求先过它，另外答 `/api/pp/info`、`/api/pp/restart`、`/api/pp/page-settings` 和 `/pp-shared/` 下的 4 个共用文件 |
+| `vfx-studio/server.mjs`（上游，2 处，标了 `// PixelPipeline:`） | 引入 `../../pixel/lib/restart.mjs`（没有就算了）；收到请求先过它，另外答 `/api/pp/info`、`/api/pp/restart`、`/api/pp/page-settings` 和 `/pp-shared/` 下的 5 个共用文件（`fx-play.js`：关键帧上的特效放多快、放哪几张） |
 | `vfx-studio/app/index.html`（上游，1 行） | 图标；第一次打开时从原来的浏览器拿小设置（`/pp-shared/first.js`） |
 | `vfx-studio/app/pp/restart.js`、`restart.css`（我们的，新） | 「工作台有更新」那一条；重启前把没存完的存掉，刷新后原来的标签都在 |
 | `vfx-studio/app/pp/rig-stage.js`（我们的） | `start()` 里调上面两样 |

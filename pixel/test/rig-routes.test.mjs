@@ -293,7 +293,7 @@ try {
     const prev = () => json(hero, "char/rig/rig.prev.json");
     check(prev().sheet.raw === was && prev().parts.every(p => has(hero, p.file)), "原来的骨骼留在 rig.prev.json");
     // corrected by hand and saved again
-    check(r.body.slice.v === 6 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
+    check(r.body.slice.v === 7 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
     r = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] });
     check(r.body.slice.own === false, "原样存一遍：还是没动过");
     // a cut from before there were feet, saved by version 4: it comes back as it was, so the page can still offer the new one
@@ -306,7 +306,7 @@ try {
       check(lab.some(x => x === 14 || x === 15) && was4.v === 4 && again.status === 200 && again.body.slice.v === 4 && again.body.slice.own === false && !again.body.slice.joints.ankle_front && !again.body.rig.parts.some(p => /^foot_/.test(p.id)) && again.body.slice.labels === was4.labels, "没有脚的旧划分原样存一遍：还是第 4 版、没动过、没有脚");
       fs.writeFileSync(file, keep[0]); fs.writeFileSync(png, keep[1]);
       r = await call("POST", `${rigApi}/slice`, { joints: auto, labels: [...lab] });
-      check(r.body.slice.v === 6 && r.body.rig.parts.some(p => p.id === "foot_front" && has(hero, p.file)) && Boolean(r.body.slice.joints.ankle_front), "新切的：脚和脚踝都存下来");
+      check(r.body.slice.v === 7 && r.body.rig.parts.some(p => p.id === "foot_front" && has(hero, p.file)) && Boolean(r.body.slice.joints.ankle_front), "新切的：脚和脚踝都存下来");
     }
     // the second picture of a foot: his own one is saved, read, kept when he cuts again, and taken away
     {

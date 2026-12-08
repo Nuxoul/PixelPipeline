@@ -22,6 +22,7 @@ import { ATLAS_TARGETS } from "../shared/atlas.js";
 import { encodePng, decodePng } from "./png.mjs";
 import { actionsFor, figureOf, posesFor, bakedState, revOf, sameAsSeen } from "./rig-routes.mjs";
 import { noteChange } from "./changes.mjs";
+import { isThing, nearThing } from "../shared/held.js";
 import { POST as CELLS } from "./mcp-cells.mjs";
 
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
@@ -192,7 +193,7 @@ export const POST = {
     if (w && !isWeapon(w)) throw fail(400, `「${one(w.name)}」不是武器（类型是 ${one(w.kind) || "空的"}）。它确实能拿的话，先用 weapon 给它定一个握点`);
     const text = w ? `给「${a.name}」拿上了「${one(w.name)}」` : `「${a.name}」空手了`, { n } = await undoable(ctx, [file], { id: a.id, name: a.name, what: "weapon", text }, () => { writeJson(file, { ...rig, weapon: w?.id || null, updatedAt: new Date().toISOString() }); });
     tell(a, "weapon", text, n, { ctx });
-    return { id: a.id, name: a.name, text, undo: n, rev: revOf(dir), drawn_in: (rig.parts || []).some(p => p.id === "held") };
+    return { id: a.id, name: a.name, text, undo: n, rev: revOf(dir), drawn_in: nearThing(rig) ? "near" : (rig.parts || []).some(p => isThing(p.id)) ? "far" : null };
   },
 
   async weapon_on(ctx, b) {

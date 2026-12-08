@@ -6,6 +6,8 @@
  *   anims    [{ id, fps, loop, count, fx: [baked entry, its points in frame pixels { x, y, angle, flip }] }]
  *   effects  Map key → { clip, front: rgba strip, back: rgba strip | null, wav: bytes | null }
  *   effect   { id, key, name, w, h, count, fps, loop, hit, path, speed, angle, sec, front, back, wav }   each effect once, however often it is used
+ *            Played faster, cut or several times (fx-play.js) it is an effect of its own, with its own fps and count: nobody who plays it has to know.
+ *            order = which picture of front / back is shown when, pics = how many there are (only when they are shown again: else every one once, count of them)
  *   fire     { id, effect: id, start (frames), hit (frames), follow, loop, scale, sound, ox, oy, points }
  *            scale may be a fraction (0.25 … 8); mirrored by him or by the side he looks to: all of it is in angle and flip of the points
  *            ox, oy = the point of the cell (its own pixels) that goes onto the point of the figure
@@ -14,7 +16,7 @@
  * back pictures behind everything of the figure, front pictures over everything. Several at once: in the order of the list, later ones over earlier ones
  * (whenever they were fired), of the same one the newest on top.
  */
-import { timeFx, layerStrips, fxOrigin } from "./fx.js";
+import { timeFx, layerStrips, fxOrigin, fxPlay, fxWav } from "./fx.js";
 import { asciiId, hash128, unityTextureMeta, mirrorRgba, patchText } from "./sprite-export.js";
 
 const num = v => +(+v).toFixed(6) || 0;
@@ -24,8 +26,8 @@ const metaFor = (guid, importer) => `fileFormatVersion: 2\nguid: ${guid}\n${impo
 
 export function prepareFx(anims, effects) {
   const used = new Map(), ids = new Set(), out = new Map(), gone = new Map();
-  const idFor = (key, layer) => {
-    const base = (asciiId(key.replace(/^.*[:/]/, "").replace(/\.vfx\.json$/, ""), "").toLowerCase().slice(0, 40) || `fx_${hash128(key).slice(0, 6)}`) + (layer ? `_${layer === "front" ? "over" : "behind"}` : "");
+  const idFor = (key, layer, p) => {
+    const base = (asciiId(key.replace(/^.*[:/]/, "").replace(/\.vfx\.json$/, ""), "").toLowerCase().slice(0, 40) || `fx_${hash128(key).slice(0, 6)}`) + (layer ? `_${layer === "front" ? "over" : "behind"}` : "") + (p.played ? `${p.pace === 1 ? "" : `_x${String(p.pace).replace(".", "_")}`}${p.long < p.clipCount ? "_cut" : ""}${p.count > p.long ? "_again" : ""}` : "");
     let id = base;
     for (let n = 2; ids.has(id); n++) id = `${base}_${n}`;
     ids.add(id);
@@ -36,15 +38,16 @@ export function prepareFx(anims, effects) {
     for (const e of a.fx || []) {
       const fx = effects?.get(e.effect);
       if (!fx) { gone.set(e.effect, e.name || e.effect); continue; }
-      const c = fx.clip, t = timeFx(e, c, { fps: a.fps }), m = c.marks[e.mark] || c.marks.part, s = e.scale;
+      const made = fx.clip, c = fxPlay(made, e, { fps: a.fps }), t = timeFx(e, made, { fps: a.fps }), m = c.marks[e.mark] || c.marks.part, s = e.scale;
       // (all of it in front or behind: other pictures, so an effect of its own)
-      const as = e.layer ? `${e.effect}#${e.layer}` : e.effect, pics = layerStrips(fx.back, fx.front, e.layer);
+      const as = `${e.layer ? `${e.effect}#${e.layer}` : e.effect}${c.played ? `#${c.from}|${c.long}|${c.fps}|${c.count}|${c.loop}` : ""}`, part = strip => (strip && c.played && c.long < c.clipCount ? cutStrip(strip, made, c.from, c.long) : strip), pics = layerStrips(fx.back, fx.front, e.layer);
       if (!used.has(as)) used.set(as, {
-        id: idFor(e.effect, e.layer), key: e.effect, name: plain(c.name), w: c.w, h: c.h, count: c.count, fps: c.fps, loop: Boolean(c.loop), hit: c.hitFrame, wav: null,
-        path: c.travel ? c.travel.path : null, speed: c.travel?.speed || 0, angle: c.travel?.angle || 0, sec: c.travel?.sec || 0, front: pics.front || new Uint8ClampedArray(pics.back.length), back: pics.back
+        id: idFor(e.effect, e.layer, c), key: e.effect, name: plain(c.name), w: c.w, h: c.h, count: c.count, fps: c.fps, loop: Boolean(c.loop), hit: c.hitFrame, wav: null,
+        path: c.travel ? c.travel.path : null, speed: c.travel?.speed || 0, angle: c.travel?.angle || 0, sec: c.travel?.sec || 0, front: part(pics.front) || new Uint8ClampedArray(part(pics.back).length), back: part(pics.back),
+        ...(c.played && c.count !== c.long ? { pics: c.long, order: c.order.map(i => i - c.from) } : {})
       });
       const eff = used.get(as);
-      if (e.sound && fx.wav) eff.wav = fx.wav;
+      if (e.sound && fx.wav) eff.wav ||= fxWav(fx.wav, made, e, { fps: a.fps });
       fires.push({
         id: e.id, effect: eff.id, start: t.start, hit: t.hit, follow: e.follow && e.points.length === a.count, loop: eff.loop, scale: s, sound: Boolean(e.sound && fx.wav),
         ox: num(fxOrigin(m.x, s)), oy: num(fxOrigin(m.y, s)), points: e.points.map(p => ({ x: num(p.x), y: num(p.y), angle: num(p.angle), flip: Boolean(p.flip) }))
@@ -56,14 +59,23 @@ export function prepareFx(anims, effects) {
   return used.size || warnings.length ? { effects: [...used.values()], anims: out, warnings } : null;
 }
 
+/** some pictures of a strip */
+function cutStrip(strip, clip, from, count) {
+  const out = new Uint8ClampedArray(clip.w * count * clip.h * 4), row = clip.w * count * 4;
+  for (let y = 0; y < clip.h; y++) { const s = (y * clip.w * clip.count + from * clip.w) * 4; out.set(strip.subarray(s, s + row), y * row); }
+  return out;
+}
+/** how many pictures an effect has, and which one is shown as number i */
+const picsOf = e => e.pics || e.count, picAt = (e, i) => (e.order ? e.order[i] : i);
+
 /** the cells of a strip in a grid that is about square: { w, h, cols, at(i) → [x, y], draw(strip) → rgba } */
 function gridOf(e, gap) {
-  const cols = Math.max(1, Math.min(e.count, Math.ceil(Math.sqrt(e.count * (e.h + gap) / (e.w + gap))))), rows = Math.ceil(e.count / cols), w = cols * (e.w + gap) - gap, h = rows * (e.h + gap) - gap;
+  const n = picsOf(e), cols = Math.max(1, Math.min(n, Math.ceil(Math.sqrt(n * (e.h + gap) / (e.w + gap))))), rows = Math.ceil(n / cols), w = cols * (e.w + gap) - gap, h = rows * (e.h + gap) - gap;
   const at = i => [(i % cols) * (e.w + gap), Math.floor(i / cols) * (e.h + gap)];
-  return { w, h, cols, at, draw: strip => { const out = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < e.count; i++) copyCell(strip, e, i, out, w, ...at(i)); return out; } };
+  return { w, h, cols, at, draw: strip => { const out = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < n; i++) copyCell(strip, e, i, out, w, ...at(i)); return out; } };
 }
 function copyCell(strip, e, i, out, w, x, y) {
-  for (let r = 0; r < e.h; r++) { const s = (r * e.w * e.count + i * e.w) * 4; out.set(strip.subarray(s, s + e.w * 4), ((y + r) * w + x) * 4); }
+  for (let r = 0; r < e.h; r++) { const s = (r * e.w * picsOf(e) + i * e.w) * 4; out.set(strip.subarray(s, s + e.w * 4), ((y + r) * w + x) * 4); }
 }
 const layersOf = e => (e.back ? ["front", "back"] : ["front"]);
 
@@ -95,7 +107,7 @@ export function genericFx(fx, anims, { dir, gap, scale, upscale }) {
     };
     files.push({
       path: `${dir}/fx/${name}.json`, kind: "text", text: JSON.stringify({
-        frames: Array.from({ length: e.count }, (_, i) => { const [x, y] = g.at(i); return { filename: `${name}_${i}`, frame: { x, y, w: e.w, h: e.h }, rotated: false, trimmed: false, spriteSourceSize: { x: 0, y: 0, w: e.w, h: e.h }, sourceSize: { w: e.w, h: e.h }, duration: Math.round(1000 / e.fps) }; }),
+        frames: Array.from({ length: e.count }, (_, i) => { const [x, y] = g.at(picAt(e, i)); return { filename: `${name}_${i}`, frame: { x, y, w: e.w, h: e.h }, rotated: false, trimmed: false, spriteSourceSize: { x: 0, y: 0, w: e.w, h: e.h }, sourceSize: { w: e.w, h: e.h }, duration: Math.round(1000 / e.fps) }; }),
         meta: { app: "PixelPipeline", image: pics.front, format: "RGBA8888", size: { w: g.w, h: g.h }, scale: "1", pixelEffect }
       }, null, 2)
     });
@@ -111,13 +123,14 @@ const gd = v => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
 /** the script of the node "Fx" and the pictures beside it. anims: names as in the SpriteFrames */
 export function godotFx(fx, { dir, stem, title, gap }) {
-  const files = [];
+  // (only an effect that shows its pictures more than once needs to say which one comes when)
+  const files = [], again = fx.effects.some(e => e.order);
   const effects = fx.effects.map(e => {
     const g = gridOf(e, gap), name = `${stem}_${e.id}`;
     for (const L of layersOf(e)) files.push({ path: `${dir}/${name}_${L}.png`, kind: "image", width: g.w, height: g.h, rgba: g.draw(e[L]) });
     if (e.wav) files.push({ path: `${dir}/${name}.wav`, kind: "audio", data: e.wav });
     return `\t"${e.id}": {"title": ${JSON.stringify(e.name)}, "front": preload("${name}_front.png"), "back": ${e.back ? `preload("${name}_back.png")` : "null"}, "sound": ${e.wav ? `preload("${name}.wav")` : "null"},
-\t\t"cell": Vector2(${e.w}, ${e.h}), "step": Vector2(${e.w + gap}, ${e.h + gap}), "columns": ${g.cols}, "count": ${e.count}, "fps": ${gd(num(e.fps))}, "loop": ${e.loop}, "hit": ${e.hit},
+\t\t"cell": Vector2(${e.w}, ${e.h}), "step": Vector2(${e.w + gap}, ${e.h + gap}), "columns": ${g.cols}, "count": ${e.count}, "fps": ${gd(num(e.fps))}, "loop": ${e.loop}, "hit": ${e.hit},${again ? ` "order": [${(e.order || []).join(", ")}],` : ""}
 \t\t"path": [${(e.path || []).map(p => `Vector2(${p.join(", ")})`).join(", ")}], "speed": ${gd(e.speed)}, "direction": ${gd(e.angle)}},`;
   });
   const fires = [...fx.anims].map(([anim, list]) => `\t"${anim}": [\n${list.map(f => `\t\t{"id": "${f.id}", "effect": "${f.effect}", "start": ${gd(f.start)}, "follow": ${f.follow}, "scale": ${gd(f.scale)}, "sound": ${f.sound}, "origin": Vector2(${f.ox}, ${f.oy}),\n\t\t\t"points": [${f.points.map(p => `[${gd(p.x)}, ${gd(p.y)}, ${gd(p.angle)}, ${p.flip}]`).join(", ")}]},`).join("\n")}\n\t],`);
@@ -326,9 +339,9 @@ func _show(body: AnimatedSprite2D, s: Dictionary) -> void:
 \t\tat += Vector2(d.x * flip, d.y).rotated(s.point[1]).round()
 \tvar t := Transform2D(s.point[1], Vector2(flip * f.scale, f.scale), 0.0, at)
 \ts.info.position = s.world * at
-\tfor n in [s.front, s.back]:
+${again ? "\tvar c: int = i if e.order.is_empty() else int(e.order[i])\n" : ""}\tfor n in [s.front, s.back]:
 \t\tif n != null:
-\t\t\tn.region_rect = Rect2(Vector2(i % int(e.columns), i / int(e.columns)) * e.step, e.cell)
+\t\t\tn.region_rect = Rect2(Vector2(${again ? "c % int(e.columns), c / int(e.columns)" : "i % int(e.columns), i / int(e.columns)"}) * e.step, e.cell)
 \t\t\tn.global_transform = s.world * t
 
 
@@ -382,10 +395,10 @@ export function unityFx(fx, { dir, id, ppu, gap, seed }) {
     for (const L of layersOf(e)) {
       const stem = `${id}_fx_${e.id}_${L}`, guid = hash128(`pixelpipeline:fx-tex:${seed}:${e.id}:${L}`);
       // (the pivot is the top-left corner: where it goes is worked out in pixels from there)
-      const sprites = Array.from({ length: e.count }, (_, i) => { const [x, y] = g.at(i); return { name: `${stem}_${i}`, x, y: g.h - y - e.h, w: e.w, h: e.h, internalId: 21300000 + i * 2, spriteId: hash128(`pixelpipeline:fx:${seed}:${e.id}:${L}:${i}`), pivot: { x: 0, y: 1 } }; });
+      const sprites = Array.from({ length: picsOf(e) }, (_, i) => { const [x, y] = g.at(i); return { name: `${stem}_${i}`, x, y: g.h - y - e.h, w: e.w, h: e.h, internalId: 21300000 + i * 2, spriteId: hash128(`pixelpipeline:fx:${seed}:${e.id}:${L}:${i}`), pivot: { x: 0, y: 1 } }; });
       files.push({ path: `${dir}/fx/${stem}.png`, kind: "image", width: g.w, height: g.h, rgba: g.draw(e[L]) });
       files.push({ path: `${dir}/fx/${stem}.png.meta`, kind: "text", text: unityTextureMeta({ guid, sprites, single: false, ppu, texW: g.w, texH: g.h, pivot: "center" }) });
-      pics[L] = sprites.map(s => `{fileID: ${s.internalId}, guid: ${guid}, type: 3}`);
+      pics[L] = Array.from({ length: e.count }, (_, i) => `{fileID: ${sprites[picAt(e, i)].internalId}, guid: ${guid}, type: 3}`);
     }
     let sound = "{fileID: 0}";
     if (e.wav) {
@@ -705,7 +718,7 @@ export function robloxFx(fx, { dir, base, gap, max }) {
   // rows of equal height, the highest first
   const pages = [];
   let page = null, x = 0, y = 0, rowH = 0;
-  for (const j of jobs.sort((a, b) => b.e.h - a.e.h)) for (let i = 0; i < j.e.count; i++) {
+  for (const j of jobs.sort((a, b) => b.e.h - a.e.h)) for (let i = 0; i < picsOf(j.e); i++) {
     const { w, h } = j.e;
     if (page && x + w > max) { x = 0; y += rowH + gap; rowH = 0; }
     if (!page || y + h > max) { page = { cells: [], w: 0, h: 0 }; pages.push(page); x = y = rowH = 0; }
@@ -725,7 +738,7 @@ export function robloxFx(fx, { dir, base, gap, max }) {
     sheets.push(file);
   });
   for (const e of fx.effects) if (e.wav) files.push({ path: `${dir}/${base}_fx_${e.id}.wav`, kind: "audio", data: e.wav });
-  const cells = (e, L, mirrored) => { const j = jobs.find(q => q.e === e && q.L === L && q.mirrored === mirrored); return j ? `{ ${j.at.map(a => `{ ${a.join(", ")} }`).join(", ")} }` : "nil"; };
+  const cells = (e, L, mirrored) => { const j = jobs.find(q => q.e === e && q.L === L && q.mirrored === mirrored); return j ? `{ ${Array.from({ length: e.count }, (_, i) => `{ ${j.at[picAt(e, i)].join(", ")} }`).join(", ")} }` : "nil"; };
   const effects = fx.effects.map(e => `		["${e.id}"] = {
 			title = ${JSON.stringify(e.name)}, size = { ${e.w}, ${e.h} }, count = ${e.count}, fps = ${num(e.fps)}, loop = ${e.loop}, hit = ${e.hit},
 			sound = ${e.wav ? `"rbxassetid://0", -- upload ${base}_fx_${e.id}.wav and put its id here (0 = silent)` : "nil,"}

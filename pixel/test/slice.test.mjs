@@ -1,6 +1,6 @@
 // node pixel/test/slice.test.mjs — standing picture → rig without AI (shared/slice.js), on made-up figures whose parts are known
 import { castFigure } from "./cast-figures.mjs";
-import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf, ready, footState, sideFoot } from "../shared/slice.js";
+import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf, ready, footState, sideFoot, look, cleanArm } from "../shared/slice.js";
 import { PART_IDS } from "../shared/parts.js";
 import { frameFromRegion } from "../shared/character.js";
 import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation, handFor, bakeAnimation } from "../shared/rig.js";
@@ -44,8 +44,8 @@ function strays(lab, w, h) {
 }
 
 // ─── names ───
-check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS[13].id === "foot_back" && SLICE_PARTS[14].id === "foot_front" && SLICE_PARTS.length === 15 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西、两只脚（存着的编号不变），每个有中文名、颜色、先后");
-check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 16, "颜色不重样；16 个关节点");
+check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS[13].id === "foot_back" && SLICE_PARTS[14].id === "foot_front" && SLICE_PARTS[15].id === "held_front" && SLICE_PARTS.length === 16 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西、两只脚、近侧手里的第二样（存着的编号不变），每个有中文名、颜色、先后");
+check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 17, "颜色不重样；17 个关节点");
 
 // ─── the guess ───
 /** the figures are drawn without an ankle: a foot counts as the lower leg */
@@ -157,6 +157,49 @@ function motion(name, rig, H, up = 2) {
   // an ankle moved by hand: the line between shin and foot goes with it, nothing else changes
   const up = { ...J, ankle_front: { x: J.ankle_front.x, y: J.ankle_front.y - 3 } }, l = guessLabels(f, up), n = (q, id) => q.filter(v => v === L[id]).length, leg = v => /^(leg|foot)_front/.test(SLICE_PARTS[v - 1]?.id || ""), others = l.every((v, i) => v === full[i] || (leg(v) && leg(full[i]))) && Math.abs(n(l, "leg_front_upper") - n(full, "leg_front_upper")) <= 3;
   check(n(l, "foot_front") > n(full, "foot_front") && others, `拖脚踝：脚和小腿的分界跟着走，别的不变（脚 ${n(full, "foot_front")} → ${n(l, "foot_front")} 像素）`);
+}
+
+// ─── a blade in the near hand, drawn across the legs ───
+{
+  // a person without anything in his hands; a sword is drawn on top: grip end, guard, blade with an outline, from the near hand down to the right
+  const bad = [];
+  const swords = [];
+  let found = 0, all = 0;
+  for (let k = 0; k < 24; k++) {
+    const g = castFigure(54000 + k, { kind: "person", lower: "none", turn: 1, apart: 0.16, shield: false, holds: null, cape: false, back: null, blade: false, H: [48, 64, 110][k % 3], legs: "trousers", soft: false, gloom: 0 }), J = guessJoints(g.f), M = g.f.w + Math.round(0.35 * g.f.h), f = { w: M, h: g.f.h, rgba: new Uint8ClampedArray(M * g.f.h * 4) }, on = new Uint8Array(M * g.f.h);
+    for (let y = 0; y < f.h; y++) f.rgba.set(g.f.rgba.subarray(y * g.f.w * 4, (y + 1) * g.f.w * 4), y * M * 4);
+    if (!J.hand_front) continue;
+    const a = (18 + (k % 4) * 7) * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), len = 0.42 * f.h, r = Math.max(1, 0.016 * f.h), ink = [8, 8, 12], tone = k % 3 === 2 ? [235, 110, 20] : [226, 228, 236], put = (i, c) => { f.rgba.set([...c, 255], i * 4); on[i] = 1; };
+    for (let y = 0; y < f.h; y++) for (let x = 0; x < M; x++) { const dx = x + 0.5 - J.hand_front.x, dy = y + 0.5 - J.hand_front.y, t = dx * ux + dy * uy, o = Math.abs(dy * ux - dx * uy), i = y * M + x; if (t > 0.06 * f.h && t < len && o <= r) put(i, tone); else if (t > 0.05 * f.h && t < len + 1.2 && o <= r + 1.1) put(i, ink); }
+    all++;
+    const L1 = guessLabels(f, guessJoints(f)), J1 = guessJoints(f), { rig, report } = rigFromLabels(f, L1, J1), px = [...on.keys()].filter(i => on[i]), hit = px.filter(i => L1[i] === L.held || L1[i] === L.held_front).length / px.length, p = rig.parts.find(q => /^held/.test(q.id));
+    if (report.match !== 1 || restDiff(rig, f)) bad.push(`${g.seed}：站着不是原图`);
+    if (hit >= 0.85 && p?.parent === "arm_front_lower") { found++; swords.push({ f, J: J1, lab: L1, unsure: report.unsure, seed: g.seed }); }
+  }
+  check(all >= 15 && found >= 0.75 * all && !bad.length, `近侧手里的刀横在腿前面：${all} 个里 ${found} 个整把切成一个部件、挂在近侧手上，站着 = 原图${bad.length ? `\n     ${bad.slice(0, 6).join("\n     ")}` : ""}`);
+  // the end of a sheath beside the forearm (black, with a pale tip) that was cut with the forearm: it goes to the body, the arm stays as it is
+  let some = 0;
+  const wrong = [], doubt = [];
+  for (const { f: f0, J, lab, unsure, seed } of swords) {
+    const f = { ...f0, rgba: f0.rgba.slice() }, H = f.h, e = J.elbow_front, h = J.hand_front, mx = (e.x + h.x) / 2, my = (e.y + h.y) / 2, l = lab.slice(), P0 = look(f0), k = [...lab.keys()].find(i => P0.dark[i] && lab[i] === L.head), end = [], arm = [...lab.keys()].filter(i => lab[i] === L.arm_front_lower && f.rgba[i * 4 + 3]);
+    if (unsure.some(u => u.px.filter(i => lab[i] === L.held || lab[i] === L.held_front).length > 0.3 * u.px.length)) doubt.push(seed);
+    for (let y = 0; y < H; y++) for (let x = 0; x < f.w; x++) {
+      const i = y * f.w + x, t = x + 0.5 - mx, o = Math.abs(y + 0.5 - my + 0.4 * t);
+      if (t < 0 || t > 0.26 * H || o > (t > 0.12 * H ? 1.6 : 0.8) || l[i] === L.arm_front_lower || l[i] === L.held || l[i] === L.held_front) continue;
+      f.rgba.set(t > 0.14 * H && t < 0.26 * H - 1 && o <= 0.5 ? [214, 216, 226, 255] : f0.rgba.subarray(k * 4, k * 4 + 4), i * 4); l[i] = L.arm_front_lower;
+      if (t > 0.14 * H) end.push(i);
+    }
+    if (end.length < 6 || k === undefined) continue;
+    const id = l.includes(L.held_front) ? L.held_front : L.held;
+    cleanArm(look(f), l, J, id); some++;
+    const gone = end.filter(i => l[i] === L.torso).length / end.length, kept = arm.filter(i => l[i] === L.arm_front_lower || l[i] === id).length / arm.length;
+    if (gone < 0.95 || kept < 0.9) wrong.push(`${seed}：鞘 ${Math.round(gone * 100)}% 归了躯干，前臂留下 ${Math.round(kept * 100)}%`);
+  }
+  check(some >= 8 && !wrong.length, `刀鞘头和前臂切在一起：${some} 个里 ${some - wrong.length} 个还给躯干、前臂不变${wrong.length ? `\n     ${wrong.slice(0, 6).join("\n     ")}` : ""}`);
+  check(!doubt.length, `切对了的刀不提示"可能分错"${doubt.length ? `（${doubt.join("、")}）` : ""}`);
+  // nobody without one gets one, whatever trims, belts and bare legs there are
+  const none = Array.from({ length: 60 }, (_, k) => castFigure(55000 + k, { shield: false, holds: null })).filter(g => { const l = guessLabels(g.f, guessJoints(g.f)); return l.filter(v => v === L.held || v === L.held_front).length > 8; });
+  check(none.length <= 1, `手里没东西的 60 个人：${none.length} 个多出一把刀${none.length ? `（${none.map(g => g.seed).join("、")}）` : ""}`);
 }
 
 // ─── feet that point at us get a second picture that points forward ───

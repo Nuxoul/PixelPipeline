@@ -13,7 +13,7 @@ import { normAngle } from "./hands.js";
 import { forwardKinematics, partToWorld, poseFromWorld, restInfo, posePlacements, groundPose, cleanWeaponDir, isRobe, withFeet, poseTools, templateTools, motionTools } from "./rig.js";
 
 const { turnThing } = templateTools, { chain, pivotOf, turn: turned, wrapDeg, num, DEG, pxOf, shifts, offGround, notUnder, soleOf, ankleOf, putPart } = poseTools;
-const { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdOf, LOW, heldOf, carryHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection } = motionTools;
+const { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdOf, LOW, heldOf, heldAll, carryHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection } = motionTools;
 
 export const FORMAT = "motion/1";
 export const MOTION_KINDS = Object.freeze(["move", "attack", "idle", "death", "other"]);
@@ -161,7 +161,7 @@ const lowOf = (p, angle) => { const c = Math.cos(angle * DEG), s = Math.sin(angl
 
 /** the figure as it stands: joints, lengths, what it carries */
 function figure(rig, opts = {}) {
-  const { byId, has } = chain(rig), rest = restInfo(rig), fk = forwardKinematics(rig, {}), { L, H } = legsOf(rig), W = walkerOf(rig), C = { rig, byId, has, H, L, W, by: rest.by, rest: fk, px: pxOf(rig), robe: isRobe(rig), held: heldOf(rig), armed: Boolean(opts.weapon), wide: wideOf(rig), weapon: weaponInfo(rig, opts) };
+  const { byId, has } = chain(rig), rest = restInfo(rig), fk = forwardKinematics(rig, {}), { L, H } = legsOf(rig), W = walkerOf(rig), C = { rig, byId, has, H, L, W, by: rest.by, rest: fk, px: pxOf(rig), robe: isRobe(rig), held: heldOf(rig), things: heldAll(rig), armed: Boolean(opts.weapon), wide: wideOf(rig), weapon: weaponInfo(rig, opts) };
   C.hold = holdOf(rig, C.weapon);
   // legs: three parts, two (the foot is on the shin) or only a shoe under a robe
   C.leg = {};
@@ -180,7 +180,7 @@ function figure(rig, opts = {}) {
   for (const s of SIDES) {
     const u = `arm_${PART[s]}_upper`, l = `arm_${PART[s]}_lower`, two = has(u) && has(l) && byId.get(l).parent === u, id = has(u) ? u : has(l) ? l : null;
     if (!id) continue;
-    const du = restDirection(rig, id), dl = two ? restDirection(rig, l) : du, end = byId.get(two ? l : id), hold = C.held && C.held.arm === end.id ? byId.get("held").at : null, g = hold ? { x: num(hold.x), y: num(hold.y) } : rig.grip && rig.grip.part === end.id ? { x: num(rig.grip.x), y: num(rig.grip.y) } : handEnd(end), pv = pivotOf(end), a = wrapDeg(90 - du), b = two ? wrapDeg(du - dl) : 0, q = fk[id], e = two ? fk[l] : null;
+    const du = restDirection(rig, id), dl = two ? restDirection(rig, l) : du, end = byId.get(two ? l : id), thing = C.things.find(h => h.arm === end.id), hold = thing ? byId.get(thing.id).at : null, g = hold ? { x: num(hold.x), y: num(hold.y) } : rig.grip && rig.grip.part === end.id ? { x: num(rig.grip.x), y: num(rig.grip.y) } : handEnd(end), pv = pivotOf(end), a = wrapDeg(90 - du), b = two ? wrapDeg(du - dl) : 0, q = fk[id], e = two ? fk[l] : null;
     C.arm[s] = { s, upper: u, lower: l, two, id, end: end.id, hand: g, upperLong: e ? Math.hypot(e.x - q.x, e.y - q.y) : 0, lowerLong: Math.hypot(g.x - pv.x, g.y - pv.y), toward: Math.atan2(g.y - pv.y, g.x - pv.x) / DEG - dl, rest: [a, b] };
   }
   // how far each shoulder can go forward and back and still be on the body
@@ -373,10 +373,13 @@ function clear(C, B, fk, A, S, arm, placed) {
 }
 
 /** only: the numbers of the frames that are needed (the others are null) */
-function humanFrames(rig, m, opts, only = null) {
-  const C = figure(rig, opts), P = plan(C, m), strikes = m.needs === "weapon", free = !C.armed && C.held, blade = free && (free.blade || free.pole) ? free : null;
+function humanFrames(rig, m, opts, only = null, down = null) {
+  const tried = new Set();   // (down: how far the blade is turned down to be clear of the face, the same in every frame of a guard)
+  const C = figure(rig, opts), P = plan(C, m), strikes = m.needs === "weapon", free = !C.armed && C.held, blade = free && (free.blade || free.pole) ? free : null, inHand = s => C.things.find(h => h.side === PART[s]);
   // a sword drawn in the far hand is swung by the far arm
-  const armOf = strikes && blade?.side === "back" ? { near: "far", far: "near" } : { near: "near", far: "far" }, says = m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto");
+  const armOf = blade && (strikes || (blade.blade && m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto"))) && blade.side === "back" ? { near: "far", far: "near" } : { near: "near", far: "far" }, says = m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto");
+  // (a blade drawn in the hand is a weapon like one from the library: wherever the script says where the weapon points, it does)
+  const uses = Boolean(blade && (strikes || (says && blade.blade)));
   const back = P.frames.every(f => [f.arms.near.a, f.arms.near.b].every(v => Array.isArray(v) && v[0] < -35)), dead = C.H < 80 ? 7 : 4, flat = v => (Math.abs(v) < dead - 1 ? 0 : Math.round(v)), tilt = v => (Math.abs(v) < (C.H < 100 ? 3 : 2) ? 0 : Math.round(v));
   // (a head bigger than the rest of him can't bend down as far: it would hide everything)
   const big = C.has("head") ? lowOf(C.byId.get("head"), 0) + lowOf(C.byId.get("head"), 180) : 0, bow = clamp(1 - 3 * (big / C.H - 0.5), 0.5, 1);
@@ -412,10 +415,10 @@ function humanFrames(rig, m, opts, only = null) {
       // (from one given way to a worked out one the short way round)
       q = armMix(p0, w.goal(from.a) !== w.goal(from.b) ? [p0[0] + wrapDeg(p1[0] - p0[0]), p1[1]] : p1, from.t);
       // something in the hand that this motion has nothing to do with: the hand keeps it more or less where it is
-      const busy = s === "near" && C.armed && !says && !strikes && !back ? (m.kind === "death" || f.free ? 0 : m.kind === "attack" || m.kind === "other" ? 0.45 : 0.65) : C.held && PART[s] === C.held.side && !(strikes && blade) && m.kind !== "death" && !f.free ? (m.kind === "attack" || m.kind === "other" ? (C.held.pole ? 0.25 : 0) : C.held.pole ? 0.8 : 0.5) : 0;
+      const busy = s === "near" && C.armed && !says && !strikes && !back ? (m.kind === "death" || f.free ? 0 : m.kind === "attack" || m.kind === "other" ? 0.45 : 0.65) : inHand(s) && !uses && m.kind !== "death" && !f.free ? (m.kind === "attack" || m.kind === "other" ? (inHand(s).pole ? 0.25 : 0) : inHand(s).pole ? 0.8 : 0.5) : 0;
       if (busy) q = armMix(q, w.rest, busy);
       // (a staff that stands on the ground stays where it is, the hand on it)
-      if (m.kind === "idle" && C.held?.stands && PART[s] === C.held.side && !(s === "near" && C.armed)) { const g = reachTo(A, joint(s), C.held.home), H = handAt(A, joint(s), g); if (Math.hypot(H.x - C.held.home.x, H.y - C.held.home.y) < 2) q = g; }
+      if (m.kind === "idle" && inHand(s)?.stands && !(s === "near" && C.armed)) { const home = inHand(s).home, g = reachTo(A, joint(s), home), H = handAt(A, joint(s), g); if (Math.hypot(H.x - home.x, H.y - home.y) < 2) q = g; }
       arms[s] = clear(C, B, fk, A, joint(s), [q[0], clamp(q[1], least(A), 150)], Boolean(w.goal(from.a) || w.goal(from.b)));
     }
     // ── the weapon ──
@@ -424,7 +427,14 @@ function humanFrames(rig, m, opts, only = null) {
     let wp = null, lift = 0;
     if (arms.near || arms[hand]) {
       const q = f.weapon, asHeld = blade ? blade.dir : C.hold.wp, own = which => (f.arms.near[which] === "rest" || !(strikes || back || f.free || m.kind === "death") || !arms[hand] ? asHeld : along(hand)), u = q.a === "auto" ? own("a") : q.a, v = q.b === "auto" ? own("b") : q.b;
-      wp = cleanWeaponDir(q.a === "auto" || q.b === "auto" ? u + wrapDeg(v - u) * q.t : mix(u, v, q.t), blade ? blade.dir : C.weapon.aim);
+      wp = cleanWeaponDir(q.a === "auto" || q.b === "auto" ? u + wrapDeg(v - u) * q.t : mix(u, v, q.t), blade ? blade.dir : C.weapon.aim, uses && !strikes ? 40 : undefined);
+      // a blade drawn in the hand, held up in front: not across his face. The hand goes forward until the blade is past it, or else the blade comes down
+      if (uses && !strikes && blade.blade && m.kind !== "death" && !f.free && arms[hand] && C.has("head") && q.a !== "auto" && q.b !== "auto") {
+        const A = C.arm[hand], was = arms[hand], to = [84, 4], hides = (arm, dir) => overHead(C, fk, B, handAt(A, joint(hand), arm), dir, blade.reach);
+        let best = null;
+        for (const dir of (down === null ? [0, 45, 90] : [down]).map(v => wp + v).filter(v => down !== null || Math.cos(v * DEG) > -0.2)) for (let t = 0; t <= 1; t += 0.125) { const arm = armMix(was, to, t), v = 4 * hides(arm, dir) + 0.8 * t + Math.abs(wrapDeg(dir - wp)) / 45; if (!best || v < best.v - 1e-9) best = { v, arm, dir }; }
+        if (best) { tried.add(Math.round(best.dir - wp)); arms[hand] = best.arm; wp = normAngle(best.dir); }
+      }
     }
     // (dying without falling over: sitting or kneeling, he lets the hand with it sink to the ground)
     const sinks = m.kind === "death" && C.armed && arms.near && !f.free && f.i > 0.7 * m.frames && B.y > 0.4 * C.L;
@@ -464,9 +474,11 @@ function humanFrames(rig, m, opts, only = null) {
       const armed = dropWeapon(C, down, f.lie);
       return armed === down ? down : f.air ? notUnder(rig, armed) : notUnder(rig, dropWeapon(C, groundPose(rig, armed), f.lie));
     }
-    if (C.held && C.held.arm && C.has(C.held.arm)) {
-      const s = C.held.side === "front" ? "near" : "far", hit = strikes && blade && s === hand && !(f.arms.near.a === "rest" && f.arms.near.b === "rest");
-      pose = carryHeld(rig, pose, C.held, null, 1, hit ? Math.round(wrapDeg(wp - C.held.dir)) : 0);
+    for (const h of C.things) if (h.arm && C.has(h.arm)) {
+      const s = h.side === "front" ? "near" : "far", still = v => v.a === "rest" && v.b === "rest", hit = uses && h.id === blade.id && s === hand && !still(f.arms.near), other = uses && h.id !== blade.id && h.blade && !still(f.arms[armOf[s]]);
+      // (the blade in the other hand goes along its forearm, turned up a little: it guards)
+      const along2 = other && arms[s] ? cleanWeaponDir(mix(h.dir, 90 - arms[s][0] - arms[s][1], 1) - 20, h.dir) : 0;
+      pose = carryHeld(rig, pose, h, null, 1, hit ? Math.round(wrapDeg(wp - h.dir)) : other ? Math.round(wrapDeg(along2 - h.dir)) : 0);
     }
     if (B.y > 0.12 * C.L) for (const id of C.robe ? ["cape"] : ["cape", "skirt"]) if (C.has(id)) pose = heap(C, pose, id);
     if (reaches(C, pose, C.robe ? ["cape"] : ["cape", "skirt"])) pose = offGround(rig, pose, C.robe ? ["cape"] : ["cape", "skirt"]);
@@ -477,17 +489,25 @@ function humanFrames(rig, m, opts, only = null) {
     const sure = stand.filter(s => C.leg[s].feet === 3).map(s => `foot_${PART[s]}`), put = q => (f.air || stand.length ? onlyOver(C, q, sure) : groundPose(rig, q)), done = put(pose), held = C.armed ? dropWeapon(C, done, false) : done;
     return held === done ? done : onlyOver(C, held, sure);
   });
-  return { frames, d: P.d, L: C.L, plan: body.map(({ f, legs }) => ({ air: f.air, lie: f.lie, turn: f.turn, on: Object.fromEntries(SIDES.map(s => [s, Boolean(f.feet[s].on && !f.free)])), dx: Object.fromEntries(SIDES.map(s => [s, f.feet[s].dx])) })) };
+  if (tried.size > 1 && down === null && (m.kind === "idle" || m.kind === "other") && !only) return humanFrames(rig, m, opts, only, Math.max(...tried));
+  return { down: tried.size === 1 ? [...tried][0] : null, frames, d: P.d, L: C.L, plan: body.map(({ f, legs }) => ({ air: f.air, lie: f.lie, turn: f.turn, on: Object.fromEntries(SIDES.map(s => [s, Boolean(f.feet[s].on && !f.free)])), dx: Object.fromEntries(SIDES.map(s => [s, f.feet[s].dx])) })) };
+}
+
+/** how much of a blade (from the fist `at`, pointing to `dir`, `reach` long) lies over the head: 0 … 1 */
+function overHead(C, fk, B, at, dir, reach) {
+  const p = C.byId.get("head"), pv = pivotOf(p), h = fk.head, n = 12; let hit = 0;
+  for (let i = 1; i <= n; i++) { const [x, y] = turned(at.x + reach * i / n * Math.cos(dir * DEG) - h.x, at.y + reach * i / n * Math.sin(dir * DEG) - h.y, -h.angle), a = Math.floor(x + pv.x), b = Math.floor(y + pv.y); if (a >= 0 && b >= 0 && a < p.w && b < p.h && p.rgba[(b * p.w + a) * 4 + 3] >= 128) hit++; }
+  return hit / n;
 }
 
 /** do these parts come near the ground? (from their outlines, without drawing them: drawing is what takes the time; a bent leg is drawn a little thicker at the knee) */
 function reaches(C, pose, ids, fk = forwardKinematics(C.rig, pose)) { return ids.some(id => fk[id] && fk[id].y + lowOf(C.byId.get(id), fk[id].angle) * (pose.size?.[id] ? 1 + num(pose.size[id].h) / C.byId.get(id).h : 1) > C.by - 1 - (/^leg_/.test(id) ? 0.03 * C.H : 0)); }
 /** a hand that would reach into the ground doesn't hold the body up: the arm is lifted. stands: the body is where it is, else its lowest part will be on the ground */
 function armsUp(C, pose, stands) {
-  const low = (ids, fk) => Math.max(...ids.filter(id => fk[id]).map(id => fk[id].y + lowOf(C.byId.get(id), fk[id].angle) * (pose.size?.[id] ? 1 + num(pose.size[id].h) / C.byId.get(id).h : 1))), fk0 = forwardKinematics(C.rig, pose), line = stands ? C.by + 1 : low(C.rig.parts.map(p => p.id).filter(id => !/^arm_|^held$/.test(id)), fk0);
+  const low = (ids, fk) => Math.max(...ids.filter(id => fk[id]).map(id => fk[id].y + lowOf(C.byId.get(id), fk[id].angle) * (pose.size?.[id] ? 1 + num(pose.size[id].h) / C.byId.get(id).h : 1))), fk0 = forwardKinematics(C.rig, pose), line = stands ? C.by + 1 : low(C.rig.parts.map(p => p.id).filter(id => !/^arm_|^held/.test(id)), fk0);
   for (const s of SIDES) {
     const A = C.arm[s];
-    if (!A || (s === "near" && C.armed) || (C.held && PART[s] === C.held.side)) continue;
+    if (!A || (s === "near" && C.armed) || C.things.some(h => h.side === PART[s])) continue;
     const ids = A.two ? [A.id, A.lower] : [A.id], way = Math.sin(fk0[A.id].angle * DEG) > 0.15 ? 5 : -5;   // (it goes on the way it points: turned back it goes further back)
     for (let n = 0; n < 16 && low(ids, forwardKinematics(C.rig, pose)) > line + 0.5; n++) pose = { ...pose, rot: { ...pose.rot, [A.id]: normAngle(num(pose.rot?.[A.id]) + way) } };
   }
@@ -602,7 +622,7 @@ function flatCape(C, pose) {
 
 /** dying with something drawn in the hand: two frames he still has it, then it falls, topples forward and lies flat on the ground */
 function letGo(rig, bare, frames) {
-  const held = heldOf(rig), { byId, has } = chain(rig), p = byId.get("held"), pv = pivotOf(p), by = restInfo(rig).by, lower = by - restInfo(bare).by, px = pxOf(rig), GO = 2, pole = held.pole && Math.abs(Math.sin(held.dir * DEG)) > 0.64, spr = a => turnThing(p.rgba, p.w, p.h, a, pv);
+  const held = heldAll(rig).at(-1), { byId, has } = chain(rig), p = byId.get(held.id), pv = pivotOf(p), by = restInfo(rig).by, lower = by - restInfo(bare).by, px = pxOf(rig), GO = 2, pole = held.pole && Math.abs(Math.sin(held.dir * DEG)) > 0.64, spr = a => turnThing(p.rgba, p.w, p.h, a, pv);
   // lying: both ends touch the ground
   const flat = (pole ? (held.dir < 0 ? 0 : 180) : Math.abs(wrapDeg(held.dir)) <= 135 ? 0 : 180) - held.dir, wide = a => { const s = spr(a); let l = Infinity, r = -Infinity; for (let x = 0; x < s.w; x++) if (s.rgba[((s.h - 1) * s.w + x) * 4 + 3] >= 128 || (s.h > 1 && s.rgba[((s.h - 2) * s.w + x) * 4 + 3] >= 128)) { l = Math.min(l, x); r = Math.max(r, x); } return r - l; };
   let lie = flat, best = wide(flat), from = null, v = 0;
@@ -613,13 +633,13 @@ function letGo(rig, bare, frames) {
     if (held.arm && !has(held.arm)) return q;
     if (i < GO) {
       q = carryHeld(rig, q, held, null, 1, held.stands ? 0 : -8 * (i + 1));
-      const m = posePlacements(rig, q).map.get("held"), [cx, cy] = turned(held.mid.x, held.mid.y, m.angle);
+      const m = posePlacements(rig, q).map.get(held.id), [cx, cy] = turned(held.mid.x, held.mid.y, m.angle);
       from = { a: m.angle, x: m.P.x + cx, y: m.P.y + cy };
       return q;
     }
     v += i - GO + 1;
     const k = path[Math.min(path.length - 1, i - GO)], a = Math.round(from.a + wrapDeg(lie - from.a) * k), s = spr(a), [cx, cy] = turned(held.mid.x, held.mid.y, a), on = by + pv.y - Math.floor(pv.y) - (s.oy + s.h - 1), x = Math.round(from.x + px(8) * k - cx - 0.5) + 0.5;
-    return putPart(rig, q, "held", { x: x + pv.x - Math.floor(pv.x) - 0.5, y: held.stands ? on : Math.min(on, Math.round(from.y + px(2.2) * v - cy)), angle: a });
+    return putPart(rig, q, held.id, { x: x + pv.x - Math.floor(pv.x) - 0.5, y: held.stands ? on : Math.min(on, Math.round(from.y + px(2.2) * v - cy)), angle: a });
   });
 }
 
@@ -642,8 +662,9 @@ function bodyFrames(rig, m) {
 /** … with the feet each frame shows: as drawn where he stands, forward where he goes (rig.js autoLook) */
 function facedFrames(rig, m, opts) {
   let out = null;
-  const frames = withFeet(rig, { act: m.kind, loop: m.loop }, (r, only) => { const q = humanFrames(r, m, opts, only); out ||= q; return q.frames; });
-  return { ...out, frames };
+  const frames = withFeet(rig, { act: m.kind, loop: m.loop }, (r, only) => { const q = humanFrames(r, m, opts, only, only && (m.kind === "idle" || m.kind === "other") ? out?.down ?? null : null); out ||= q; return q.frames; });
+  const { down, ...rest } = out;
+  return { ...rest, frames };
 }
 
 export function motionFrames(rig, motion, opts = {}) {
@@ -651,7 +672,12 @@ export function motionFrames(rig, motion, opts = {}) {
   if (!m) return { id: "motion", fps: 8, loop: false, frames: [{ x: 0, y: 0, rot: {} }], hit: [], info: { d: 0, plan: [] } };
   let out;
   if (rig.body) out = bodyFrames(rig, m);
-  else if (m.kind === "death" && heldOf(rig)) { const bare = { ...rig, parts: rig.parts.filter(p => p.id !== "held") }; out = facedFrames(bare, m, opts || {}); out.frames = letGo(rig, bare, out.frames); }
+  else if (m.kind === "death" && heldOf(rig)) {
+    // (two things in the hands are let go one after the other)
+    const rigs = [rig]; while (heldAll(rigs[0]).length) { const last = heldAll(rigs[0]).at(-1).id; rigs.unshift({ ...rigs[0], parts: rigs[0].parts.filter(p => p.id !== last) }); }
+    out = facedFrames(rigs[0], m, opts || {});
+    for (let i = 1; i < rigs.length; i++) out.frames = letGo(rigs[i], rigs[i - 1], out.frames);
+  }
   else out = facedFrames(rig, m, opts || {});
   return { id: m.id, fps: m.fps, loop: m.loop, frames: out.frames, hit: [...m.hit], info: { d: out.d, L: out.L || 1, plan: out.plan, kind: m.kind } };
 }

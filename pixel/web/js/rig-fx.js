@@ -27,6 +27,11 @@ const wrap = a => { const v = ((a + 180) % 360 + 360) % 360 - 180; return v === 
 /** how big it may be: in steps of 0.05; what is typed may be finer. On the slider the big sizes are further apart, else half of it would be 4 to 8 */
 const MIN = FX.MIN_SCALE, MAX = FX.MAX_SCALE, SIZES = [...Array.from({ length: 56 }, (_, i) => Math.round(25 + i * 5) / 100), ...Array.from({ length: 20 }, (_, i) => 3.25 + i * 0.25)];
 const stepped = v => clamp(Math.round(v * 20) / 20, MIN, MAX);
+/** how fast, on the slider */
+const SPEEDS = [...Array.from({ length: 39 }, (_, i) => Math.round(10 + i * 5) / 100), ...Array.from({ length: 24 }, (_, i) => 2.25 + i * 0.25)];
+const nearest = (list, v) => list.reduce((a, s, i) => (Math.abs(s - v) < Math.abs(list[a] - v) ? i : a), 0);
+const PLAY = ["speed", "first", "last", "times", "lasts"];
+const short = v => Math.round(v * 100) / 100;
 /** an arrow going round, for the handle that turns */
 const TURN = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#10131a" stroke-width="5"><path d="M19 12a7 7 0 1 1-2.5-5.4"/><path d="M17.5 2.5v4.5H13"/></g><g stroke="#fff" stroke-width="2"><path d="M19 12a7 7 0 1 1-2.5-5.4"/><path d="M17.5 2.5v4.5H13"/></g></svg>')}") 12 12, grab`;
 const sec = v => `${Math.round(v * 10) / 10} 秒`;
@@ -35,6 +40,8 @@ export function createFx(R) {
   let S = null, U = null;         // rig.js' state and page elements while the editor is open
   let E = null;                   // the elements here
   let unwatch = null, unlisten = null, lastT = null, told = new Set();
+  let copied = null;              // an effect with all its settings, for 粘贴
+  let pull = null;                // a drag on the track: { stop }
 
   // ─── the document ────────────────────────────────────────────────────────────
 
@@ -79,6 +86,8 @@ export function createFx(R) {
   }
   const timing = (act = S.act) => ({ fps: S.doc.anims[act].fps, loop: S.doc.anims[act].loop, count: R.framesOf(act).length });
   const cellsOf = (e, t) => { const c = V.clipOf(e.effect).clip; return c ? FX.fxCells(e, c, t, timing()) : []; };
+  /** the clip as this keyframe or entry plays it: faster, cut, … (shared/fx-play.js) */
+  const playOf = (f, clip) => FX.fxPlay(clip, f, timing());
   /** the moment on the big canvas, in seconds since the action began */
   const now = () => (S.playing && S.playT !== null ? S.playT : S.frame / timing().fps);
 
@@ -86,7 +95,7 @@ export function createFx(R) {
   function tail() {
     const { fps, count } = timing();
     let t = 0;
-    for (const e of entries()) { const c = V.clipOf(e.effect).clip; if (c && !c.loop) t = Math.max(t, (e.start - count) / fps + c.count / c.fps); }
+    for (const e of entries()) { const c = V.clipOf(e.effect).clip; if (c) { const p = playOf(e, c); if (!p.loop) t = Math.max(t, (e.start - count) / fps + p.count / p.fps); } }
     return t;
   }
 
@@ -138,7 +147,7 @@ export function createFx(R) {
     };
   }
   const firstSize = () => clamp(Math.round((R.rigNow().height || REF_HEIGHT) / REF_HEIGHT - 0.35), 1, 4);
-  const SETTINGS = ["at", "dx", "dy", "angle", "turn", "follow", "align", "scale", "flipX", "flipY"];
+  const SETTINGS = ["at", "dx", "dy", "angle", "turn", "follow", "align", "scale", "flipX", "flipY", ...PLAY];
 
   function newId() { const used = new Set(listOf().map(f => f.id)); let n = 1; while (used.has(`fx${n}`)) n++; return `fx${n}`; }
 
@@ -164,6 +173,42 @@ export function createFx(R) {
     const old = was ? defaults(was, f.frame) : null, next = defaults(item, f.frame), touched = !old || SETTINGS.some(k => f[k] !== old[k]);
     change(q => { q.effect = item.key; q.name = item.name; if (!touched) for (const k of SETTINGS) if (k in next) q[k] = next[k]; });
     R.fitIfAuto();
+  }
+
+  // ─── copy, paste, once more ──────────────────────────────────────────────────
+
+  function copy() {
+    const f = selected();
+    if (!f) return;
+    copied = { ...structuredClone(f), name: V.effectName(f.effect, f.name) };
+    syncPaste();
+    toast(`「${copied.name}」复制好了。选一帧（别的动作也行），按 Ctrl+V 或者点「粘贴特效」`, "ok");
+  }
+  /** what: an effect; it comes onto the selected frame, with everything that was set */
+  function paste(what = copied) {
+    if (!what || S.mode === "slice") return;
+    if (listOf().length >= FX.MAX_FX) { toast(`一个动作最多 ${FX.MAX_FX} 个特效`, "err"); return; }
+    const id = newId(), frame = clamp(S.frame, 0, R.frameCount() - 1), { list, lost } = FX.cleanFx([{ ...structuredClone(what), id, frame }], { count: R.frameCount(), parts: R.partList().map(p => p.id), hands: hasHand() });
+    if (!list.length) return;
+    R.setPlaying(false);
+    if (S.mode !== "pose") R.setMode("pose");
+    R.edit(d => { if (!d.anims[S.act].frames && !d.anims[S.act].template) R.ownFrames(); put(S.act, [...listOf(), list[0]]); S.fxSel = id; });
+    if (lost.length) toast("这个人物没有原来挂的部件，先换了个地方挂着，可以在右边改");
+    R.fitIfAuto(); R.requestDraw();
+  }
+  const twice = () => paste(selected());
+  function syncPaste() {
+    if (!E) return;
+    E.pasteBtn.classList.toggle("hidden", !copied);
+    E.pasteBtn.title = copied ? `把复制的「${copied.name}」放到选中的这一帧，设置都一样 (Ctrl+V)` : "";
+  }
+  /** Ctrl + a letter → true = it was for here. Text he has marked on the page is copied as text */
+  function ctrl(e, k) {
+    if (e.shiftKey || S.mode === "slice" || S.live || pull) return false;
+    if (k === "c" && selected() && !String(window.getSelection() || "")) { copy(); return true; }
+    if (k === "v" && copied) { if (!e.repeat) paste(); return true; }
+    if (k === "d" && selected()) { if (!e.repeat) twice(); return true; }
+    return false;
   }
 
   function remove() {
@@ -193,21 +238,26 @@ export function createFx(R) {
     S.playT = null;
     baked.clear();
     told = new Set();
-    const sound = h("button", { type: "button", class: "fx-sound", "data-act": "fx-sound", onclick: () => { S.opt.fxSound = !S.opt.fxSound; R.saveOpts(); syncSound(); if (S.opt.fxSound) for (const k of allKeys()) V.loadSound(k); else V.stopSounds(); } });
+    const sound = h("button", { type: "button", class: "fx-sound", "data-act": "fx-sound", onclick: e => { if (e.detail) sound.blur(); /* (the space bar plays, it doesn't press this again) */ S.opt.fxSound = !S.opt.fxSound; R.saveOpts(); syncSound(); if (S.opt.fxSound) for (const k of allKeys()) V.loadSound(k); else V.stopSounds(); } });
     const syncSound = () => { const on = Boolean(S.opt.fxSound); sound.replaceChildren(icon(on ? "sound" : "soundOff", 14)); sound.classList.toggle("on", on); sound.title = on ? "播放时有特效的声音，点一下关掉" : "播放时没有声音，点一下打开特效的声音"; sound.setAttribute("aria-label", "特效的声音"); sound.setAttribute("aria-pressed", String(on)); };
     syncSound();
     E = { cells: h("div", { class: "fx-cells" }), items: h("div", { class: "fx-items" }), sound };
     // more than two rows: the track keeps its height and is turned over like a page
     E.more = h("button", { type: "button", class: "fx-more hidden", "data-act": "fx-more", onclick: () => { const t = E.track; t.scrollTop = t.scrollTop + t.clientHeight >= t.scrollHeight - 3 ? 0 : t.scrollTop + LANE; } });
     E.label = h("div", { class: "fx-label", title: "播放到那一帧，就发出那个特效" }, h("b", {}, "特效"), h("div", { class: "fx-label-btns" }, sound, E.more));
-    E.track = h("div", { class: "fx-track", onscroll: syncMore }, E.cells, E.items);
+    E.after = h("div", { class: "fx-after hidden" }); E.head2 = h("div", { class: "fx-playhead hidden" });
+    E.track = h("div", { class: "fx-track", onscroll: syncMore }, E.cells, E.items, E.after, E.head2);
+    // next to the last frame, over the part of the track that is behind it
+    E.note = h("div", { class: "fx-after-note hidden" });
+    E.pasteBtn = h("button", { class: "btn sm fx-add hidden", "data-act": "paste-fx", onclick: () => paste() }, icon("copy", 13), "粘贴特效");
     E.addBtn = h("button", { class: "btn sm fx-add", "data-act": "add-fx", title: "在选中的这一帧发出一个特效", onclick: () => choose(S.frame) }, icon("bolt", 13), "加特效");
+    syncPaste();
     unwatch = V.watch(arrived);
     unlisten = V.listenBench(m => (m.pp === "moved" ? moved(m) : refresh()));
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
     if (S.doc && allKeys().length) V.loadList().then(() => S === s && refresh());
-    return { label: E.label, track: E.track, cells: E.cells, addBtn: E.addBtn };
+    return { label: E.label, track: E.track, cells: E.cells, addBtn: h("span", { class: "fx-adds" }, E.pasteBtn, E.addBtn) };
   }
 
   function syncMore() {
@@ -224,6 +274,7 @@ export function createFx(R) {
   }
 
   function close() {
+    pull?.stop();
     unwatch?.();
     unlisten?.();
     unwatch = unlisten = null;
@@ -278,24 +329,40 @@ export function createFx(R) {
     const n = R.frameCount(), thumbs = [...U.thumbs.children].slice(0, n), pos = thumbs.map(t => ({ x: t.offsetLeft, w: t.offsetWidth }));
     if (!pos.length) return;
     const end = pos.at(-1).x + pos.at(-1).w, step = pos.length > 1 ? pos[1].x - pos[0].x : pos[0].w;
-    const X = f => { const i = clamp(Math.floor(f), 0, n - 1); return Math.min(end, pos[i].x + (f - i) * step); };
-    const { list, lost } = usable(), es = entries(), fps = timing().fps;
+    // frames → pixels; behind the last frame it goes on at the same pace. E.F: back again
+    const X = f => { const i = clamp(Math.floor(f), 0, n - 1); return f > n ? end + (f - n) * step : Math.min(end, pos[i].x + (f - i) * step); };
+    E.X = X; E.F = x => (x > end ? n + (x - end) / step : Math.min(n, (x - pos[0].x) / step)); E.step = step;
+    if (!E.note.isConnected) U.scroll?.append(E.note);
+    const { list, lost } = usable(), es = entries(), A = timing();
 
+    const spans = list.map((f, i) => { const { clip } = stateOf(f); if (!clip) return null; const { end: stop, p } = FX.fxSpan(f, clip, A); return { start: es[i].start, stop, p, clip }; });
+    const last = Math.max(n, ...spans.map(s => s?.stop || 0)), edge = last > n + 0.05 ? X(last) + 12 : end;
     const rows = [], items = list.map((f, i) => {
-      const e = es[i], st = stateOf(f), sure = Boolean(st.clip), dur = sure ? st.clip.count / st.clip.fps * fps : 0;
-      const stop = !sure ? f.frame + 1 : st.clip.loop ? n : e.start + dur, a = X(sure ? Math.min(e.start, f.frame) : f.frame), key = pos[f.frame].x + 11;
-      const label = Math.min(190, 30 + [...st.text].length * 12.5), left = key + label > end && key - label > 0;   // no room on the right: the name goes to the left
-      const b = Math.max(X(Math.min(stop, n)), key + 12), from = left ? Math.min(a, key - label) : a, to = left ? b : Math.max(b, Math.min(end, key + label));
-      return { f, e, st, a, b, key, left, from, to, over: stop > n + 0.05, lost: lost.some(l => l.id === f.id) };
+      const e = es[i], st = stateOf(f), q = spans[i], sure = Boolean(q), stop = sure ? q.stop : f.frame + 1, a = X(sure ? Math.min(e.start, f.frame) : f.frame), key = pos[f.frame].x + 15;
+      // (what was set about playing is said on the bar)
+      const speed = sure && !bare(f) ? `${f.speed ? `${short(f.speed)} 倍速` : ""}${q.p.long < q.clip.count ? " 截过" : ""}${!q.clip.loop && f.times > 1 ? ` ×${f.times}` : ""}`.trim() : "", text = speed ? `${st.text} · ${speed}` : st.text;
+      const label = Math.min(250, 30 + [...text].length * 12.5), left = key + label > edge && key - label > 0;   // no room on the right: the name goes to the left
+      const b = Math.max(X(stop), key + 12), from = left ? Math.min(a, key - label) : a, to = left ? b : Math.max(b, Math.min(edge, key + label));
+      return { f, e, st, q, text, a, b, key, left, from, to, over: stop > n + 0.05, lost: lost.some(l => l.id === f.id) };
     });
+    // (the one that is being dragged stays in its row)
+    const held = items.find(it => it.f.id === pull?.id);
+    if (held && pull.row !== undefined) { while (rows.length <= pull.row) rows.push([]); rows[pull.row].push(held); held.row = pull.row; }
     for (const it of [...items].sort((p, q) => p.from - q.from)) {
-      let r = rows.findIndex(end2 => end2 <= it.from - 4);
-      if (r < 0) r = rows.push(0) - 1;
-      rows[r] = it.to;
+      if (it.row !== undefined) continue;
+      let r = rows.findIndex(l => l.every(o => o.to <= it.from - 4 || o.from >= it.to + 4));
+      if (r < 0) r = rows.push([]) - 1;
+      rows[r].push(it);
       it.row = r;
     }
-    const lanes = Math.max(2, rows.length);
-    E.track.style.width = `${end + 2}px`;
+    const lanes = Math.max(2, rows.length), wide = Math.max(edge + 2, pull?.wide || 0), behind = wide - end - 2;
+    if (pull) pull.wide = wide;   // (shorter now: the page must not slide away under the mouse)
+    E.track.style.width = `${wide}px`;
+    E.after.classList.toggle("hidden", behind < 4); E.after.style.left = `${end + 2}px`; E.after.style.width = `${behind}px`;
+    E.after.dataset.frames = short(last - n);
+    const over = items.find(it => it.f.id === S.fxSel && it.over && !it.q.p.loop);
+    E.note.classList.toggle("hidden", behind < 70); E.note.style.left = `${end + 10}px`; E.note.style.width = `${Math.max(60, behind - 12)}px`;
+    E.note.replaceChildren(h("span", {}, last <= n + 0.05 ? "动作到这条线结束" : A.loop ? "动作从头再来，特效接着放完" : "动作到这条线结束，特效接着放完"), over ? h("button", { type: "button", class: "btn xs", "data-act": "fx-fit-here", title: "改速度，让特效和动作一起结束", onclick: fitAction }, "正好放完") : "");
     E.track.style.setProperty("--lanes", lanes);
     E.track.dataset.count = items.length;
 
@@ -308,11 +375,12 @@ export function createFx(R) {
 
     E.items.replaceChildren(...items.map(it => {
       const bad = it.st.state === "gone" || it.st.state === "bad", late = it.e?.late > 0;
-      const tip = bad ? `${it.st.text}，点一下重新选` : it.st.state === "off" ? `${it.st.name}（特效工作台没开${it.st.clip ? "，这是上次存下来的画面" : "，看不到画面"}）` : `${it.st.name}：第 ${it.f.frame + 1} 帧${it.f.align === "hit" ? "打中" : "开始"}${it.st.clip ? `，${it.st.clip.loop ? "一直放" : sec(it.st.clip.count / it.st.clip.fps)}` : ""}。拖动换一帧`;
+      const tip = bad ? `${it.st.text}，点一下重新选` : it.st.state === "off" ? `${it.st.name}（特效工作台没开${it.st.clip ? "，这是上次存下来的画面" : "，看不到画面"}）` : `${it.st.name}：第 ${it.f.frame + 1} 帧${it.f.align === "hit" ? "打中" : "开始"}${it.st.clip ? `，${it.q.p.loop ? "一直放到动作结束" : sec(it.q.p.count / it.q.p.fps)}` : ""}。拖中间换一帧，拖两头改长短`;
       const el = h("div", { class: `fx-item ${it.st.state}${it.f.id === S.fxSel ? " on" : ""}${late ? " late" : ""}${it.over ? " over" : ""}${it.left ? " left" : ""}`, title: tip, "data-fx": it.f.id, "data-frame": it.f.frame, "data-state": it.st.state, style: { left: `${it.from}px`, width: `${it.to - it.from}px`, top: `${it.row * LANE}px` } },
         h("i", { class: "fx-bar", style: { left: `${it.a - it.from}px`, width: `${it.b - it.a}px` } }),
+        ...(it.q ? [["start", it.a - it.from], ["end", it.b - it.from]].map(([side, x]) => h("i", { class: `fx-end ${side}`, "data-end": side, title: endTip(it, side), style: { left: `${x}px` } })) : []),
         h("span", { class: "fx-key", style: { left: `${it.key - it.from}px` } }, bad ? h("em", {}, "!") : null),
-        h("span", { class: "fx-name", style: it.left ? { right: `${it.to - it.key + 10}px`, maxWidth: `${it.key - it.from - 10}px` } : { left: `${it.key - it.from + 11}px`, maxWidth: `${it.to - it.key - 14}px` } }, it.st.text));
+        h("span", { class: "fx-name", style: it.left ? { right: `${it.to - it.key + 10}px`, maxWidth: `${it.key - it.from - 10}px` } : { left: `${it.key - it.from + 11}px`, maxWidth: `${it.to - it.key - 18}px` } }, it.text));
       el.addEventListener("pointerdown", onItemDown);
       return el;
     }));
@@ -322,10 +390,92 @@ export function createFx(R) {
     syncMore();
   }
 
-  /** click = select (and go to its frame); drag = another frame */
+  /** nothing set about playing */
+  const bare = f => !Object.keys(FX.cleanPlay(f)).length;
+  const cutting = alt => (S.opt.fxEnds === "cut") !== Boolean(alt);
+  const endTip = (it, side) => (it.q.clip.loop ? (side === "end" ? "拖动：放多久。拖到最后一帧 = 一直放到动作结束" : "拖动：从哪一帧开始")
+    : `拖动：${cutting(false) ? (side === "end" ? "截掉后面几张" : "截掉前面几张") : "放快、放慢，一张都不少"}。按住 Alt：${cutting(true) ? "截掉，速度不变" : "变快变慢"}`);
+  /** what is set about playing, in one line for the label at the mouse */
+  function playText(f, clip, side, cut) {
+    const { sec: s, p } = FX.fxSpan(f, clip, timing()), time = `${short(s)} 秒`;
+    if (clip.loop) return p.loop ? "一直放到动作结束" : `放 ${short(f.lasts)} 帧　时长 ${time}`;
+    return cut ? `第 ${(p.from || 0) + 1} 到 ${(p.from || 0) + (p.long || clip.count)} 张，共 ${clip.count} 张　速度 ${short(f.speed || 1)} 倍　时长 ${time}` : `速度 ${short(f.speed || 1)} 倍　时长 ${time}`;
+  }
+  const setPlay = (f, next) => { for (const k of ["frame", ...PLAY]) if (next[k] === undefined) delete f[k]; else f[k] = next[k]; };
+
+  /** one end of a bar is dragged (shared/fx.js says what that changes). Alt = the other way of the two; near a frame's edge it snaps, not with Shift; Escape = as before */
+  function onEndDown(e, side) {
+    const id = e.currentTarget.dataset.fx, row = Math.round(parseFloat(e.currentTarget.style.top) / LANE), x0 = e.clientX, page = U, t = E.track, box = U.scroll, frame0 = S.frame, sel0 = S.fxSel;
+    document.activeElement?.blur?.();
+    const at = { x: e.clientX, y: e.clientY, alt: e.altKey, shift: e.shiftKey }, f0 = structuredClone(listOf().find(q => q.id === id)), clip = stateOf(f0).clip, A = timing(), from = FX.fxSpan(f0, clip, A), off = e.clientX - t.getBoundingClientRect().left - E.X(side === "end" ? from.end : from.start);
+    const label = h("div", { class: "fx-tip" });
+    let moved = false, raf = 0;
+    t.setPointerCapture(e.pointerId);
+    select(id, { frame: false });
+    const draw = () => {
+      if (!moved) return;
+      let x = E.F(at.x - off - t.getBoundingClientRect().left);
+      const whole = Math.round(x);
+      if (!at.shift && Math.abs(x - whole) * E.step < 8) x = whole;
+      const f = selected(), cut = cutting(at.alt), next = { ...f0, ...FX.pullFx(f0, clip, A, { side, x, cut }) }, look = q => JSON.stringify([q.frame, FX.cleanPlay(q)]);
+      if (!f) return;
+      if (look(f) !== look(next)) {
+        R.liveEdit(() => setPlay(f, next));
+        if (S.frame !== f.frame && side === "start") { S.frame = f.frame; R.markFrame(f.frame); }
+        S.prevDirty = true;
+        sync(); R.syncPanel(); R.requestDraw();
+      }
+      label.textContent = playText(next, clip, side, cut);
+      if (!label.isConnected) document.body.append(label);
+      label.style.left = `${clamp(at.x, 8 + label.offsetWidth / 2, innerWidth - 8 - label.offsetWidth / 2)}px`; label.style.top = `${t.getBoundingClientRect().top - 30}px`;
+    };
+    // at the edge of what is seen of the track: it goes on
+    const creep = () => {
+      raf = requestAnimationFrame(creep);
+      const b = box.getBoundingClientRect(), d = at.x > b.right - 18 ? 1 : at.x < b.left + 18 ? -1 : 0;
+      if (!moved || !d) return;
+      const was = box.scrollLeft;
+      if (d > 0 && side === "end" && box.scrollLeft + box.clientWidth >= box.scrollWidth - 2) { pull.wide += 10; t.style.width = `${pull.wide}px`; }
+      box.scrollLeft += d * 10;
+      if (box.scrollLeft !== was) draw();
+    };
+    const move = ev => { Object.assign(at, { x: ev.clientX, y: ev.clientY, alt: ev.altKey, shift: ev.shiftKey }); if (!moved && Math.abs(at.x - x0) < 3) return; moved = true; t.classList.add("pulling"); draw(); };
+    const keys = ev => {
+      if (ev.key === "Alt" || ev.key === "Shift") { ev.preventDefault(); at[ev.key.toLowerCase()] = ev.type === "keydown"; draw(); } else if (ev.type === "keydown") { ev.preventDefault(); ev.stopPropagation(); if (ev.key === "Escape") stop(false); }
+    };
+    const stop = keep => {
+      if (pull !== mine) return;
+      pull = null;
+      cancelAnimationFrame(raf); label.remove(); t.classList.remove("pulling");
+      for (const [n, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) t.removeEventListener(n, f);
+      for (const n of ["keydown", "keyup"]) window.removeEventListener(n, keys, true);
+      if (U !== page || !S) return;
+      if (S.live) { if (keep) R.endLive(); else { S.frame = frame0; S.fxSel = sel0 || id; R.cancelLive(); } }
+      sync(); R.fitIfAuto(); R.requestDraw();
+    };
+    const end = ev => stop(ev.type === "pointerup");
+    const mine = pull = { id, row, wide: t.offsetWidth, stop: () => stop(false) };
+    for (const [n, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) t.addEventListener(n, f);
+    for (const n of ["keydown", "keyup"]) window.addEventListener(n, keys, true);
+    raf = requestAnimationFrame(creep);
+  }
+
+  /** the speed at which it ends together with the action */
+  function fitAction() {
+    const f = selected(), clip = f && stateOf(f).clip;
+    if (!clip || clip.loop) return;
+    const A = timing(), next = { ...f, ...FX.pullFx(f, clip, A, { side: "end", x: A.count }) }, { end } = FX.fxSpan(next, clip, A);
+    change(q => setPlay(q, next));
+    R.fitIfAuto(); R.requestDraw();
+    if (Math.abs(end - A.count) > 0.1) toast(end > A.count ? `最快 ${FX.MAX_SPEED} 倍还是放不完，可以截掉几张，或者早一点开始` : `最慢 ${FX.MIN_SPEED} 倍也填不满，可以多放几遍`);
+  }
+
+  /** click = select (and go to its frame); drag = another frame; at the ends: longer and shorter */
   function onItemDown(e) {
-    if (e.button !== 0 || S.busy) return;
+    if (e.button !== 0 || S.busy || pull) return;
     e.stopPropagation();
+    const grip = e.target.closest?.(".fx-end");
+    if (grip) { e.preventDefault(); onEndDown(e, grip.dataset.end); return; }
     const id = e.currentTarget.dataset.fx, x0 = e.clientX, page = U, t = E.track, f0 = listOf().find(q => q.id === id).frame;
     const at = x => { const i = [...page.thumbs.children].findIndex(k => x < k.getBoundingClientRect().right + 3); return i < 0 ? page.thumbs.children.length - 1 : i; }, from = at(x0);
     let moved = false;
@@ -347,10 +497,13 @@ export function createFx(R) {
       t.removeEventListener("pointermove", move);
       t.removeEventListener("pointerup", end);
       t.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", esc, true);
       t.classList.remove("dragging");
       if (U !== page || !S.live) return;
-      if (ev.type === "pointercancel") R.cancelLive(); else R.endLive();
+      if (ev.type !== "pointerup") { S.frame = f0; R.cancelLive(); } else R.endLive();
     };
+    const esc = ev => { if (ev.key === "Escape" && moved) { ev.preventDefault(); ev.stopPropagation(); end(ev); } };
+    window.addEventListener("keydown", esc, true);
     t.addEventListener("pointermove", move);
     t.addEventListener("pointerup", end);
     t.addEventListener("pointercancel", end);
@@ -459,7 +612,7 @@ export function createFx(R) {
 
   /** how big: slider (moves at once, one undo step) and number (taken when he is done typing) */
   function sizeRow(it) {
-    const at = v => SIZES.reduce((a, s, i) => (Math.abs(s - v) < Math.abs(SIZES[a] - v) ? i : a), 0), fit = () => { R.fitIfAuto(); R.requestDraw(); };
+    const at = v => nearest(SIZES, v), fit = () => { R.fitIfAuto(); R.requestDraw(); };
     const inp = h("input", { class: "inp", type: "number", step: 0.05, "data-field": "fx-size", "aria-label": "大小，几倍", onkeydown: e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); }, onchange: () => {
       const v = Number(inp.value);
       if (inp.value !== "" && Number.isFinite(v) && selected()) { change(q => { q.scale = clamp(Math.round(v * 100) / 100, MIN, MAX); }); fit(); }
@@ -470,6 +623,48 @@ export function createFx(R) {
     return h("label", { class: "rig-num has-range", title: `${MIN} 到 ${MAX} 倍。也可以在画面上拖框的四个角。整数倍的像素最整齐` }, h("span", {}, "大小"), bar, inp, h("span", { class: "muted" }, "倍"));
   }
 
+  /** a number that is taken when he is done typing. get() → what is shown ("" = nothing), set(v): v = NaN when the box was made empty */
+  function numBox(field, get, set, { step = 1, label = "", title = "", placeholder = "" } = {}) {
+    const inp = h("input", { class: "inp", type: "number", step, title, placeholder, "data-field": field, "aria-label": label, onkeydown: e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); }, onchange: () => { const v = inp.value === "" ? NaN : Number(inp.value); if (selected()) { set(v); R.fitIfAuto(); R.requestDraw(); } inp.value = get(); } });
+    U.syncs.push(() => { if (document.activeElement !== inp) inp.value = get(); });
+    return inp;
+  }
+
+  /** how it is played: speed, length, which pictures, how often, what dragging the ends does */
+  function playGroup(it, clip) {
+    const play = fn => { change(q => { fn(q); setPlay(q, { ...q, speed: undefined, first: undefined, last: undefined, times: undefined, lasts: undefined, ...FX.cleanPlay(q) }); }); R.fitIfAuto(); R.requestDraw(); }, now2 = () => playOf(it(), clip), span = () => FX.fxSpan(it(), clip, timing()), N = clip.count;
+    const speed = () => it().speed || 1, bar = h("input", { type: "range", min: 0, max: SPEEDS.length - 1, step: 1, "data-range": "fx-speed", "aria-label": "速度", oninput: () => { R.liveEdit(() => { const q = it(); q.speed = SPEEDS[+bar.value]; if (q.speed === 1) delete q.speed; }); sync(); }, onchange: () => { R.endLive(); R.fitIfAuto(); R.requestDraw(); } });
+    U.syncs.push(() => { if (SPEEDS[+bar.value] !== speed()) bar.value = nearest(SPEEDS, speed()); bar.setAttribute("aria-valuetext", `${speed()} 倍`); });
+    const quick = R.segmented([0.5, 1, 1.5, 2].map(n => [n, `${n} 倍`]), speed, v => play(q => { q.speed = v; }), "fx-speed");
+    const ends = R.segmented([["speed", "变快变慢", "拖特效条的两头：放快、放慢，一张都不少。按住 Alt 拖就是截掉"], ["cut", "截掉", "拖特效条的两头：截掉几张，速度不变。按住 Alt 拖就是变快变慢"]], () => S.opt.fxEnds || "speed", v => { S.opt.fxEnds = v; R.saveOpts(); sync(); }, "fx-ends");
+    const pics = h("span", { class: "muted" }), note = h("div", { class: "muted xs fx-play-note" }), fit = h("button", { type: "button", class: "btn sm", "data-act": "fx-fit", title: clip.loop ? "一直放到动作的最后一帧" : "改速度，让它和动作一起结束", onclick: () => (clip.loop ? play(q => { delete q.lasts; }) : fitAction()) }, clip.loop ? "一直放到最后" : "正好放完");
+    const normal = h("button", { type: "button", class: "btn sm", "data-act": "fx-play-reset", title: "原来的速度，整个放一遍", onclick: () => play(q => { for (const k of PLAY) delete q[k]; }) }, "恢复正常");
+    U.syncs.push(() => {
+      quick.sync(); ends.sync();
+      const f = it(), s = span(), A = timing(), cut = clip.hitFrame >= 0 && s.p.hitFrame < 0, past = s.end - A.count;
+      pics.textContent = `共 ${N} 张`;
+      normal.disabled = bare(f);
+      fit.disabled = clip.loop ? !f.lasts : Math.abs(past) < 0.05;
+      note.classList.toggle("warn-text", cut && f.align === "hit");
+      note.textContent = cut ? `打中的那一张（第 ${clip.hitFrame + 1} 张）截掉了${f.align === "hit" ? `，所以从第 ${f.frame + 1} 帧开始放` : ""}` : !s.p.loop && past > 0.05 ? `动作完了以后还要放 ${sec(past / A.fps)}` : clip.loop ? (s.p.loop ? "一直放到动作结束" : `放到第 ${Math.max(1, Math.ceil(s.end - 0.01))} 帧`) : `到第 ${Math.max(1, Math.ceil(s.end - 0.01))} 帧放完`;
+    });
+    const shown = v => (Number.isFinite(v) ? short(v) : "");
+    return R.group("播放",
+      h("label", { class: "rig-num has-range", title: `${FX.MIN_SPEED} 到 ${FX.MAX_SPEED} 倍，声音跟着一起变。也可以拖特效条的两头` }, h("span", {}, "速度"), bar, numBox("fx-speed", () => Math.round(speed() * 1000) / 1000, v => { if (v > 0) play(q => { q.speed = FX.speedIn(v); }); }, { step: 0.05, label: "速度，几倍" }), h("span", { class: "muted" }, "倍")),
+      quick.el,
+      h("div", { class: "fx-line" },
+        clip.loop
+          ? h("label", { title: "这个特效会一直转：放多少秒就停。空着 = 一直放到动作结束" }, "放", numBox("fx-length", () => (it().lasts ? shown(span().sec) : ""), v => play(q => { if (v > 0) q.lasts = v * timing().fps; else delete q.lasts; }), { step: 0.1, label: "放几秒", placeholder: "一直" }), h("span", { class: "muted" }, "秒"))
+          : h("label", { title: "从开始到放完一共几秒，填了就改速度" }, "时长", numBox("fx-length", () => shown(span().sec), v => { if (v > 0) play(q => { const p = now2(); q.speed = FX.speedIn(p.count / p.fps * speed() / v); }); }, { step: 0.1, label: "时长，几秒" }), h("span", { class: "muted" }, "秒")),
+        clip.loop ? null : h("label", { title: `连着放几遍，1 到 ${FX.MAX_TIMES}` }, "放", numBox("fx-times", () => it().times || 1, v => { if (v > 0) play(q => { q.times = clamp(Math.round(v), 1, FX.MAX_TIMES); }); }, { label: "放几遍" }), h("span", { class: "muted" }, "遍"))),
+      h("div", { class: "fx-line fx-pics", title: "只放其中几张图" },
+        h("label", {}, "从第", numBox("fx-first", () => (now2().from || 0) + 1, v => { if (v > 0) play(q => { const p = now2(), b = (p.from || 0) + (p.long || N) - 1; q.first = clamp(Math.round(v) - 1, 0, b); }); }, { label: "从第几张开始" })),
+        h("label", {}, "到第", numBox("fx-last", () => (now2().from || 0) + (now2().long || N), v => play(q => { const a = now2().from || 0, b = Number.isFinite(v) ? clamp(Math.round(v) - 1, a, N - 1) : N - 1; if (b === N - 1) delete q.last; else q.last = b; }), { label: "到第几张结束" })), pics),
+      note,
+      clip.loop ? null : h("div", { class: "fx-line fx-ends" }, h("span", {}, "拖两头时"), ends.el),
+      h("div", { class: "fx-flips" }, fit, normal));
+  }
+
   function panel() {
     const f = selected(), st = stateOf(f), it = () => selected() || f, clip = st.clip;
     const head = h("div", { class: "rig-group fx-head" },
@@ -477,7 +672,7 @@ export function createFx(R) {
         h("span", { class: "fx-head-pic" }, clip || st.state === "loading" ? V.movingPicture(f.effect, 56) : icon("warn", 22)),
         h("div", { class: "grow fx-head-text" },
           h("b", { title: st.name }, st.name),
-          h("div", { class: "row nowrap rig-btns" }, h("button", { type: "button", class: `btn sm ${st.state === "gone" ? "primary" : ""}`, "data-act": "fx-swap", onclick: () => choose(it().frame, replace) }, st.state === "gone" ? "重新选一个…" : "换一个…"), h("button", { type: "button", class: "btn sm ghost danger icon-only", "data-act": "fx-del", title: "删掉这个特效 (Delete)", "aria-label": "删掉这个特效", onclick: remove }, icon("trash", 13))))),
+          h("div", { class: "row rig-btns fx-head-btns" }, h("button", { type: "button", class: `btn sm ${st.state === "gone" ? "primary" : ""}`, "data-act": "fx-swap", onclick: () => choose(it().frame, replace) }, st.state === "gone" ? "重新选一个…" : "换一个…"), h("button", { type: "button", class: "btn sm ghost icon-only", "data-act": "fx-copy", title: "复制这个特效，设置一起带走 (Ctrl+C)。再选一帧粘贴 (Ctrl+V)", "aria-label": "复制这个特效", onclick: copy }, icon("copy", 13)), h("button", { type: "button", class: "btn sm ghost icon-only", "data-act": "fx-twice", title: "在选中的这一帧再放一个一样的 (Ctrl+D)", "aria-label": "再放一个一样的", onclick: twice }, icon("plus", 13)), h("button", { type: "button", class: "btn sm ghost danger icon-only", "data-act": "fx-del", title: "删掉这个特效 (Delete)", "aria-label": "删掉这个特效", onclick: remove }, icon("trash", 13))))),
       stateBox(f, st));
     if (st.state === "gone" && !clip) return [head];
 
@@ -485,7 +680,7 @@ export function createFx(R) {
     const at = h("select", { class: "inp", "data-field": "fx-at", onchange: e => { const v = e.target.value; e.target.blur(); change(q => { q.at = v; q.dx = 0; q.dy = 0; }); } }, places.map(p => h("option", { value: p.at }, p.name)));
     const lost = h("div", { class: "callout warn fx-note" });
     const when = R.segmented([["hit", "打中", "这一帧正好打中，特效提前一点开始"], ["start", "开始", "从这一帧开始放"]], () => it().align, v => change(q => { q.align = v; }), "fx-align");
-    const whenNote = h("div", { class: "muted xs fx-when" });
+    const whenNote = h("div", { class: "muted xs fx-when" }), how = h("span", { class: "muted xs" });
     const size = sizeRow(it), quick = R.segmented([0.5, 1, 2, 3].map(n => [n, `${n} 倍`]), () => it().scale, v => { change(q => { q.scale = v; }); R.fitIfAuto(); R.requestDraw(); }, "fx-scale");
     const flip = (field, label, title) => { const b = h("button", { type: "button", class: "rig-toggle", "data-act": field === "flipX" ? "fx-flip-x" : "fx-flip-y", title, onclick: () => { change(q => { if (q[field]) delete q[field]; else q[field] = true; }); R.fitIfAuto(); R.requestDraw(); } }, label); U.syncs.push(() => { const on = Boolean(it()[field]); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }); return b; };
     const asAdded = q => q.scale === firstSize() && !q.angle && !q.flipX && !q.flipY;
@@ -503,9 +698,10 @@ export function createFx(R) {
       lost.classList.toggle("hidden", !miss);
       if (miss) lost.replaceChildren(icon("warn", 13), h("span", {}, `原来挂的「${miss.part === "hand" ? "手" : R.partName(miss.part)}」没有了，先挂在「${places.find(p => p.at === list[i].at)?.name || "身上"}」。`));
       when.sync(); quick.sync();
-      const n = q.frame + 1;
+      const n = q.frame + 1, p = clip && playOf(q, clip);
+      how.textContent = !clip ? "" : p.loop ? "一直放到动作结束" : `一共 ${sec(p.count / p.fps)}`;
       if (q.align === "hit" && clip && e?.late > 0) whenNote.replaceChildren(h("span", { class: "warn-text" }, `前面的帧不够，打中会晚 ${e.late} 帧。`), h("button", { type: "button", class: "btn xs", "data-act": "fx-later", onclick: () => { const to = clamp(q.frame + Math.ceil(e.late), 0, R.frameCount() - 1); S.frame = to; change(x => { x.frame = to; }); } }, `挪到第 ${Math.min(R.frameCount(), n + Math.ceil(e.late))} 帧`));
-      else whenNote.textContent = q.align === "hit" ? (clip && clip.hitFrame < 0 ? `这个特效没有打中的时刻，就从第 ${n} 帧开始` : `第 ${n} 帧正好打中${e && e.start < q.frame - 0.05 ? "，前面一点先开始" : ""}`) : `从第 ${n} 帧开始放`;
+      else whenNote.textContent = q.align === "hit" ? (p && p.hitFrame < 0 ? `${clip.hitFrame < 0 ? "这个特效没有打中的时刻" : "打中的那一张截掉了"}，就从第 ${n} 帧开始` : `第 ${n} 帧正好打中${e && e.start < q.frame - 0.05 ? "，前面一点先开始" : ""}`) : `从第 ${n} 帧开始放`;
     });
     return [head,
       R.group("大小和方向",
@@ -513,12 +709,13 @@ export function createFx(R) {
         R.numberRow("转", () => it().angle, v => { it().angle = wrap(v); }, { min: -180, max: 180, range: true, field: "fx-angle", unit: "°", title: "也可以在画面上拖框上面的圆点。按住 Shift：每次 15°" }),
         h("div", { class: "fx-flips" }, flip("flipX", "左右翻转", "左右反过来；会飞的就往后飞"), flip("flipY", "上下翻转", "上下反过来"), back),
         check("turn", "跟着手或部件的方向转", "剑指哪边，特效就朝哪边")),
+      clip ? playGroup(it, clip) : null,
       R.group("从哪里发出", at, lost,
         h("div", { class: "rig-pair", title: "也可以直接在画面上拖。按住 Shift 按方向键：每次挪 1 像素" },
           R.numberRow("x", () => it().dx, v => { it().dx = Math.round(v); }, { min: -500, max: 500, field: "fx-x" }),
           R.numberRow("y", () => it().dy, v => { it().dy = Math.round(v); }, { min: -500, max: 500, field: "fx-y" })),
         check("follow", "发出以后跟着他走", "勾着：特效一直跟着那个地方动；不勾：留在发出来的地方")),
-      R.group([h("span", {}, "这一帧"), h("span", { class: "muted xs" }, clip ? (clip.loop ? "一直放到动作结束" : `特效长 ${sec(clip.count / clip.fps)}`) : "")], when.el, whenNote,
+      R.group([h("span", {}, "这一帧"), how], when.el, whenNote,
         check("sound", "有声音", "导出到游戏里带不带它的声音；这里播放要先点「特效」旁边的喇叭")),
       R.group("层级", layer.el, order),
       h("div", { class: "rig-group" },
@@ -550,7 +747,7 @@ export function createFx(R) {
     if (!e || !clip) return { e, clip: null, cell: null };
     const cell = cellsOf(e, t).at(-1);
     if (cell) return { e, clip, cell, t };
-    const at = e.start / timing().fps + Math.max(0, clip.hitFrame) / clip.fps, best = FX.fxCells(e, clip, at, timing()).at(-1);
+    const p = playOf(e, clip), at = e.start / timing().fps + Math.max(0, p.hitFrame) / p.fps, best = FX.fxCells(e, clip, at, timing()).at(-1);
     return { e, clip, cell: best || null, ghost: true, t: at };
   }
 
@@ -692,15 +889,16 @@ export function createFx(R) {
   function tick(t) {
     const from = lastT === null || t < lastT ? -1 : lastT;
     lastT = t;
+    if (S.playing && E?.X) { const { fps: f, count: n, loop: l } = timing(); E.head2.classList.remove("hidden"); E.head2.style.left = `${Math.min(E.X(l ? t * f % n : t * f), E.track.offsetWidth - 2)}px`; }
     if (!S.opt.fxSound) return;
     const { fps, count, loop } = timing(), round = count / fps;
     for (const e of entries()) {
       if (!e.sound) continue;
       const t0 = e.start / fps, k = loop && !e.loop ? Math.max(0, Math.floor((t - t0) / round)) : 0, at = t0 + k * round;
-      if (at > from && at <= t) V.playSound(e.effect);
+      if (at > from && at <= t) V.playSound(e.effect, e, { fps });
     }
   }
-  function stopped() { lastT = null; V.stopSounds(); }
+  function stopped() { lastT = null; E?.head2.classList.add("hidden"); V.stopSounds(); }
 
   // ─── for saving and baking ───────────────────────────────────────────────────
 
@@ -719,7 +917,7 @@ export function createFx(R) {
     if (list.length !== b.length) return false;
     if (!list.length) return true;
     const now2 = FX.bakeFx(R.rigNow(), { fps: a.fps, loop: a.loop, frames: R.framesOf(act) }, list, null, { ...R.snapOpts(), shift });
-    const same = e => JSON.stringify([e.id, e.effect, e.frame, e.align, e.at, e.turn, e.follow, e.scale, e.sound, e.layer || "", e.points.map(p => [p.dx, p.dy, p.angle, Boolean(p.flip)])]);
+    const same = e => JSON.stringify([e.id, e.effect, e.frame, e.align, e.at, e.turn, e.follow, e.scale, e.sound, e.layer || "", FX.cleanPlay(e), e.points.map(p => [p.dx, p.dy, p.angle, Boolean(p.flip)])]);
     return now2.every((e, i) => same(e) === same(b[i]));
   }
 
@@ -735,6 +933,6 @@ export function createFx(R) {
 
   return {
     open, close, sync, choose, select, unselect, remove, selected, framesChanged, motionChanged, entries, paint, pictureKey, tail, box, panel, panelKey,
-    drawGhost, drawOverlay, handle, hit, down, drag, key, hint, tick, stopped, saved, loaded, sameBaked, lostNote, now, has: act => listOf(act).length > 0
+    drawGhost, drawOverlay, handle, hit, down, drag, key, ctrl, hint, tick, stopped, saved, loaded, sameBaked, lostNote, now, has: act => listOf(act).length > 0
   };
 }
