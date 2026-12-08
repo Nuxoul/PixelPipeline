@@ -1,6 +1,6 @@
 /**
  * What the MCP server (mcp/server.mjs, so: some other AI) may do with the pixel workbench. Contract: docs/MCP-接口约定.md. The MCP server never opens a file of his
- * itself, it only asks here, and here is only what it may have: no pictures from paid services, no keys, no deleting, no path it can choose.
+ * itself, it only asks here, and here is only what it may have: no keys.
  *   GET  /api/mcp/characters                      { items }
  *   GET  /api/mcp/character?who=                  one, with its actions and effects
  *   GET  /api/mcp/guide?who=&kind=&text=          facts of the figure, examples, parts: what the motion guide is filled with

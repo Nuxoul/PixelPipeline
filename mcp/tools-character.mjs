@@ -49,8 +49,8 @@ export const CHARACTER_TOOLS = [
       const m = await s.pixel("/api/mcp/making", { signal }), chars = m.kinds.filter(k => k.character);
       return `A NEW CHARACTER, step by step
 1. A picture of it, one of two ways:
-   a) generate_image: the user's own image service draws it. EVERY PICTURE COSTS HIM MONEY: tell him first how many you are going to make (1 is normal). ${m.usual ? `It would use ${m.usual.model} of "${m.usual.service}".` : "He has no working image service at the moment: use b), or ask him to add one in the workbench (设置)."}
-   b) import_image: you draw it yourself (free): with your own image tool (give the file path or base64), or in letters, one row of text per row of pixels (below). Or a picture the user has.
+   a) generate_image: the image service the user set up in the workbench draws it. Use it whenever a picture is wanted, no need to ask first; 1 picture unless he wants more. ${m.usual ? `It would use ${m.usual.model} of "${m.usual.service}".` : "He has no working image service at the moment: use b), or ask him to add one in the workbench (设置)."}
+   b) import_image: you draw it yourself: with your own image tool (give the file path or base64), or in letters, one row of text per row of pixels (below). Or a picture the user has.
 2. cleanup_image when the cleaned picture isn't right yet: "height" says how many real pixels high the figure is to be (24 to 64 is usual, 32 to 48 animates well), "paint" changes single pixels.
 3. save_character, then cut_skeleton: the figure is cut into parts (head, arms, legs …) and can walk, stand, attack and die at once. Look at the two pictures, correct with "paint" and "joints".
 4. Other motions: list_motions, look with "motion", set_action; a new one: motion_guide. Effects: set_action_effects. 5. export.
@@ -71,9 +71,9 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     }
   },
   {
-    name: "generate_image", description: "Draws a new picture with the user's image service. EVERY PICTURE COSTS THE USER MONEY: tell him first how many; 1 unless he wants more. Only describe who or what it is: view, pixel look and background are added. 出图（花钱）。",
+    name: "generate_image", description: "Draws a new picture with the image service the user set up in the workbench. It is there for you to use whenever a picture is wanted, no need to ask first. Only describe who or what it is: view, pixel look and background are added. 出图。",
     inputSchema: obj({
-      subject: str("what to draw, e.g. 拿双刀的兔子刺客，黑色兜帽"), kind: str('from character_guide, default "character"'), style: WORD, count: { type: "integer", description: "1 to 4, default 1. Each one is paid" },
+      subject: str("what to draw, e.g. 拿双刀的兔子刺客，黑色兜帽"), kind: str('from character_guide, default "character"'), style: WORD, count: { type: "integer", description: "1 to 4, default 1" },
       references: { type: "array", items: { type: "string" }, description: "up to 4 pictures, assets or file paths to look like" }, view: str("default: side for characters"), width: num("of the finished sprite"), height: NUM, colors: NUM, outline: ON,
       prompt: str("your own whole prompt instead"), service: WORD, model: WORD, dry: yes("only show the prompt, free"), job: str("wait for one still being drawn")
     }),
@@ -119,7 +119,7 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     inputSchema: obj({
       character: WHO, body: { type: "string", enum: ["human", "dragon", "beast", "flyer", "slime", "snake", "spider"], description: "default: what it looks like. human = anything with head, arms and two legs" },
       paint: { type: "array", items: { type: "object" }, description: 'give pixels to another part: [{ "part": "arm_front_lower", "box": [x0, y0, x1, y1] or "pixels": [[x, y], …] }]. front = near side' }, joints: { type: "object", description: '{ "knee_front": [x, y] }' },
-      order: { type: "object", description: '{ "arm_back_upper": 3 }: higher = nearer to the viewer' }, parts_sheet: str('people only, when cutting goes wrong: a picture with all parts drawn apart; "draw" = ONE PAID PICTURE; "order" = show what it must be like'), restart: yes("cut by itself again, forget corrections"), job: WORD, nothing_new: yes("only show how it is cut now"), replace_edited: AGREED
+      order: { type: "object", description: '{ "arm_back_upper": 3 }: higher = nearer to the viewer' }, parts_sheet: str('people only, when cutting goes wrong: a picture with all parts drawn apart; "draw" = the image service draws it; "order" = show what it must be like'), restart: yes("cut by itself again, forget corrections"), job: WORD, nothing_new: yes("only show how it is cut now"), replace_edited: AGREED
     }, ["character"]),
     async run(s, a, signal) {
       if (a.parts_sheet || a.job) {
@@ -155,7 +155,7 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     name: "directions", description: "Front, back and other views of a character (4 or 8, left is mirrored). Without pictures and draw: shows what there is. The skeleton moves only the side views. 四方向 / 八方向。",
     inputSchema: obj({
       character: WHO, views: { type: "integer", enum: [4, 8] }, pictures: { type: "object", description: '{ "down": "c…" }: your own pictures. down = front, up = back' },
-      draw: { type: "array", items: { type: "string" }, description: 'e.g. ["down", "up"] by the image service: EACH IS ONE PAID PICTURE, tell the user first' }, note: WORD, style: WORD, service: WORD, model: WORD,
+      draw: { type: "array", items: { type: "string" }, description: 'e.g. ["down", "up"] by the image service, one picture each' }, note: WORD, style: WORD, service: WORD, model: WORD,
       dry: yes("only show the prompts, free"), replace_drawn: AGREED, job: WORD
     }, ["character"]),
     async run(s, a, signal) {

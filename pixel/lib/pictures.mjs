@@ -4,7 +4,7 @@
  *   readable(buf)                    → Promise<Buffer>: a WebP as PNG (webp.mjs), anything else as it is
  *   readableRaw(ctx, file)           a raw picture that is WebP → the name of its PNG (made once); anything else as it is
  *   drawImages(ctx, { prompt, n (1 to 4), size, refImages: [data URL], service, model, transparent, meta }, signal)
- *                                    the user's image service: COSTS HIM MONEY → { images: [{ file, w, h, png }], service, model, asked, got, errors, note }
+ *                                    the user's image service → { images: [{ file, w, h, png }], service, model, asked, got, errors, note }
  *   keepPicture(ctx, buf, meta)      a picture from somewhere else, like one of the service's → { file, w, h, png }
  *   picture(ctx, id)                 one of them: { id, rgba, w, h, meta, clean } (clean: it is real pixels already)
  *   keepClean(ctx, { rgba, w, h }, meta) → id

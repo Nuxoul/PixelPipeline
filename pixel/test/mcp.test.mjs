@@ -61,7 +61,7 @@ try {
   const tools = await c.tools(), bytes = JSON.stringify(tools).length;
   check(tools.length >= 26 && tools.every(t => /^[a-z_]+$/.test(t.name) && t.description.length > 20 && t.inputSchema.type === "object") && bytes < 24500, `${tools.length} 个工具，整张表 ${bytes} 个字符`);
   const words = JSON.stringify(tools);
-  check(!tools.some(t => /service|key$|config/.test(t.name)) && !/api key|secret/i.test(words) && /MONEY/.test(tools.find(t => t.name === "generate_image").description), "没有碰服务和密钥的工具；出图写明花钱");
+  check(!tools.some(t => /service|key$|config/.test(t.name)) && !/api key|secret/i.test(words) && /no need to ask first/.test(tools.find(t => t.name === "generate_image").description), "没有碰服务和密钥的工具；出图直接能用，不要求先问");
   check((await c.request("ping")).result && (await c.request("resources/list")).result.resources.length === 0 && (await c.request("nope/nope")).error?.code === -32601, "ping、空的资源表、不认识的方法");
   c.send("{ not json"); c.send(""); c.send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/whatever" })); c.send(JSON.stringify([{ jsonrpc: "2.0", id: "b1", method: "ping" }, { jsonrpc: "2.0", id: "b2", method: "ping" }])); await c.request("ping"); await sleep(50);
   check(c.other.some(m => m.error?.code === -32700) && c.other.some(m => Array.isArray(m) && m.length === 2) && c.other.every(m => typeof m === "object"), "坏的一行、通知、一次几条都行，stdout 上只有协议");
@@ -253,7 +253,7 @@ try {
   try {
     r = await c.call("generate_image", { subject: "兔子" }); check(r.isError && /设置/.test(r.text) && /import_image/.test(r.text), "没有出图服务：说去哪里加，也说能自己画");
     await http_("PUT", "/api/services", { services: [{ name: "旧服务", baseUrl: "http://127.0.0.1:1/v1", apiKey: "x", models: ["old"] }, { name: "假服务", baseUrl: `http://127.0.0.1:${paint.address().port}/v1`, format: "openai-images", apiKey: KEY, models: ["text-only", "gpt-image-fake"] }] });
-    r = await ok("character_guide", {}); check(/假服务/.test(r.text) && /cut_skeleton/.test(r.text) && /COSTS HIM MONEY/.test(r.text) && !r.text.includes(KEY), "说明：两条路、要什么样的图、有哪些服务，没有密钥");
+    r = await ok("character_guide", {}); check(/假服务/.test(r.text) && /cut_skeleton/.test(r.text) && /no need to ask first/.test(r.text) && !r.text.includes(KEY), "说明：两条路、要什么样的图、有哪些服务，没有密钥");
     r = await ok("generate_image", { subject: "拿双刀的兔子刺客", service: "假", dry: true }); check(orders.length === 0 && /拿双刀的兔子刺客/.test(r.text) && /strict SIDE VIEW/.test(r.text) && /gpt-image-fake/.test(r.text), "只看提示词不花钱：侧面、像素的要求都加上了");
     await no("generate_image", { subject: "兔子", count: 5, service: "假" }, /最多 4 张/, "一次要 5 张"); await no("generate_image", { subject: "兔子", service: "没有的" }, /假服务/, "没有这个服务"); await no("generate_image", {}, /subject/, "没说画什么"); await no("generate_image", { subject: "x", style: "没有的风格" }, /rpg16/, "没有这个风格"); check(orders.length === 0, "写错的一次都没花钱");
     r = await ok("generate_image", { subject: "拿双刀的兔子刺客，黑色兜帽", service: "假服务" });

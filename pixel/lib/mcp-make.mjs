@@ -310,7 +310,7 @@ const OWN = {
   async generate(ctx, b) {
     if (!String(b.subject || "").trim() && !String(b.prompt || "").trim()) throw fail(400, "要说画什么（subject）");
     const o = order(ctx, b), n = b.count === undefined ? 1 : b.count, refs = Array.isArray(b.references) ? b.references : [];
-    if (!Number.isInteger(n) || n < 1 || n > 4) throw fail(400, "count 要是 1 到 4：一次最多 4 张，每张都花用户的钱");
+    if (!Number.isInteger(n) || n < 1 || n > 4) throw fail(400, "count 要是 1 到 4：一次最多 4 张，要更多就再来一次");
     if (refs.length > 4) throw fail(400, "references 最多 4 张");
     const pick = pickService(ctx, b.service, b.model), given = refs.map(r => reference(ctx, r)), meta = { ...metaOf(o, b), source: { style: o.style?.name || "" } };
     if (b.dry === true) return { prompt: o.prompt, service: one(pick.service.name), model: pick.model, count: n, size: o.size, references: given.length + styleRefs(ctx, o.style).length };
@@ -394,7 +394,7 @@ const OWN = {
     if (!now.frames.right?.f) throw fail(400, "这个人物还没有侧面的站立图，先用 save_character 存一张");
     if ([...given.map(([k]) => k), ...draw].includes("right")) throw fail(400, "right 是骨骼用的站立图：要换它用 save_character 的 replace");
     if (!given.length && !draw.length) return { id: a.id, name: a.name, looked: true, missing, ...directionsView(ctx, a), views: count };
-    if (draw.length > 4) throw fail(400, "一次最多画 4 个方向，每个都花用户的钱");
+    if (draw.length > 8) throw fail(400, "最多 8 个方向");
     const taken = [...given.map(([k]) => k), ...draw].filter(d => now.frames[d]?.f && !now.frames[d].mirrored);
     if (taken.length && b.replace_drawn !== true) throw fail(409, `已经有${taken.map(d => `「${C.DIRECTIONS[d].name}」`).join("")}了（可能花过钱），换掉就没有了。先问用户，他同意了再带 replace_drawn: true`, { drawn: taken });
     const ver = a.versions.find(v => v.v === a.current) || a.versions.at(-1), im = decodePng(fs.readFileSync(path.join(now.dir, ver.file))), concept = C.frameFromRegion(im.rgba, im.w, im.h), style = choose(ctx.loadStyles(), b.style, "风格"), settings = { ...now.settings, note: typeof b.note === "string" ? b.note.slice(0, 1000) : now.settings.note };

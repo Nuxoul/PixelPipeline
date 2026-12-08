@@ -17,7 +17,7 @@ import { REST_TOOLS } from "./tools-rest.mjs";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const INSTRUCTIONS = `像素工作台 (pixel workbench) on the user's own computer: pixel characters with skeletons, their motions, pixel effects (VFX), export to game engines. What he can do in its pages, you can do here.
-A new character from nothing: character_guide → generate_image (the user's image service: EVERY PICTURE COSTS HIM MONEY, tell him how many first) or import_image (you draw it yourself, free) → cleanup_image if needed → save_character → cut_skeleton → it can walk, stand, attack and die → export.
+A new character from nothing: character_guide → generate_image (the image service the user set up: use it whenever a picture is wanted, no need to ask first) or import_image (you draw it yourself, free) → cleanup_image if needed → save_character → cut_skeleton → it can walk, stand, attack and die → export.
 A new motion: list_characters → motion_guide → try_motion (look at the picture, correct, try again) → save_motion → set_action → look.
 Often a ready one is enough: list_motions → look with "motion" → set_action.
 Small corrections of single frames: edit_frames. Front and back views: directions. Another picture for a character: cleanup_image (by its name) → save_character with "replace".
