@@ -1933,4 +1933,239 @@ function openEnd(B, P, n, rim) {
 }
 
 /** rig.body → (rig, pose, map of this placements() call): may put other pictures and places into the map, never changes the rig or its sprites */
-const SHAPERS = { __proto__: null, snake: bandOf };
+// ─── legs as thin as a line (rig.body "spider") ────────────────────────────────
+
+const limbCache = new WeakMap();
+/**
+ * A limb read across its line from the joint pv to its far end: for every row (a steep one) or column (a flat one) its pixels from edge to edge and how
+ * far their middle is off the line. Lines before the joint and behind the end belong to it too. null = there is no such limb
+ */
+function limbLines(p, pv, end) {
+  let m = limbCache.get(p.rgba);
+  if (!m) { m = new Map(); limbCache.set(p.rgba, m); }
+  const key = `${p.w}|${pv.x},${pv.y}|${end.x},${end.y}`, have = m.get(key);
+  if (have !== undefined) return have;
+  const { w, h } = p, src = keysCached(p.rgba, w, h), vx = end.x - pv.x, vy = end.y - pv.y, steep = Math.abs(vy) >= Math.abs(vx), n = steep ? h : w, across = steep ? w : h, at = (l, c) => (steep ? src[l * w + c] : src[c * w + l]);
+  const main = steep ? vy : vx, slope = main ? (steep ? vx : vy) / main : 0, j0 = Math.floor(steep ? pv.y : pv.x), c0 = steep ? pv.x : pv.y, lines = [];
+  for (let l = 0; l < n; l++) {
+    let a = across, e = -1;
+    for (let c = 0; c < across; c++) if (at(l, c)) { if (c < a) a = c; e = c; }
+    if (e < a) { lines.push(null); continue; }
+    const px = [];
+    // (a missing pixel is filled, a real gap stays one)
+    for (let c = a; c <= e; c++) px.push(at(l, c) || (at(l, c - 1) && at(l, c + 1)) || 0);
+    lines.push({ px, off: (a + e + 1) / 2 - (c0 + (l - j0) * slope) });
+  }
+  const first = lines.findIndex(Boolean);
+  let out = null;
+  if (first >= 0) {
+    // (a row without pixels: as the one before)
+    for (let l = first + 1; l < n; l++) if (!lines[l]) lines[l] = lines[l - 1];
+    let last = n - 1;
+    const own = l => { for (let c = 0; c < across; c++) if (at(l, c)) return true; return false; };
+    while (last > first && !own(last)) last--;
+    // the steps of the line it was drawn with are no shape of the limb: the offsets smooth
+    const off = lines.map((q, l) => { if (!q) return 0; let s = 0, k = 0; for (let d = -3; d <= 3; d++) { const r = l + d >= first && l + d <= last ? lines[l + d] : null; if (r) { s += (4 - Math.abs(d)) * r.off; k += 4 - Math.abs(d); } } return s / k; });
+    const wide = lines.slice(first, last + 1).map(q => q.px.length).sort((a, b) => a - b);
+    // what lies far before the joint or far behind the end is no limb along this line: such a part is turned like any other
+    const e0 = Math.min(j0, j0 + Math.round(main)), e1 = Math.max(j0, j0 + Math.round(main)), most = 0.6 * Math.abs(main) + 2 * wide[wide.length >> 1] + 2;
+    if (e0 - first <= most && last - e1 <= most) out = { steep, main, len: Math.hypot(vx, vy), j0, first, last, lines, off };
+  }
+  if (m.size > 200) m.clear();
+  m.set(key, out);
+  return out;
+}
+/** … drawn again from the pixel of its joint to the point (ux, uy) seen from there: rows or columns moved by whole pixels → like rotateSprite() */
+function limbTo(L, pv, ux, uy) {
+  const steep = Math.abs(uy) >= Math.abs(ux), main = steep ? uy : ux, M = Math.abs(main), dir = main < 0 ? -1 : 1, from = L.main < 0 ? -1 : 1, slope = main ? (steep ? ux : uy) / main : 0, long = Math.hypot(ux, uy);
+  // which side of the limb is left: turned from row to column (or upside down) its pixels go the other way round
+  const side = (st, v) => (st ? -Math.sign(v || 1) : Math.sign(v || 1)), flip = side(L.steep, L.main) !== side(steep, main) ? -1 : 1, thick = (Math.abs(L.main) / (L.len || 1)) / (long ? M / long : 1);
+  const n = Math.max(0, Math.round(M)), N = Math.abs(Math.round(L.main)), cap0 = from > 0 ? L.j0 - L.first : L.last - L.j0, end = L.j0 + from * N, cap1 = Math.max(0, from > 0 ? L.last - end : end - L.first), rows = [];
+  // (it always begins at its joint, where what it hangs on is, even when it is seen only farther down)
+  for (let j = -Math.max(0, cap0); j <= n + cap1; j++) {
+    const s = j <= 0 ? j : j >= n ? N + j - n : Math.round(j * N / n), l = clampTo(L.j0 + from * s, L.first, L.last), q = L.lines[l];
+    if (!q) continue;
+    const was = q.px.length, w = Math.max(1, Math.round(was * thick)), c = 0.5 + j * dir * slope + flip * L.off[l] * thick, a = Math.round(c - w / 2), px = [];
+    // (the edges stay, pixels in the middle are left out or doubled)
+    for (let i = 0; i < w; i++) { const k = w === was ? i : w < was ? (i < Math.ceil(w / 2) ? i : was - (w - i)) : i < Math.ceil(was / 2) ? i : i >= w - Math.floor(was / 2) ? was - (w - i) : (was - 1) >> 1; px.push(q.px[flip < 0 ? was - 1 - k : k]); }
+    // every row touches the one before
+    const b = rows.at(-1);
+    let x0 = a;
+    if (b) { while (x0 > b.a + b.px.length) { px.unshift(px[0]); x0--; } while (x0 + px.length < b.a) px.push(px.at(-1)); }
+    rows.push({ j: j * dir, a: x0, px });
+  }
+  if (!rows.some(r => r.px.some(Boolean))) return { rgba: new Uint8ClampedArray(0), w: 0, h: 0, ox: 0, oy: 0, fx: frac(pv.x), fy: frac(pv.y) };
+  const j0 = Math.min(...rows.map(r => r.j)), j1 = Math.max(...rows.map(r => r.j)), a0 = Math.min(...rows.map(r => r.a)), a1 = Math.max(...rows.map(r => r.a + r.px.length - 1)), w = (steep ? a1 - a0 : j1 - j0) + 1, h = (steep ? j1 - j0 : a1 - a0) + 1, out = new Uint32Array(w * h);
+  for (const r of rows) r.px.forEach((k, i) => { if (!k) return; const x = steep ? r.a + i - a0 : r.j - j0, y = steep ? r.j - j0 : r.a + i - a0; out[y * w + x] = k; });
+  return { rgba: rgbaOf(out), w, h, ox: steep ? a0 : j0, oy: steep ? j0 : a0, fx: frac(pv.x), fy: frac(pv.y) };
+}
+const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/** the far end of the lower half of a leg: the pixel farthest from its joint, in the part's own pixels */
+const endCache = new WeakMap();
+function endOf(p) {
+  const pv = pivotOf(p), key = `${p.w}|${pv.x},${pv.y}`, had = endCache.get(p.rgba);
+  if (had && had.key === key) return had.end;
+  const src = keysCached(p.rgba, p.w, p.h), end = { x: pv.x, y: pv.y };
+  let best = -1;
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) if (src[y * p.w + x]) { const d = (x + 0.5 - pv.x) ** 2 + (y + 0.5 - pv.y) ** 2; if (d > best) { best = d; end.x = x + frac(pv.x); end.y = y + frac(pv.y); } }
+  endCache.set(p.rgba, { key, end });
+  return end;
+}
+
+const thickCache = new WeakMap();
+/** how wide a limb is along its line from pv to end */
+function thickOf(p, pv, end) {
+  let m = thickCache.get(p.rgba); if (m === undefined) { m = 0; for (const k of keysCached(p.rgba, p.w, p.h)) if (k) m++; thickCache.set(p.rgba, m); }
+  return m / Math.max(1, Math.hypot(end.x - pv.x, end.y - pv.y));
+}
+/** a thick limb turned like any other part, and a bit longer or shorter along its line so that it ends where the next one begins */
+function limbTurned(p, pv, end, ux, uy, angle, thick) {
+  const vx = end.x - pv.x, vy = end.y - pv.y, lv = Math.hypot(vx, vy), lu = Math.hypot(ux, uy), f = clampTo(lu / (lv || 1), 0.7, 1.4);
+  // (hip and knee nearly in one place: there is no line)
+  if (lv < 0.4 * thick || lu < 1 || Math.abs(lu - lv) < 0.75) return rotateSprite(p.rgba, p.w, p.h, angle, pv);
+  let m = limbCache.get(p.rgba); if (!m) { m = new Map(); limbCache.set(p.rgba, m); }
+  const key = `t|${p.w}|${pv.x},${pv.y}|${end.x},${end.y}|${Math.round(ux * 8)},${Math.round(uy * 8)}`, have = m.get(key);
+  if (have) return have;
+  // along the limb v → u · f, across it only turned
+  const ax = vx / lv, ay = vy / lv, bx = ux / lu, by = uy / lu, A = ax * bx * f + ay * by, C = ay * bx * f - ax * by, E = ax * by * f - ay * bx, F = ay * by * f + ax * bx, det = A * F - C * E, fx = frac(pv.x), fy = frac(pv.y);
+  const inv = [F / det, -E / det, -C / det, A / det, 0, 0]; inv[4] = pv.x - inv[0] * fx - inv[2] * fy; inv[5] = pv.y - inv[1] * fx - inv[3] * fy;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of [[0, 0], [p.w, 0], [0, p.h], [p.w, p.h]]) { const X = fx + A * (x - pv.x) + C * (y - pv.y), Y = fy + E * (x - pv.x) + F * (y - pv.y); x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
+  const X0 = Math.floor(x0) - 1, Y0 = Math.floor(y0) - 1, cr = cropKeys(majoritySample(upscaled(p.rgba, p.w, p.h), inv, X0, Y0, Math.ceil(x1) + 1 - X0, Math.ceil(y1) + 1 - Y0), Math.ceil(x1) + 1 - X0, Math.ceil(y1) + 1 - Y0);
+  const out = cr ? { rgba: rgbaOf(cr.keys), w: cr.w, h: cr.h, ox: X0 + cr.x, oy: Y0 + cr.y, fx, fy } : { rgba: new Uint8ClampedArray(0), w: 0, h: 0, ox: 0, oy: 0, fx, fy };
+  if (m.size > 200) m.clear();
+  m.set(key, out);
+  return out;
+}
+
+const THIN = /^(leg\d_(upper|lower)|arm)_(front|back)$/;
+/**
+ * The legs of a spider in a pose: one or two pixels wide they fall to pieces when they are turned, so their rows are moved along the line from joint to
+ * joint instead. The upper half always ends where the lower one begins, so a knee never opens. As it stands nothing is touched.
+ */
+function thinLegs(rig, pose, map) {
+  const kid = new Map(), posed = Boolean(pose) && [pose.rot, pose.shift, pose.size, pose.bend].some(o => o && Object.keys(o).length);
+  // (its own next piece: another leg may hang on it too)
+  for (const m of map.values()) { const up = m.part.parent; if (up && THIN.test(up) && m.id === up.replace("upper", "lower").replace("arm", "claw") && m.id !== up) kid.set(up, m); }
+  for (const m of map.values()) {
+    const own = pose && ((pose.size && pose.size[m.id]) || (pose.bend && pose.bend[m.id]));
+    if (own || !LIMB.test(m.id)) continue;
+    const p = posed ? whole(m.part) : m.part, pv = pivotOf(p);
+    if (!THIN.test(m.id)) { if (m.spr.w && /^(feelers|jaws)$/.test(m.id) && m.angle % 90 && allThin(p)) m.spr = turnedThin(p, pv, m.angle); else if (p !== m.part) m.spr = rotateSprite(p.rgba, p.w, p.h, m.angle, pv); else continue; Object.assign(m, placeSprite(m.spr, m.P)); continue; }
+    const k = kid.get(m.id), end = k ? atOf(k.part) : endOf(p), [tx, ty] = turn(end.x - pv.x, end.y - pv.y, m.angle), ux = k ? k.P.x - m.P.x : tx, uy = k ? k.P.y - m.P.y : ty;
+    if (Math.abs(ux - end.x + pv.x) < 0.5 && Math.abs(uy - end.y + pv.y) < 0.5) { if (m.angle || p !== m.part) { m.spr = rotateSprite(p.rgba, p.w, p.h, 0, pv); Object.assign(m, placeSprite(m.spr, m.P)); } continue; }
+    const thick = thickOf(p, pv, end), L = thick < 4.5 ? limbLines(p, pv, end) : null;
+    m.spr = L ? limbTo(L, pv, ux, uy) : k ? limbTurned(p, pv, end, ux, uy, m.angle, thick) : rotateSprite(p.rgba, p.w, p.h, m.angle, pv);
+    Object.assign(m, placeSprite(m.spr, m.P));
+  }
+  if (!posed) return;
+  for (const id of ["abdomen", "head"]) { const m = map.get(id), on = TRUNK.filter(q => q !== id).map(q => map.get(q)).filter(q => q && q.spr.w); if (m && m.spr.w && on.length) joinedTo(m, on); }
+  const trunk = mainTrunk(TRUNK.map(id => map.get(id)).filter(m => m && m.spr.w));
+  for (const m of map.values()) if (LIMB.test(m.id)) { const to = map.get(m.part.parent); if (to && to.spr.w && m.spr.w) joinedTo(m, TRUNK.includes(to.id) ? trunk : [to]); }
+}
+const inkAt = (q, x, y) => x >= q.x && y >= q.y && x < q.x + q.spr.w && y < q.y + q.spr.h && q.spr.rgba[((y - q.y) * q.spr.w + x - q.x) * 4 + 3] >= 128, pieceCache = new WeakMap();
+/** body, hind body and head as they are drawn, without stray pieces that touch nothing else of them: no limb is joined to those */
+function mainTrunk(list) {
+  const of = list.map(m => { let p = pieceCache.get(m.spr.rgba); if (!p) { p = pieces8(keysOf(m.spr.rgba, m.spr.w * m.spr.h), m.spr.w, m.spr.h); pieceCache.set(m.spr.rgba, p); } return p; }), most = Math.max(0, ...of.flat().map(p => p.length));
+  return list.map((m, k) => {
+    const off = of[k].filter(p => p.length < 0.1 * most && !p.some(i => { const x = m.x + i % m.spr.w, y = m.y + Math.floor(i / m.spr.w); return list.some((q, n) => n !== k && [-1, 0, 1].some(j => [-1, 0, 1].some(e => inkAt(q, x + e, y + j)))); }));
+    if (!off.length) return m;
+    const rgba = m.spr.rgba.slice(); for (const p of off) for (const i of p) rgba[i * 4 + 3] = 0;
+    return { ...m, spr: { ...m.spr, rgba } };
+  });
+}
+/** the pieces of a picture of colour keys (corners count): [[pixel, …], …] */
+function pieces8(src, w, h) {
+  const done = new Uint8Array(w * h), list = [];
+  for (let s = 0; s < w * h; s++) if (src[s] && !done[s]) { const px = [s]; done[s] = 1; for (let a = 0; a < px.length; a++) { const x = px[a] % w, y = (px[a] / w) | 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const X = x + i, Y = y + j, q = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && src[q] && !done[q]) { done[q] = 1; px.push(q); } } } list.push(px); }
+  return list;
+}
+const wholeCache = new WeakMap();
+/** a limb in one piece: what is seen of it on both sides of something in front of it is joined, single pixels are left out → the part itself, or one like it */
+function whole(p) {
+  const had = wholeCache.get(p.rgba);
+  if (had && had.w === p.w) return had.rgba === p.rgba ? p : { ...p, rgba: had.rgba };
+  const { w, h } = p, src = keysCached(p.rgba, w, h), list = pieces8(src, w, h);
+  let rgba = p.rgba;
+  if (list.length > 1) {
+    list.sort((a, b) => b.length - a.length);
+    const out = src.slice(), all = list.reduce((a, l) => a + l.length, 0), main = list[0].slice(), r = Math.max(0.5, Math.min(2.5, 0.22 * all / Math.max(1, Math.hypot(w, h))));
+    for (const px of list.slice(1)) {
+      if (px.length < Math.max(3, 0.04 * all) && !/^feelers|^jaws/.test(p.id)) { for (const i of px) out[i] = 0; continue; }
+      let best = Infinity, a = 0, b = 0;
+      for (const i of px) for (const j of main) { const d = (i % w - j % w) ** 2 + (((i / w) | 0) - ((j / w) | 0)) ** 2; if (d < best) { best = d; a = i; b = j; } }
+      const n = Math.max(1, Math.abs(a % w - b % w), Math.abs(((a / w) | 0) - ((b / w) | 0))), e = Math.ceil(r);
+      if (!/^feelers|^jaws/.test(p.id)) for (let t = 0; t <= n; t++) { const x = a % w + (b % w - a % w) * t / n, y = ((a / w) | 0) + (((b / w) | 0) - ((a / w) | 0)) * t / n; for (let j = -e; j <= e; j++) for (let i = -e; i <= e; i++) { const X = Math.round(x) + i, Y = Math.round(y) + j; if (Math.hypot(i, j) <= r + 0.01 && X >= 0 && Y >= 0 && X < w && Y < h && !out[Y * w + X]) out[Y * w + X] = src[t * 2 < n ? a : b]; } }
+      main.push(...px);
+    }
+    rgba = rgbaOf(out);
+  }
+  wholeCache.set(p.rgba, { rgba, w });
+  return rgba === p.rgba ? p : { ...p, rgba };
+}
+const LIMB = /^(leg|arm|claw|finger|tail|sting|feelers|jaws)/, TRUNK = ["body", "abdomen", "head"], fineCache = new WeakMap();
+/** nothing but lines: hardly a pixel with one on every side */
+function allThin(p) {
+  if (fineCache.has(p.rgba)) return fineCache.get(p.rgba);
+  const s = keysCached(p.rgba, p.w, p.h); let n = 0, full = 0;
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) if (s[y * p.w + x]) { n++; if (x && y && x < p.w - 1 && y < p.h - 1 && s[y * p.w + x - 1] && s[y * p.w + x + 1] && s[(y - 1) * p.w + x] && s[(y + 1) * p.w + x]) full++; }
+  fineCache.set(p.rgba, full < 0.12 * n);
+  return full < 0.12 * n;
+}
+/** thin lines turned pixel by pixel: what touched goes on touching → like rotateSprite() */
+function turnedThin(p, pv, angle) {
+  let m = limbCache.get(p.rgba); if (!m) { m = new Map(); limbCache.set(p.rgba, m); }
+  const key = `f|${p.w}|${pv.x},${pv.y}|${angleKey(angle)}`, have = m.get(key);
+  if (have) return have;
+  const s = keysCached(p.rgba, p.w, p.h), fx = frac(pv.x), fy = frac(pv.y), at = (x, y) => { const [vx, vy] = turn(x + 0.5 - pv.x, y + 0.5 - pv.y, angle); return [Math.floor(fx + vx + 1e-7), Math.floor(fy + vy + 1e-7)]; }, pts = [];
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+    const k = s[y * p.w + x]; if (!k) continue;
+    const a = at(x, y); pts.push([...a, k]);
+    for (const [i, j] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) if (x + i >= 0 && x + i < p.w && y + j < p.h && s[(y + j) * p.w + x + i]) { const b = at(x + i, y + j); if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) > 1) pts.push([Math.round((a[0] + b[0]) / 2), Math.round((a[1] + b[1]) / 2), k]); }
+  }
+  const x0 = Math.min(...pts.map(q => q[0])), y0 = Math.min(...pts.map(q => q[1])), w = Math.max(...pts.map(q => q[0])) - x0 + 1, h = Math.max(...pts.map(q => q[1])) - y0 + 1, out = new Uint32Array(w * h);
+  for (const [x, y, k] of pts) out[(y - y0) * w + x - x0] = k;
+  const r = { rgba: rgbaOf(out), w, h, ox: x0, oy: y0, fx, fy };
+  if (m.size > 200) m.clear();
+  m.set(key, r);
+  return r;
+}
+/** a limb that came off what it hangs on when both were turned and moved by whole pixels goes on until it touches it, in its own colours */
+function joinedTo(m, on) {
+  const ink = inkAt, there = (x, y) => on.some(q => ink(q, x, y)), X = Math.floor(m.P.x), Y = Math.floor(m.P.y), { w, h, rgba } = m.spr;
+  // (well inside both: nothing to do)
+  if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([i, j]) => ink(m, X + i, Y + j) && there(X + i, Y + j))) return;
+  let n = 0, touch = 0, a = null, b = null, best = Infinity;
+  for (let y = m.y; y < m.y + h; y++) for (let x = m.x; x < m.x + w; x++) if (ink(m, x, y)) {
+    n++;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (there(x + i, y + j)) { touch++; i = j = 2; }
+    const d = (x - X) ** 2 + (y - Y) ** 2; if (d < best) { best = d; a = [x, y]; }
+  }
+  const wide = n / Math.max(1, 0.8 * Math.hypot(w, h)), need = Math.max(1, 0.45 * wide);
+  if (!n || touch >= need) return;
+  best = Infinity;
+  for (const to of on) for (let y = to.y; y < to.y + to.spr.h; y++) for (let x = to.x; x < to.x + to.spr.w; x++) if (ink(to, x, y)) { const d = (x - a[0]) ** 2 + (y - a[1]) ** 2 + 0.2 * ((x - X) ** 2 + (y - Y) ** 2); if (d < best) { best = d; b = [x, y]; } }
+  if (!b) return;
+  // the pixel of the limb nearest to that one, and the colour it has most around there
+  best = Infinity;
+  for (let y = m.y; y < m.y + h; y++) for (let x = m.x; x < m.x + w; x++) if (ink(m, x, y)) { const d = (x - b[0]) ** 2 + (y - b[1]) ** 2; if (d < best) { best = d; a = [x, y]; } }
+  const src = keysOf(rgba, w * h), c = new Map(), r = Math.max(1, Math.round(0.5 * wide));
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (ink(m, a[0] + x, a[1] + y)) { const k = src[(a[1] + y - m.y) * w + a[0] + x - m.x]; c.set(k, (c.get(k) || 0) + 1); }
+  // (not its outline, when it has another colour: that would be a black thread)
+  const all = new Map(), light = v => 0.3 * (v & 255) + 0.59 * ((v >>> 8) & 255) + 0.11 * ((v >>> 16) & 255);
+  for (const v of src) if (v) all.set(v, (all.get(v) || 0) + 1);
+  const dark = Math.min(...[...all.keys()].map(light)), inner = [...all].filter(([v, m]) => light(v) > dark + 12 && m >= 0.1 * n).sort((p, q) => q[1] - p[1])[0];
+  let k = [...c].sort((p, q) => q[1] - p[1])[0][0];
+  if (inner && light(k) <= dark + 12) k = inner[0];
+  const R = need > 1 ? need / 2 : 0.5, e = Math.ceil(R), x0 = Math.min(m.x, b[0] - e), y0 = Math.min(m.y, b[1] - e), x1 = Math.max(m.x + w - 1, b[0] + e), y1 = Math.max(m.y + h - 1, b[1] + e), W = x1 - x0 + 1, H = y1 - y0 + 1, out = new Uint32Array(W * H);
+  const steps = Math.max(1, Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+  for (let t = 0; t <= steps; t++) { const x = a[0] + (b[0] - a[0]) * t / steps, y = a[1] + (b[1] - a[1]) * t / steps; for (let j = -e; j <= e; j++) for (let i = -e; i <= e; i++) if ((Math.hypot(i, j) <= R || (!i && !j)) && Math.round(y) + j <= Math.max(m.y + h - 1, b[1])) { const u = Math.round(x) + i - x0, v = Math.round(y) + j - y0; if (u >= 0 && v >= 0 && u < W && v < H) out[v * W + u] = k; } }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (src[y * w + x]) out[(y + m.y - y0) * W + x + m.x - x0] = src[y * w + x];
+  const cr = cropKeys(out, W, H);
+  m.spr = { ...m.spr, rgba: rgbaOf(cr.keys), w: cr.w, h: cr.h, ox: m.spr.ox + x0 + cr.x - m.x, oy: m.spr.oy + y0 + cr.y - m.y }; m.x = x0 + cr.x; m.y = y0 + cr.y;
+}
+
+const SHAPERS = { __proto__: null, snake: bandOf, spider: thinLegs };
+/** for shared/bodies/spider.js: where the far end of a leg is, and the legs drawn into a map like the one of placements() */
+export const limbTools = { endOf, draw: thinLegs };

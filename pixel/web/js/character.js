@@ -11,9 +11,11 @@ import { icon } from "./icons.js";
 import { pixelize } from "/shared/pixelize.js";
 import * as C from "/shared/character.js";
 import * as HD from "/shared/hands.js";
+import * as FX from "/shared/fx.js";
+import * as V from "./fx-clips.js";
 
 const LS = "pp.character.v1";
-const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow";
+const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow", FX_LS = "pp.character.fx";
 // 2: hands guessed at waist height and angles meaning where the weapon points (with its own direction, aim);
 // hands saved before are guessed again once (they sat on the face and their angles meant something else)
 // 3: swinging actions turn the weapon with the arm
@@ -21,10 +23,13 @@ const HANDS_V = 3;
 let S = null;          // state of the open character
 let W = null;          // weapon preview: { id, asset, rgba, w, h, canvas, show }
 let ticker = 0;        // preview animation timer
+let fxOn = localStorage.getItem(FX_LS) !== "0", fxStop = null;   // effects in the previews
 
 export function leave() {
   if (ticker) cancelAnimationFrame(ticker);
   ticker = 0;
+  fxStop?.();
+  fxStop = null;
   if (S) { S.stop = true; S.aborts.forEach(a => a.abort()); flushSave(); }
   S = null;
 }
@@ -294,6 +299,63 @@ function drawFrame(canvas, frame, hand, cv, scale, front = null) {
     g.imageSmoothingEnabled = false;
     g.drawImage(rgbaToCanvas(f.rgba, f.w, f.h), 0, 0, f.w * scale, f.h * scale);
   }
+}
+
+// ─── effects fired from the frames of a baked cell (set in the skeleton editor, drawn by shared/fx.js) ───
+
+const fxOf = cell => (fxOn && isRig(cell) && cell.fx?.length ? cell.fx : []);
+const fxKeys = () => [...new Set(Object.values(S.cells).flatMap(c => (isRig(c) && c.fx ? c.fx.map(e => e.effect) : [])))];
+const fxAction = (cell, a) => ({ ...speedOf(a, cell), count: cell.frames.length });
+/** its effects as they are now (the workbench may have changed them since the baking) */
+const fxLive = (cell, a) => fxOf(cell).flatMap(e => { const { clip } = V.clipOf(e.effect); return clip ? [{ e: FX.timeFx(e, clip, fxAction(cell, a)), clip }] : []; });
+/** what is to be seen t seconds after the action began: [{ key, at }] */
+const fxAt = (cell, a, t) => fxLive(cell, a).flatMap(({ e, clip }) => FX.fxCells(e, clip, t, fxAction(cell, a)).map(at => ({ key: e.effect, at })));
+
+/** the canvas grown so the effects fit on it (w, h at most), the body stays in the middle */
+function fxCanvas(cell, a, cv, w, hMax) {
+  const { fps, count } = fxAction(cell, a);
+  let x = 0, up = 0, down = 0;
+  for (const { e, clip } of fxLive(cell, a)) for (let i = 0; i < count; i++) {
+    for (const at of FX.fxCells(e, clip, clip.travel ? e.start / fps : i / fps, fxAction(cell, a))) {
+      const b = FX.fxBox(at, clip);
+      x = Math.max(x, -b.x0 - cv.cx, cv.cx + b.x1 - cv.w); up = Math.max(up, -b.y0 - cv.base); down = Math.max(down, cv.base + b.y1 - cv.h);
+    }
+    if (clip.travel) break;
+  }
+  x = Math.min(x, Math.max(0, Math.floor((w - cv.w) / 2)));
+  down = Math.min(down, Math.max(0, hMax - cv.h)); up = Math.min(up, Math.max(0, hMax - cv.h - down));
+  return { w: cv.w + x * 2, h: cv.h + up + down, cx: cv.cx + x, base: cv.base + up };
+}
+
+/** after drawFrame: the effects behind him and in front of him */
+function drawFx(canvas, list, cv, scale) {
+  if (!list.length) return;
+  const g = canvas.getContext("2d");
+  g.save();
+  g.imageSmoothingEnabled = false;
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  for (const q of list) V.drawCell(g, q.key, "front", q.at, cv.cx, cv.base);
+  g.globalCompositeOperation = "destination-over";
+  for (const q of [...list].reverse()) V.drawCell(g, q.key, "back", q.at, cv.cx, cv.base);
+  g.restore();
+}
+
+function setFxShown(on) {
+  fxOn = on;
+  localStorage.setItem(FX_LS, on ? "1" : "0");
+  drawAll();
+}
+async function fxRefresh() {
+  if (document.visibilityState !== "visible" || !S || !fxKeys().length) return;
+  const s = S, names = await V.refresh(fxKeys());
+  if (S === s && names.length) toast(`特效${names.map(n => `「${n}」`).join("")}已经换成改过的样子`, "ok");
+}
+/** pictures of effects come in later, and change when he comes back from the VFX workbench */
+function watchFx() {
+  V.setAsset(S.id);
+  const stop = V.watch(() => { if (S) drawAll(); });
+  window.addEventListener("focus", fxRefresh);
+  fxStop = () => { stop(); window.removeEventListener("focus", fxRefresh); };
 }
 
 /** a small cross at canvas pixel (x, y), optionally with a line to `to` */
@@ -856,6 +918,7 @@ async function renderCharacter(el, id) {
       h("span", { class: "muted small" }, "点击任意已完成格子可逐帧微调和重新切帧")),
     h("div", { class: "char-grid-scroll" }, gridEl)));
 
+  watchFx();
   drawAll();
   startTicker();
 }
@@ -1220,7 +1283,7 @@ function drawAll() {
   const dirs = dirSet();
   gridEl.style.gridTemplateColumns = `118px repeat(${dirs.length}, minmax(136px, 1fr))`;
   gridEl.append(
-    h("div", { class: "char-gh corner" }),
+    h("div", { class: "char-gh corner" }, fxKeys().length ? h("label", { class: "check small", title: "骨骼编辑器里加的特效，在预览里画不画（不影响导出）" }, h("input", { type: "checkbox", checked: fxOn, "data-field": "show-fx", onchange: e => setFxShown(e.target.checked) }), "显示特效") : null),
     ...dirs.map(d => h("div", { class: "char-gh" }, C.DIRECTIONS[d].name, mirrorSource(d) ? h("span", { class: "tag" }, "镜像") : null)));
   for (const a of S.actions) {
     const row = dirs.map(d => S.cells[key(a.id, d)]), made = row.every(isRig) ? row[0] : null;
@@ -1231,16 +1294,16 @@ function drawAll() {
     for (const d of dirs) {
       const k = key(a.id, d);
       const v = S.cells[k] || { status: "idle" };
-      const c = h("canvas", { class: "px" });
-      c.width = cv.w * scale; c.height = cv.h * scale;
-      if (v.frames?.length) { handsOf(v, d, a); previews.push({ canvas: c, cell: v, a, cv, scale, last: -1 }); }
+      const c = h("canvas", { class: "px" }), own = fxOf(v).length ? fxCanvas(v, a, cv, Math.floor(210 / scale), Math.floor(170 / scale)) : cv;
+      c.width = own.w * scale; c.height = own.h * scale;
+      if (v.frames?.length) { handsOf(v, d, a); previews.push({ canvas: c, cell: v, a, cv: own, scale, last: -1 }); }
       c.dataset.cell = k;
       const src = mirrorSource(d);
       const st = tileStatus(v, Boolean(v.frames?.length));
       gridEl.append(tile({
         title: "", badge: v.frames?.length ? `${v.frames.length} 帧` : "",
         canvas: c, status: st, error: v.error, warnings: v.warnings,
-        tags: isRig(v) ? ["骨骼"] : src ? ["镜像"] : [], canvasHasPicture: Boolean(v.frames?.length),
+        tags: isRig(v) ? ["骨骼", ...(v.fx?.length ? ["特效"] : [])] : src ? ["镜像"] : [], canvasHasPicture: Boolean(v.frames?.length),
         onclick: v.frames?.length ? () => (isRig(v) ? openRigCell(a, d) : openCell(a, d)) : null,
         buttons: isRig(v) ? [h("button", { class: "btn xs ghost", title: "这一格是骨骼做的，去骨骼编辑器里改动作", onclick: () => openRig(a) }, "在骨骼编辑器里改")] : [h("button", {
           class: `btn xs ${st === "error" ? "danger" : "ghost"}`,
@@ -1256,17 +1319,22 @@ function startTicker() {
   const t0 = performance.now();
   const step = now => {
     if (!S) return;
-    const t = (now - t0) / 1000;
+    const t = Math.max(0, now - t0) / 1000;   // (the first picture can be stamped a little before t0)
     for (const p of previews) {
       const n = p.cell.frames.length;
       if (!n) continue;
       let i;
       const { fps, loop } = speedOf(p.a, p.cell);
+      const live = fxLive(p.cell, p.a), clips = new Map(live.map(q => [q.e.effect, q.clip]));
+      // one-shot: the last frame is held a moment, at least until its effects are over
+      const sec = loop ? t : t % Math.max(n / fps + 0.8, live.length ? FX.fxLength(live.map(q => q.e), clips, { fps, count: n, loop }) + 0.25 : 0);
       if (loop) i = Math.floor(t * fps) % n;
-      else { const cycle = n / fps + 0.8; i = Math.min(n - 1, Math.floor((t % cycle) * fps)); }
-      if (i === p.last) continue;
-      p.last = i;
+      else i = Math.min(n - 1, Math.floor(sec * fps));
+      const fx = live.length ? fxAt(p.cell, p.a, sec) : [], look = fx.map(q => `${q.key},${q.at.i},${q.at.dx},${q.at.dy}`).join("|");
+      if (i === p.last && look === p.look) continue;
+      p.last = i; p.look = look;
       drawFrame(p.canvas, p.cell.frames[i], weaponShownOn(p.a) ? p.cell.hands?.[i] : null, p.cv, p.scale, p.cell.layerFrames?.front[i]);
+      drawFx(p.canvas, fx, p.cv, p.scale);
     }
     ticker = requestAnimationFrame(step);
   };
@@ -1307,14 +1375,18 @@ async function editDirection(d) {
 function openRigCell(a, d) {
   const cell = S.cells[key(a.id, d)], { fps, loop } = speedOf(a, cell);
   const m = modal(`${a.name} × ${C.DIRECTIONS[d].name}（骨骼）`, { wide: true });
-  const cv = viewCanvas(), sc = fitScale(cv.w, cv.h, 150, 150);
+  const body = viewCanvas(), cv = fxOf(cell).length ? fxCanvas(cell, a, body, body.w * 2.5, body.h * 2) : body, sc = fitScale(cv.w, cv.h, 150, 150);
+  const lost = (cell.fx || []).filter(e => ["gone", "off", "bad"].includes(V.clipOf(e.effect).state) && !V.clipOf(e.effect).clip);
   m.body.append(
     h("div", { class: "stack" },
       h("div", { class: "callout" }, icon("bone", 14), h("div", {}, `这一格是骨骼编辑器烘出来的，${noHands(cell) ? "" : "身体、剑、握剑的手是分层的，所以"}在这里只看不改。要改动作就去骨骼编辑器，改完再烘一次。`)),
-      h("div", { class: "row center" }, h("span", { class: "tag" }, `${cell.frames.length} 帧`), h("span", { class: "tag" }, `${fps} 帧/秒`), h("span", { class: "tag" }, loop ? "循环" : "放一次")),
+      h("div", { class: "row center" }, h("span", { class: "tag" }, `${cell.frames.length} 帧`), h("span", { class: "tag" }, `${fps} 帧/秒`), h("span", { class: "tag" }, loop ? "循环" : "放一次"),
+        (cell.fx || []).map(e => h("span", { class: "tag fx", title: "在骨骼编辑器里加的特效" }, `第 ${e.frame + 1} 帧：${V.effectName(e.effect, e.name)}`))),
+      lost.length ? h("div", { class: "callout warn" }, icon("warn", 14), `特效${[...new Set(lost.map(e => `「${V.effectName(e.effect, e.name)}」`))].join("")}看不到画面：特效工作台没开，或者特效被删了、改了名字。去骨骼编辑器里看看。`) : null,
       h("div", { class: "char-frames" }, cell.frames.map((f, i) => {
         const c = h("canvas", { class: "px" });
         drawFrame(c, f, weaponShownOn(a) ? cell.hands[i] : null, cv, sc, cell.layerFrames?.front[i]);
+        drawFx(c, fxAt(cell, a, i / fps), cv, sc);
         return h("div", { class: "char-frame" }, h("div", { class: "muted xs mono" }, `#${i + 1}`), h("div", { class: "char-frame-canvas checker" }, c));
       }))),
     h("div", { class: "modal-foot" },

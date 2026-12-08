@@ -12,6 +12,9 @@
  * skeleton editor. The page sends such a cell back without a picture, its files stay as they are. A saved animation is
  * on the page's shared canvas (one for all cells), so there the layers are moved onto that canvas too (fitLayers).
  *
+ * Effects on them (cell.fx, shared/fx.js, set in the skeleton editor) are the server's: the page doesn't send them, they stay as baked and go into the
+ * saved animation (animation.fx, points from the anchor { dx, dy } like in the cell, start / hit for the speed it is saved with).
+ *
  * Files inside the asset folder:
  *   char/work.json, char/dir_<dir>.png, char/cell_<action>_<dir>.png   working state
  *   char/cell_<action>_<dir>_back.png / _front.png                       its layers (mode: "rig" only)
@@ -23,6 +26,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cleanHand, normAngle } from "../shared/hands.js";
+import { timeFx } from "../shared/fx.js";
 import { encodePng, decodePng } from "./png.mjs";
 
 const DIRS = new Set(["down", "up", "left", "right", "down_right", "down_left", "up_right", "up_left"]);
@@ -209,6 +213,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
         const fps = v.fps ?? was?.fps, loop = v.loop ?? was?.loop;
         if (fps !== undefined) cell.fps = num(fps, 1, 60, 8);
         if (loop !== undefined) cell.loop = Boolean(loop);
+        if (has && was?.fx && was.count === cell.count) cell.fx = was.fx;
         if (has && layers) {
           cell.layers = {};
           for (const k of ["back", "front"]) {
@@ -255,15 +260,19 @@ export async function handleCharacterApi(req, res, url, ctx) {
       const src = savedLayers(dir, work.cells?.[`${act}|${d}`]), lay = src && fitLayers(png, { frameW, count, cx, base }, src);
       const layers = lay && { back: `anim_${act}_${d}_back.png`, front: `anim_${act}_${d}_front.png` };
       if (lay) for (const k of ["back", "front"]) { fs.writeFileSync(path.join(dir, layers[k]), lay[k]); files.add(layers[k]); }
+      const cell = work.cells?.[`${act}|${d}`], fps = num(a.fps, 1, 60, 8);
+      // (an effect's hit is so many seconds after its start: at another speed that is another number of frames)
+      const fx = cell?.mode === "rig" && cell.fx && cell.count === count ? cell.fx.map(e => timeFx(e, { v: e.v, name: e.name, loop: e.loop, fps: 1, hitFrame: e.hit === null ? -1 : (e.hit - e.start) / (cell.fps || fps) }, { fps })) : null;
       anims.push({
         id: `${act}_${d}`, name: `${act}_${d}`,
         action: String(a.actionName || act).slice(0, 40), actionId: act,
         direction: d, directionName: String(a.directionName || d).slice(0, 20),
-        fps: num(a.fps, 1, 60, 8), loop: a.loop !== false,
+        fps, loop: a.loop !== false,
         file, frameW, frameH: png.h, count,
         cx, base,
         ...(hands ? { hands } : {}),
-        ...(layers ? { layers } : {})
+        ...(layers ? { layers } : {}),
+        ...(fx ? { fx } : {})
       });
     }
     for (const f of fs.readdirSync(dir)) if (/^anim_.+\.png$/i.test(f) && !files.has(f)) fs.rmSync(path.join(dir, f), { force: true });

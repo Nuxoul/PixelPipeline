@@ -45,7 +45,7 @@ export async function loadStudioRegistry(projectsDir) {
 }
 
 // @section audio | 去掉开头空帧时音效一起往前挪（采样率和 clip-audio 一样），切口淡入 5ms 防爆音
-function encodeTrimmedWav(audio, startSec) {
+export function encodeTrimmedWav(audio, startSec) {
   const start = Math.max(0, Math.min(audio.wetL.length - 1, Math.round(startSec * AUDIO_SR)));
   if (!start) return encodeWavPcm16(audio.wetL, audio.wetR, AUDIO_SR);
   const L = audio.wetL.slice(start), R = audio.wetR.slice(start);

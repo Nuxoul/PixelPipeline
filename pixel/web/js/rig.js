@@ -14,6 +14,7 @@
  * A skeleton cut from the standing picture has `slice` + `z` instead of parts + grip:
  *   slice: { joints (kind.joints), labels: one letter per pixel of the standing picture, "A" = empty, "B" = kind.parts[0]… }
  *   z: { <part>: drawing order }. Its parts and grip are made from that on the fly: always read partList() / gripNow().
+ * anims.<action>.fx: effects fired from its frames (only when there are some). Everything about them is in rig-fx.js (FXT here).
  */
 import { h, api, toast, navigate, modal, getPresets } from "./util.js";
 import { loadRgba, rgbaToCanvas, fileToDataUrl } from "./imageio.js";
@@ -24,6 +25,7 @@ import * as C from "/shared/character.js";
 import * as HD from "/shared/hands.js";
 import { PART_SPEC } from "/shared/parts.js";
 import { KINDS, kindOf, guessKind } from "/shared/bodies.js";
+import { createFx } from "./rig-fx.js";
 
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -63,6 +65,7 @@ export function leave() {
 /** Remove every listener and timer of the editor. */
 function closeEditor() {
   if (!U) return;
+  FXT.close();
   document.removeEventListener("keydown", onKey);
   window.removeEventListener("beforeunload", onBeforeUnload);
   U.ro.disconnect();
@@ -369,7 +372,7 @@ async function changeBody(id) {
   try {
     await to.ready();
     if (S !== s) return;
-    const joints = to.guessJoints(s.stand), labels = packLabels(to.guessLabels(s.stand, joints));
+    const joints = to.guessJoints(s.stand), labels = packLabels(to.guessLabels(s.stand, joints)), counts = Object.fromEntries(Object.keys(s.doc.anims).map(k => [k, framesOf(k).length]));
     to.rigFromLabels(s.stand, unpackLabels(labels), joints);   // (if that fails nothing has changed yet)
     setPlaying(false);
     edit(d => {
@@ -378,9 +381,10 @@ async function changeBody(id) {
       d.z = {};
       d.weaponZ = cutNow().rig.weaponZ ?? R.DEFAULT_WEAPON_Z;
       if (!to.hands) d.weapon = null;
-      for (const [k, { v: _, ...a }] of Object.entries(d.anims)) { const t = a.template && animFor(rigNow(), a.template, {}); d.anims[k] = { ...a, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) }; }
+      for (const [k, { v: _, ...a }] of Object.entries(d.anims)) { const t = a.template && animFor(rigNow(), a.template, {}); d.anims[k] = { ...a, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) }; FXT.framesChanged(k, { count: framesOf(k).length }, counts[k]); }
     });
     fitAfterKind();
+    FXT.lostNote();
     toast(`按「${to.name}」重新分好了，还没保存。不满意按 Ctrl+Z 就回到原来的`, "ok");
   } catch (err) { console.error(err); toast(`换不了体型：${err.message}`, "err"); back(); }
 }
@@ -520,7 +524,7 @@ async function loadDoc() {
     frame: 0, sel: kind.first, hover: null, hidden: new Set(), playing: false, legsStay: true, sameVolume: true, test: 0, jointSel: null, lastCut: null, baseBody: kind.id,
     tool: "brush", brush: 1, fillBy: "piece", better: null, prevOn: true, prevShown: -1, prevDirty: true, prevFrames: null,
     view: { z: 6, ox: 0, oy: 0, auto: true },
-    opt: { layer: "all", left: false, onion: false, weapon: true, joints: true, ref: true, ghost: 100, tintOn: true, tint: 50, ...JSON.parse(localStorage.getItem(VIEW_LS) || "{}") }
+    opt: { layer: "all", left: false, onion: false, weapon: true, joints: true, ref: true, ghost: 100, tintOn: true, tint: 50, fx: true, fxSound: false, ...JSON.parse(localStorage.getItem(VIEW_LS) || "{}") }
   });
   s.opt.layer = "all"; s.opt.left = false;   // never start in a view that hides something
   if (s.mode === "slice" && !doc.slice) s.mode = "pose";
@@ -573,7 +577,8 @@ function loadAnim(a, rig) {
   return {
     template, fps: fps || t?.fps || clamp(Math.round(+actionInfo(a.id).fps || 8), 1, 60),
     loop: saved ? saved.loop !== false : t ? t.loop : Boolean(actionInfo(a.id).loop),
-    frames: untouched ? null : clone(frames), ...(untouched ? {} : { v })
+    frames: untouched ? null : clone(frames), ...(untouched ? {} : { v }),
+    ...FXT.loaded(saved, frames?.length, untouched ? t?.frames.length : frames?.length)
   };
 }
 
@@ -818,7 +823,7 @@ function cancelLive() {
 
 async function step(from, to) {
   if (S.live || !from.length) return;
-  const s = S, e = from.pop();
+  const s = S, e = from.pop(), fxWas = JSON.stringify(s.doc.anims[s.act]?.fx);
   // going back the other way ends up at the frame that is selected now
   to.push({ doc: docKey(), at: s.act === e.at.act && s.mode === e.at.mode ? where() : e.at });
   s.doc = JSON.parse(e.doc);
@@ -828,7 +833,7 @@ async function step(from, to) {
   s.act = e.at.act; s.frame = e.at.frame;
   setPlaying(false);
   if (s.mode !== e.at.mode) { setMode(e.at.mode); return; }
-  if (moved) fitIfAuto();
+  if (moved || fxWas !== JSON.stringify(s.doc.anims[s.act]?.fx)) fitIfAuto();
   changed();
 }
 const undo = () => step(S.undo, S.redo);
@@ -847,6 +852,7 @@ function changed({ live = false } = {}) {
   }
   fixSelection();
   S.frame = clamp(S.frame, 0, frameCount() - 1);
+  if (S.fxSel && !FXT.selected()) S.fxSel = null;   // undone, or another action
   if (live) { const c = U.thumbs.children[S.frame]?.querySelector("canvas"); if (S.mode === "pose" && c) drawThumb(c, poseNow(), thumbBox(), U.thumbScale); }
   else { drawStrip(); drawParts(); }
   syncPanel();
@@ -866,7 +872,7 @@ async function save() {
   syncTop();
   try {
     const anims = { ...((kind.id === s.baseBody && s.otherAnims) || {}) };
-    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)), own: Boolean(a.frames), v: a.frames ? a.v || kind.templateVersion : kind.templateVersion };
+    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)), own: Boolean(a.frames), v: a.frames ? a.v || kind.templateVersion : kind.templateVersion, ...FXT.saved(k) };
     if (d.slice && cutKey !== s.savedSlice) {
       await api(`/api/rig/${s.id}/slice`, { method: "POST", body: { joints: d.slice.joints, labels: labelsToBase64(cutLabels), body: kind.id } });
       s.savedSlice = cutKey;
@@ -901,14 +907,15 @@ async function staleCells(work) {
     let im = null;
     try { im = await loadRgba(`/data/library/${s.id}/${c.file}?v=${encodeURIComponent(work.updatedAt || "")}`); } catch { /* gone: bake again */ }
     if (S !== s) return [];
-    if (!im || !sameBaked(c, im, an, framesOf(a.id))) out.push(a.id);
+    if (!im || !sameBaked(c, im, an, framesOf(a.id)) || !FXT.sameBaked(a.id, c, bakeShift())) out.push(a.id);
   }
   return out;
 }
+/** the server's anchor: the body centre of the skeleton standing, so many columns right of the rig's own */
+function bakeShift() { const still = R.renderPose(rigNow(), {}, { margin: 0 }).all; return C.bodyCenterX(still.rgba, still.w, still.h) - still.ax; }
 function sameBaked(c, im, an, poses) {
   if (c.count !== poses.length || c.fps !== an.fps || (c.loop !== false) !== an.loop || im.w !== c.frameW * c.count) return false;
-  // the server's anchor: the body centre of the skeleton standing
-  const rig = rigNow(), still = R.renderPose(rig, {}, { margin: 0 }).all, dx = C.bodyCenterX(still.rgba, still.w, still.h) - still.ax;
+  const rig = rigNow(), dx = bakeShift();
   const b = R.bakeAnimation(rig, { frames: poses }, snapOpts()), near = (u, v) => Math.abs(u - v) < 0.03;
   const solid = (px, i) => px[i * 4 + 3] >= 128;
   return b.frames.every(({ all: f }, k) => {
@@ -992,6 +999,7 @@ async function bake(actions, work) {
     `${names.join("、")}：朝右、朝左都放进人物动画页了。`,
     skipped.length ? `没烘：${skipped.join("、")}（还没有帧）。` : null,
     +work.settings?.directions === 1 ? "那一页现在设的是只要 1 个方向，所以只看得到朝右的；要朝左的就把方向数改成 4 个。" : null,
+    ...(r.warnings || []),
     "要给游戏用的话，在那一页点「保存到素材」或「导出」。"
   ].filter(Boolean), [{ label: "留在这里", value: null }, { label: "去人物动画页看", value: "go", cls: "primary" }]);
   if (v === "go") navigate(`#/character/${s.id}`);
@@ -1120,12 +1128,13 @@ function showEditor() {
   U.refBtn = toggle("站立图", "把原来的站立图淡淡地垫在后面，对照关节位置", "ref");
   U.weaponBtn = toggle("武器", "画不画武器", "weapon", () => { fitIfAuto(); changed(); });
   U.jointsBtn = toggle("关节点", "画不画关节点和骨头线", "joints");
+  U.fxBtn = toggle("特效", "画不画特效；摆姿势时挡住了就先关掉", "fx", () => { fitIfAuto(); requestDraw(); });
   U.leftSeeBtn = toggle("朝左看", "左右翻过来看（朝左的动画就是这样翻的），也能照样改", "left", () => { fitIfAuto(); requestDraw(); });
   const tint = h("input", { type: "range", min: 10, max: 100, value: S.opt.tint, title: "颜色涂得多浓", "data-range": "tint", oninput: () => { S.opt.tint = +tint.value; S.opt.tintOn = true; U.tintBtn.classList.add("on"); requestDraw(); }, onchange: () => { saveOpts(); tint.blur(); } });
   U.tintBtn = toggle("部件颜色", "每个部件盖一层自己的颜色；关掉就是原图 (C)", "tintOn");
   U.tintBox = h("label", { class: "rig-inline rig-tint" }, "浓淡", tint);
   const viewBar = h("div", { class: "rig-viewbar" },
-    U.layerSeg.el, U.tintBtn, U.tintBox, U.onionBtn, U.refBtn, U.weaponBtn, U.jointsBtn, U.leftSeeBtn,
+    U.layerSeg.el, U.tintBtn, U.tintBox, U.onionBtn, U.refBtn, U.weaponBtn, U.fxBtn, U.jointsBtn, U.leftSeeBtn,
     h("span", { class: "grow" }),
     iconBtn("zoomOut", "缩小（滚轮往下）", () => zoomBy(-1)), U.zoomTag, iconBtn("zoomIn", "放大（滚轮往上）", () => zoomBy(1)),
     h("button", { class: "btn ghost sm", title: "整个人都放进画面里 (F)", "data-act": "fit", onclick: () => { S.view.auto = true; fitIfAuto(); requestDraw(); } }, "适应"));
@@ -1148,6 +1157,7 @@ function showEditor() {
   U.leftBtn = iconBtn("arrowLeft", "选中的帧往前挪（也可以直接拖小图）", () => moveFrame(S.frame, S.frame - 1), { "data-act": "frame-left" });
   U.rightBtn = iconBtn("arrowRight", "选中的帧往后挪（也可以直接拖小图）", () => moveFrame(S.frame, S.frame + 1), { "data-act": "frame-right" });
   U.thumbs = h("div", { class: "rig-thumbs" });
+  U.fx = FXT.open(S, U);
 
   S.el.replaceChildren(U.root = h("div", { class: "rig-editor", onclick: e => { if (e.detail) e.target.closest?.("button, input[type=checkbox]")?.blur(); } },
     h("div", { class: "rig-top" },
@@ -1176,10 +1186,12 @@ function showEditor() {
         h("button", { class: "btn ghost sm", "data-act": "template", title: "这段动画换回模板的样子", onclick: openTemplate }, icon("refresh", 13), "按模板重做…"),
         h("span", { class: "grow" }),
         U.sliceTip = h("span", { class: "muted small rig-slice-tip" }, "点小图停在那一帧"),
-        h("button", { class: "btn ghost sm", "data-act": "add-frame", title: "在选中的帧后面加一帧（站着的样子）", onclick: () => insertFrame(false) }, icon("plus", 13), "加一帧"),
+        U.fx.addBtn, h("button", { class: "btn ghost sm", "data-act": "add-frame", title: "在选中的帧后面加一帧（站着的样子）", onclick: () => insertFrame(false) }, icon("plus", 13), "加一帧"),
         h("button", { class: "btn ghost sm", "data-act": "copy-frame", title: "复制选中的帧，放在它后面", onclick: () => insertFrame(true) }, icon("copy", 13), "复制"),
         U.delBtn, U.leftBtn, U.rightBtn),
-      U.thumbs)));
+      h("div", { class: "rig-lines" },
+        h("div", { class: "rig-gutter" }, h("b", {}, "帧"), U.fx.label),
+        U.scroll = h("div", { class: "rig-scroll" }, U.thumbs, U.fx.track)))));
 
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
@@ -1195,6 +1207,7 @@ function showEditor() {
   setPlaying(false);
   setMode(S.mode);
   syncNews();
+  FXT.lostNote();
   const s = S;
   staleCells(s.work).then(list => { if (S === s && list.length) { s.news.stale = list; syncNews(); } }).catch(err => console.error(err));
 }
@@ -1241,8 +1254,9 @@ async function redoMine() {
   setPlaying(false);
   edit(d => {
     for (const k of ids) {
-      const { v: _, ...a } = d.anims[k], t = animFor(rigNow(), a.template, { weapon: weaponNow() || undefined });
+      const { v: _, ...a } = d.anims[k], t = animFor(rigNow(), a.template, { weapon: weaponNow() || undefined }), n = framesOf(k).length;
       d.anims[k] = { ...a, frames: null, fps: t.fps, loop: t.loop };
+      FXT.framesChanged(k, { count: t.frames.length }, n);
     }
   });
   s.news.mine = [];
@@ -1305,7 +1319,7 @@ function syncBar() {
   const m = S.mode, slice = m === "slice", { hands } = K();
   U.body = S.doc.body;
   if (!hands) S.opt.layer = "all";
-  for (const [el, on] of [[U.layerSeg.el, !slice && hands], [U.tintBtn, slice], [U.tintBox, slice], [U.onionBtn, m === "pose"], [U.refBtn, m === "joints" && !S.doc.slice], [U.weaponBtn, m === "pose" && hands], [U.jointsBtn, m !== "joints"], [U.leftSeeBtn, !slice]]) el.classList.toggle("hidden", !on);
+  for (const [el, on] of [[U.layerSeg.el, !slice && hands], [U.tintBtn, slice], [U.tintBox, slice], [U.onionBtn, m === "pose"], [U.refBtn, m === "joints" && !S.doc.slice], [U.weaponBtn, m === "pose" && hands], [U.fxBtn, m === "pose"], [U.jointsBtn, m !== "joints"], [U.leftSeeBtn, !slice]]) el.classList.toggle("hidden", !on);
 }
 
 /** the selected part must be one this mode can show (and one that is still there) */
@@ -1321,6 +1335,7 @@ function setAction(id) {
   if (S.live) endLive();
   S.act = id;
   S.frame = 0;
+  S.fxSel = null;
   if (S.mode === "slice") { setPreview(true); changed(); return; }
   if (S.mode !== "pose") { setMode("pose"); return; }
   fitIfAuto();
@@ -1328,7 +1343,8 @@ function setAction(id) {
 }
 
 function select(id) {
-  if (S.sel === id) return;
+  if (S.sel === id && !S.fxSel) return;
+  if (FXT.unselect()) FXT.sync();
   S.sel = id;
   S.test = 0;
   drawParts(); syncPanel(); requestDraw();
@@ -1376,7 +1392,7 @@ function drawParts() {
     U.zBtns.classList.toggle("hidden", slice);
   }
   if (slice) { drawSliceParts(); return; }
-  const top = U.parts.scrollTop, sel = S.sel === "grip" ? "weapon" : S.sel;
+  const top = U.parts.scrollTop, sel = S.fxSel && S.mode === "pose" ? null : S.sel === "grip" ? "weapon" : S.sel;
   U.parts.replaceChildren(...zList().map(({ id }) => {
     const off = S.hidden.has(id);
     return h("div", { class: `rig-part${id === sel ? " on" : ""}${off ? " off" : ""}${id === "weapon" ? " weapon" : ""}`, "data-part": id, onclick: () => select(id === "weapon" && S.mode === "joints" ? "grip" : id) },
@@ -1417,13 +1433,13 @@ function numberRow(label, get, set, { min, max, range = false, title = "", field
 }
 
 function syncPanel() {
-  const key = `${S.doc.body}|` + (S.mode === "slice" ? `slice|${S.tool}` : `${S.mode}|${S.sel}|${S.act}|${S.doc.weapon}`);
+  const fx = S.mode === "pose" && S.fxSel, key = `${S.doc.body}|` + (fx ? FXT.panelKey() : S.mode === "slice" ? `slice|${S.tool}` : `${S.mode}|${S.sel}|${S.act}|${S.doc.weapon}`);
   if (key !== U.panelKey) {
     const open = U.panel.contains(document.activeElement) ? document.activeElement : null;
     open?.blur();   // a typed number is taken before its box goes away
     U.panelKey = key;
     U.syncs = [];
-    U.panel.replaceChildren(...(S.mode === "pose" ? posePanel() : S.mode === "slice" ? slicePanel() : jointPanel()).flat().filter(Boolean));
+    U.panel.replaceChildren(...(fx ? FXT.panel() : S.mode === "pose" ? posePanel() : S.mode === "slice" ? slicePanel() : jointPanel()).flat().filter(Boolean));
   }
   for (const f of U.syncs) f();
 }
@@ -1629,20 +1645,22 @@ function runPreview() {
     page.prevRaf = requestAnimationFrame(tick);
     S.prevT0 ??= now;
     // while the brush is down the poses stay the ones from before (a template is only made again afterwards)
-    const a = S.doc.anims[S.act], frames = S.live && S.prevFrames ? S.prevFrames : framesOf(), n = frames.length, t = (now - S.prevT0) / 1000 * a.fps;
-    const i = !S.prevOn ? clamp(S.frame, 0, n - 1) : a.loop ? Math.floor(t) % n : Math.min(n - 1, Math.floor(t % (n + a.fps * 0.8)));
-    if (i === S.prevShown && !(S.prevDirty && now - last > 70)) return;
+    const a = S.doc.anims[S.act], frames = S.live && S.prevFrames ? S.prevFrames : framesOf(), n = frames.length, t = roundTime((now - S.prevT0) / 1000, a, n);
+    const i = !S.prevOn ? clamp(S.frame, 0, n - 1) : frameAt(t, a, n), sec = S.prevOn ? t : i / a.fps, look = FXT.has(S.act) ? FXT.pictureKey(sec) : "";
+    if (S.prevOn && FXT.has(S.act)) FXT.tick(t);
+    if (i === S.prevShown && look === S.prevLook && !(S.prevDirty && now - last > 70)) return;
+    S.prevLook = look;
     if (i !== S.prevShown) markFrame(i, true);
     S.prevShown = i;
     S.prevDirty = false;
     last = now;
-    drawPreview(frames[i]);
+    drawPreview(frames[i], sec);
   };
   page.prevRaf = requestAnimationFrame(tick);
 }
 
-function drawPreview(pose) {
-  const c = U.preview, k = dpr(), W = Math.round(c.clientWidth * k), H = Math.round(c.clientHeight * k), b = U.thumbBox;
+function drawPreview(pose, sec) {
+  const c = U.preview, k = dpr(), W = Math.round(c.clientWidth * k), H = Math.round(c.clientHeight * k), b = U.thumbBox && withFx(U.thumbBox);
   if (!W || !H || !b) return;
   if (c.width !== W) c.width = W;
   if (c.height !== H) c.height = H;
@@ -1652,7 +1670,10 @@ function drawPreview(pose) {
   g.imageSmoothingEnabled = false;
   g.fillStyle = "#1b202b"; g.fillRect(0, 0, W, H);
   g.fillStyle = "rgba(40, 70, 66, 0.38)"; g.fillRect(0, gy, W, H - gy);
+  const fx = layer => { if (!FXT.has(S.act)) return; g.setTransform(z, 0, 0, z, ox, oy); FXT.paint(g, layer, sec); g.setTransform(1, 0, 0, 1, 0, 0); };
+  fx("back");
   g.drawImage(pic.canvas, pic.x0 * z + ox, pic.y0 * z + oy, pic.w * z, pic.h * z);
+  fx("front");
   g.fillStyle = COLORS.ground; g.fillRect(0, gy, W, Math.max(1, Math.round(k)));
   c.dataset.frame = S.prevShown;
 }
@@ -1967,18 +1988,18 @@ function setPoint(id, dx, dy) {
 
 function insertFrame(copy) {
   setPlaying(false);
-  edit(() => { const f = ownFrames(); f.splice(S.frame + 1, 0, copy ? clone(f[S.frame]) : standPose()); });
+  edit(() => { const f = ownFrames(); f.splice(S.frame + 1, 0, copy ? clone(f[S.frame]) : standPose()); FXT.framesChanged(S.act, { insert: S.frame + 1 }, f.length - 1); });
   selectFrame(S.frame + 1);
 }
 function deleteFrame() {
   if (frameCount() <= 1) { toast("只剩这一帧了，不能删"); return; }
   setPlaying(false);
-  edit(() => { ownFrames().splice(S.frame, 1); });
+  edit(() => { const f = ownFrames(); f.splice(S.frame, 1); FXT.framesChanged(S.act, { remove: S.frame }, f.length + 1); });
 }
 function moveFrame(from, to) {
   if (to < 0 || to >= frameCount() || from === to) return;
   setPlaying(false);
-  edit(() => { const f = ownFrames(); f.splice(to, 0, ...f.splice(from, 1)); });
+  edit(() => { const f = ownFrames(); f.splice(to, 0, ...f.splice(from, 1)); FXT.framesChanged(S.act, { move: [from, to] }, f.length); });
   selectFrame(to);
 }
 
@@ -1995,8 +2016,9 @@ async function openTemplate() {
   setPlaying(false);
   edit(d => {
     const tpl = sel.value || null, t = tpl && animFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
-    const { v: _, ...old } = d.anims[act];
+    const { v: _, ...old } = d.anims[act], n = framesOf(act).length;
     d.anims[act] = { ...old, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) };
+    FXT.framesChanged(act, { count: framesOf(act).length }, n);
   });
   s.news.mine = s.news.mine.filter(k => k !== act);
   syncNews();
@@ -2042,14 +2064,15 @@ function drawStrip() {
   U.delBtn.disabled = frames.length <= 1;
   U.leftBtn.disabled = S.frame <= 0;
   U.rightBtn.disabled = S.frame >= frames.length - 1;
+  FXT.sync();
 }
 
 function markFrame(i, scroll = false) {
-  [...U.thumbs.children].forEach((t, k) => t.classList.toggle("on", k === i));
-  const t = U.thumbs.children[i];
+  for (const list of [U.thumbs, U.fx.cells]) [...list.children].forEach((t, k) => t.classList.toggle("on", k === i));
+  const t = U.thumbs.children[i], box = U.scroll;
   if (!scroll || !t) return;
-  if (t.offsetLeft < U.thumbs.scrollLeft) U.thumbs.scrollLeft = t.offsetLeft - 8;
-  else if (t.offsetLeft + t.offsetWidth > U.thumbs.scrollLeft + U.thumbs.clientWidth) U.thumbs.scrollLeft = t.offsetLeft + t.offsetWidth - U.thumbs.clientWidth + 8;
+  if (t.offsetLeft < box.scrollLeft) box.scrollLeft = t.offsetLeft - 8;
+  else if (t.offsetLeft + t.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = t.offsetLeft + t.offsetWidth - box.clientWidth + 8;
 }
 
 /** click = select; drag = another place in the order */
@@ -2085,8 +2108,14 @@ function onThumbDown(e) {
 
 // ─── play ──────────────────────────────────────────────────────────────────────
 
+/** seconds since the action began. Looping: it just goes on (effects of the last round may still be there). One-shot: the last
+ *  frame is held a moment, at least until its effects are over, then again from 0 */
+const roundTime = (t, a, n) => (a.loop ? t : t % (n / a.fps + Math.max(0.8, FXT.has(S.act) ? FXT.tail() + 0.25 : 0)));
+const frameAt = (t, a, n) => { const i = Math.floor(t * a.fps + 1e-6); return a.loop ? i % n : Math.min(n - 1, i); };
+
 function setPlaying(on) {
   if (!U) return;
+  if (!on) { S.playT = null; FXT.stopped(); }
   S.playing = on;
   cancelAnimationFrame(U.playRaf);
   syncPlay();
@@ -2097,10 +2126,11 @@ function setPlaying(on) {
   const tick = now => {
     if (!U || !S?.playing) return;
     t0 ??= now;
-    const a = S.doc.anims[S.act], n = frameCount(), t = (now - t0) / 1000 * a.fps;
-    // one-shot: hold the last frame a moment, then again
-    const i = a.loop ? Math.floor(t) % n : Math.min(n - 1, Math.floor(t % (n + a.fps * 0.8)));
+    const a = S.doc.anims[S.act], n = frameCount(), t = roundTime((now - t0) / 1000, a, n), i = frameAt(t, a, n);
+    S.playT = t;
     if (i !== S.shown) { S.shown = i; markFrame(i, true); requestDraw(); }
+    // effects have their own speed
+    if (FXT.has(S.act)) { FXT.tick(t); const look = FXT.pictureKey(t); if (look !== S.playLook) { S.playLook = look; requestDraw(); } }
     U.playRaf = requestAnimationFrame(tick);
   };
   U.playRaf = requestAnimationFrame(tick);
@@ -2126,16 +2156,29 @@ const toWorld = p => { const x = (p.x - S.view.ox) / S.view.z; return { x: mirro
 /** feet row; with a cut it is the picture's own last row (no need to build the skeleton while painting) */
 const feetRow = () => (S.mode === "slice" ? S.stand.h - 1 : restNow().by);
 
+/** a box with the effects of this action around it (when they are shown) */
+function withFx(b) {
+  const f = S.opt.fx && S.mode !== "joints" && FXT.has(S.act) ? FXT.box() : null;
+  return f ? { x0: Math.min(b.x0, f.x0), y0: Math.min(b.y0, f.y0), x1: Math.max(b.x1, f.x1), y1: Math.max(b.y1, f.y1) } : b;
+}
+
 function fitIfAuto() {
   if (!U || !S.view.auto || S.drag) return;
   const W = Math.round(U.stage.clientWidth * dpr()), H = Math.round(U.stage.clientHeight * dpr());
   if (!W || !H) return;
-  const b = S.mode === "pose" ? boxOf(framesOf(), showWeapon()) : S.mode === "slice" ? { x0: 0, y0: 0, x1: S.stand.w, y1: S.stand.h } : boxOf([{}], false);
+  const own = S.mode === "pose" ? boxOf(framesOf(), showWeapon()) : null, b = own ? withFx(own) : S.mode === "slice" ? { x0: 0, y0: 0, x1: S.stand.w, y1: S.stand.h } : boxOf([{}], false);
   let { x0, x1 } = b;
   const y0 = b.y0, y1 = Math.max(b.y1, feetRow() + 3), pad = 20 * dpr(), padY = 12 * dpr();
   if (mirrored()) [x0, x1] = [2 * axis() - x1, 2 * axis() - x0];
-  const z = clamp(Math.floor(Math.min((W - pad * 2) / (x1 - x0), (H - padY * 2) / (y1 - y0))), 1, MAX_ZOOM);
-  Object.assign(S.view, { z, ox: Math.round(W / 2 - (x0 + x1) / 2 * z), oy: Math.round(H / 2 - (y0 + y1) / 2 * z) });
+  const zoomFor = (w, h2) => clamp(Math.floor(Math.min((W - pad * 2) / w, (H - padY * 2) / h2)), 1, MAX_ZOOM), all = zoomFor(x1 - x0, y1 - y0);
+  // a huge effect makes him at most half as big; what doesn't fit then is said under the canvas
+  const alone = own && b !== own ? Math.ceil(zoomFor(own.x1 - own.x0, Math.max(own.y1, feetRow() + 3) - own.y0) / 2) : 0, z = Math.max(all, alone);
+  let mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  if (z > all) {
+    const [a0, a1] = mirrored() ? [2 * axis() - own.x1, 2 * axis() - own.x0] : [own.x0, own.x1], into = (m, lo, hi, room) => (hi - lo > room ? (lo + hi) / 2 : clamp(m, hi - room / 2, lo + room / 2));
+    mx = into(mx, a0, a1, (W - pad * 2) / z); my = into(my, own.y0, Math.max(own.y1, feetRow() + 3), (H - padY * 2) / z);
+  }
+  Object.assign(S.view, { z, ox: Math.round(W / 2 - mx * z), oy: Math.round(H / 2 - my * z), cut: z > all });
 }
 
 function zoomBy(d, at) {
@@ -2165,7 +2208,7 @@ function handles(pose) {
   for (const p of partList()) { const q = pl.map.get(p.id); if (q && (S.mode !== "joints" || !S.doc.slice || jointOf(p.id))) out.joints.push({ id: p.id, x: q.P.x, y: q.P.y, angle: q.angle, parent: p.parent }); }
   const hand = R.handFor(rig, pose, snapOpts());
   if (hand) out.grip = handAt(hand, restNow());
-  if (S.mode === "pose") {
+  if (S.mode === "pose" && !S.fxSel) {
     const far = 14 * dpr() / S.view.z;   // the knob sits a little outside the part
     if (S.sel === "weapon") {
       const w = weaponNow();
@@ -2229,6 +2272,8 @@ function draw() {
     if (i >= 0) { const p = picture(framesOf()[i], { weapon: showWeapon() }); g.globalAlpha = 0.34; g.drawImage(tinted(p.canvas, "rgba(90, 150, 255, 0.6)"), p.x0, p.y0); g.globalAlpha = 1; }
   }
   const pic = picture(pose, { layer: opt.layer, weapon: !joints && showWeapon(), hidden: S.hidden.size ? S.hidden : null });
+  const fx = !joints && fxShown();
+  if (fx) FXT.paint(g, "back", FXT.now());
   if (joints) g.globalAlpha = opt.ghost / 100;
   g.drawImage(pic.canvas, pic.x0, pic.y0);
   g.globalAlpha = 1;
@@ -2236,17 +2281,19 @@ function draw() {
   const hh = handles(pose), low = Math.max(...hh.list.map(p => p.y + p.spr.h)) - 1 - rest.by;
   const under = rest.by + 1 - pic.y0;
   if (!joints && under < pic.h) g.drawImage(tinted(pic.canvas, "rgba(255, 60, 60, 0.6)"), 0, under, pic.w, pic.h - under, pic.x0, rest.by + 1, pic.w, pic.h - under);
+  if (fx) { FXT.paint(g, "front", FXT.now()); FXT.drawGhost(g); }
   flat();
   if (joints) pixelGrid(g, k);
   groundLine(g, gy, k);   // over the character, so sunk feet show
 
-  if (!S.playing) drawOverlay(g, hh, pic, k);
+  if (!S.playing) { if (joints || !S.fxSel) drawOverlay(g, hh, pic, k); else if (fx) FXT.drawOverlay(g, k); }
   if (!joints) {
     U.ground.className = `rig-ground${low > 0 ? " bad" : low < 0 ? " air" : ""}`;
     U.ground.textContent = (low > 0 ? `陷进地里 ${low} 像素` : low < 0 ? `离地 ${-low} 像素` : "正好踩在地上") + (pic.bladeLow > 0 ? ` · 武器戳进地里 ${pic.bladeLow} 像素` : "");
   } else U.ground.textContent = "";
   const hv = S.hover;
   U.hint.textContent = S.playing ? "正在播放，点画面或按空格停下来"
+    : !joints && FXT.hint(hv) ? FXT.hint(hv)
     : hv?.kind === "root" ? "拖这个方块：挪整个身体"
     : hv && !joints && hv.kind !== "joint" && K().drag[hv.id] === "size" ? `拖${hv.kind === "knob" ? "这个圆圈" : partName(hv.id)}：往上拉高、往下压扁，往两边就歪过去`
     : hv?.kind === "knob" ? `拖这个圆圈：转${partName(S.sel)}`
@@ -2255,7 +2302,7 @@ function draw() {
     : joints ? "拖圆点改关节 · 方向键挪 1 像素 · 拖空白处挪画面 · 滚轮缩放" : K().drag[K().root] === "size" ? "拖身体压扁、拉高 · 拖底下的方块挪整个身体 · 拖空白处挪画面 · 滚轮缩放 · ← → 换帧" : "拖部件转动 · 拖腰上的方块挪整个人 · 拖空白处挪画面 · 滚轮缩放 · ← → 换帧";
   // screen positions for the browser test (page coordinates are these + the canvas corner)
   const css = p => { const q = toScreen(p.x, p.y); return [round(q.x / k, 10), round(q.y / k, 10)]; };
-  cv.dataset.points = JSON.stringify({ z, frame: S.frame, low, ...Object.fromEntries(hh.joints.map(j => [j.id, css(j)])), ...(hh.grip ? { grip: css(hh.grip) } : {}), ...(hh.knob ? { knob: css(hh.knob) } : {}) });
+  cv.dataset.points = JSON.stringify({ z, frame: S.frame, low, ...Object.fromEntries(hh.joints.map(j => [j.id, css(j)])), ...(hh.grip ? { grip: css(hh.grip) } : {}), ...(hh.knob ? { knob: css(hh.knob) } : {}), ...(fx && FXT.handle() ? { fx: css(FXT.handle()) } : {}) });
 }
 
 /** a thin line between the art pixels, when they are big enough */
@@ -2359,13 +2406,15 @@ function drawOverlay(g, hh, pic, k) {
 
 /** what is under a canvas point: { kind: "root" | "knob" | "joint" | "grip" | "part", id } or null */
 function hit(p) {
+  const fx = S.mode === "pose" && fxShown(), mine = fx && FXT.hit(p, false);
+  if (mine) return mine;
   const pose = viewPose(), hh = handles(pose), k = dpr(), dist = q => { const s = toScreen(q.x, q.y); return Math.hypot(s.x - p.x, s.y - p.y) / k; };
   if (S.mode === "joints") {
     const pts = [...hh.joints.map(j => ({ kind: "joint", id: j.id, d: dist(j) })), ...(hh.grip ? [{ kind: "grip", id: "grip", d: dist(hh.grip) }] : [])].filter(q => q.d <= 11);
     // joints that lie on each other: the selected one wins, else the nearest
     const best = pts.find(q => q.id === S.sel) || pts.sort((a, b) => a.d - b.d)[0];
     if (best) return best;
-  } else {
+  } else if (!S.fxSel) {
     if (hh.knob && dist(hh.knob) <= 10) return { kind: "knob", id: S.sel };
     const root = hh.joints.find(j => j.id === rootId());
     if (root && dist(root) <= 9) return { kind: "root", id: rootId() };
@@ -2384,8 +2433,11 @@ function hit(p) {
     }
     if (onBlade) return { kind: "part", id: "weapon" };
   }
-  return null;
+  return fx ? FXT.hit(p, true) : null;
 }
+
+/** effects are drawn on the big canvas (not while only one layer of the body is looked at) */
+const fxShown = () => S.opt.fx && S.opt.layer === "all" && FXT.has(S.act);
 
 const angleTo = (c, p) => Math.atan2(p.y - c.y, p.x - c.x) * 180 / Math.PI;
 
@@ -2400,7 +2452,8 @@ function onDown(e) {
   if (S.playing) { if (S.shown !== null) S.frame = S.shown; setPlaying(false); changed(); return; }
   const t = hit(p), w = toWorld(p);
   if (!t) { pan(); return; }
-  if (t.kind === "root") S.drag = { kind: "root", w, x: poseNow().x || 0, y: poseNow().y || 0 };
+  if (t.kind === "fx") FXT.down(t.id, w);
+  else if (t.kind === "root") S.drag = { kind: "root", w, x: poseNow().x || 0, y: poseNow().y || 0 };
   else if (t.kind === "joint" || t.kind === "grip") { select(t.id); S.drag = { kind: "point", id: t.id, w, dx: 0, dy: 0 }; }
   else {
     select(t.kind === "knob" ? S.sel : S.mode === "joints" && t.id === "weapon" ? "grip" : t.id);
@@ -2429,13 +2482,14 @@ function onMove(e) {
   if (!d) {
     const t = S.playing ? null : hit(p), same = t?.kind === S.hover?.kind && t?.id === S.hover?.id;
     S.hover = t;
-    U.canvas.style.cursor = S.playing ? "pointer" : !t ? "grab" : t.kind === "root" || t.kind === "joint" || t.kind === "grip" ? "move" : "pointer";
+    U.canvas.style.cursor = S.playing ? "pointer" : !t ? "grab" : t.kind === "root" || t.kind === "joint" || t.kind === "grip" || t.kind === "fx" ? "move" : "pointer";
     if (!same) requestDraw();
     return;
   }
   if (d.kind === "pan") { S.view.ox = Math.round(d.ox + p.x - d.p.x); S.view.oy = Math.round(d.oy + p.y - d.p.y); S.view.auto = false; requestDraw(); return; }
   const w = toWorld(p);
-  if (d.kind === "root") {
+  if (d.kind === "fx") FXT.drag(w);
+  else if (d.kind === "root") {
     const x = d.x + Math.round(w.x - d.w.x), y = d.y + Math.round(w.y - d.w.y);
     if (x === (poseNow().x || 0) && y === (poseNow().y || 0)) return;
     d.moved = true;
@@ -2502,9 +2556,20 @@ function onKey(e) {
   }
   const mv = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
   if (S.mode === "slice" && sliceKeyDown(e, k, mv)) return;
+  if (FXT.key(e, k, mv)) return;
   if (mv && e.target.type !== "range") {
     if (S.mode === "joints") { e.preventDefault(); edit(() => setPoint(S.sel, mirrored() ? -mv[0] : mv[0], mv[1])); }
     else if (mv[0]) { e.preventDefault(); selectFrame((S.frame + mv[0] + frameCount()) % frameCount()); }
   } else if (k === "f") { S.view.auto = true; fitIfAuto(); requestDraw(); }
   else if (k === "g" && S.mode === "pose") groundFrame();
 }
+
+// ─── effects on frames ─────────────────────────────────────────────────────────
+
+/** what rig-fx.js needs of the editor */
+const FXT = createFx({
+  K, partList, partName, gripNow, rigNow, restNow, framesOf, frameCount, ownFrames, snapOpts,
+  edit, liveEdit, endLive, cancelLive, changed, syncPanel, requestDraw, fitIfAuto, dirty, save, saveOpts,
+  setMode, setPlaying, selectFrame, markFrame,
+  dpr, toScreen, toWorld, mirrored, tag, numberRow, segmented, group
+});

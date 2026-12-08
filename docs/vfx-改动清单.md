@@ -15,6 +15,9 @@
 | `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话；站点只收 /responses 时出一个「换成 Responses 再测一次」按钮。靠 DOM id 挂上去 |
 | `vfx-studio/ai/pp-responses.mjs` | OpenAI 兼容通道的「接口类型 = Responses」：把 generator 拼好的 Chat Completions 请求改成 `POST /responses`（系统提示 → `instructions`，消息 → `input`，`max_tokens` → `max_output_tokens`，带 `store:false`），回来的 SSE / JSON 再改回 Chat Completions 的样子，所以上游的流式保活、思考接力、截断续写、400 参数自动调整原样能用；站点 400 时的几种自动调整（不收 max_output_tokens / reasoning / store / instructions） |
 | `vfx-studio/app/pp/pp.css` | 窗口样式 |
+| `vfx-studio/app/pp/rig-stage.js`、`rig-stage.css` | 从骨骼编辑器打开时，预览里站的是那个人物、放那个动作，特效的位置和时间就是关键帧上的；一条小栏可以换回普通小人。存了、改名、挪地方会告诉骨骼编辑器；切走窗口时没存完的马上存。见下面「和骨骼编辑器配合」 |
+| `vfx-studio/sdk/export/pp-clip.js` | 一个特效 → 一条横条图加锚点、命中帧、怎么飞（页面和服务端都能用） |
+| `vfx-studio/sdk/export/pp-effects.mjs` | 特效清单、指纹、横条图、声音、复制一份，给 `pp-routes.mjs` 用 |
 
 ## 改了的上游文件（合并时注意）
 
@@ -84,3 +87,17 @@
 | `vfx-studio/sdk/assets/traits/edge_crackle.js`、`cross_flare.js` | 电弧 / 星芒跟着起点像素走前后层 |
 | `vfx-studio/sdk/assets/textures/crescent_blade.js`、`flame_ribbon.js` | 峰值后多停 1～2 帧（hold 0.08 / 0.12 → 0.22） |
 | `vfx-studio/app/graph-state.js` | 只加注释：`playback.frames` 是下限 |
+
+## 和骨骼编辑器配合（2026-12-08）
+
+用户要的：动画的关键帧能发出特效。约定在 `docs/动画特效-接口约定.md`。特效工作台这边：
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/app/main.js`（上游，4 处，都标了 `// PixelPipeline:`） | 1. 引入 `pp/rig-stage.js`；2. 点「播放」：有人物时从动作开头放，声音等特效开始才响（`ppRigStage.rewind`）；3. 主循环里下一帧先问 `ppRigStage.step`，没有人物时返回 null，和原来一样；4. `boot()` 里先调 `ppRigStage.start`，网址带 `pp-key` 就打开那个特效，不带就照旧打开第一个文件 |
+| `vfx-studio/app/stage-panel.js`（上游，2 处） | 引入 `drawRigStage`；`renderFrameToCanvas` 开头一行：有人物就由它画整张预览 |
+| `vfx-studio/pp-routes.mjs`（我们的） | 多 4 个接口：`GET /api/pp/effects`、`/api/pp/clip`、`/api/pp/sound`，`POST /api/pp/effects/new` |
+| `vfx-studio/sdk/export/engine-export.js`（我们的） | 导出 `buildHeadTargets`；`prepareFrames` 多返回 `shifts` |
+| `vfx-studio/sdk/export/node-export.mjs`（我们的） | 导出 `encodeTrimmedWav` |
+
+`rig-stage.js` 另外在 `fsClient` 这个对象上包了一层 `saveNow` 和 `move`（不改 `project-fs.js`），用来通知骨骼编辑器。只认本机（127.0.0.1 / localhost）的网址和消息。

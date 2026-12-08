@@ -43,6 +43,10 @@ const PATHS = {
   arrowUp: '<path d="M3.5 10L8 5.5 12.5 10"/>',
   eyeOff: '<path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z"/><path d="M3 13L13 3"/>',
   ground: '<path d="M2 12.5h12"/><path d="M8 2.5v7m0 0L5 6.5m3 3l3-3"/>',
+  bolt: '<path d="M9.2 1.8L3.6 9h3.9l-.8 5.2L12.4 7H8.5z"/>',
+  sound: '<path d="M2.5 6.2v3.6h2.4L8.2 12.6V3.4L4.9 6.2z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"/>',
+  soundOff: '<path d="M2.5 6.2v3.6h2.4L8.2 12.6V3.4L4.9 6.2z"/><path d="M10.8 6l3.4 4M14.2 6l-3.4 4"/>',
+  external: '<path d="M6 3h7v7M13 3L6 10M11 10v3H3V5h3"/>',
   bookmark: '<path d="M4 2.5h8v11l-4-2.8-4 2.8z"/>'
 };
 

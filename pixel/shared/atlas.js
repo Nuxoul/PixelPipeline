@@ -3,13 +3,15 @@
  * Pure ESM (browser + Node). Returns files like sprite-export.js:
  *   { path, kind: "image", width, height, rgba } | { path, kind: "text", text }
  *
- * buildAtlasExport({ name, items, options })
+ * buildAtlasExport({ name, items, effects, options })
  *   items: [{ asset: { id, name, pivot, grip?, aim? }, animations: [{ name, fps, loop, frames: [{ rgba, w, h }], hands?, layers? }] }]
  *     hands: one hand point (挂点) per frame { x, y, angle, flip, behind, hidden? }, frame pixels (see shared/hands.js);
  *            hidden = no weapon on that frame
  *     layers: { back: [frame], front: [frame] } — skeleton animations split in two (see sprite-export.js): the body behind
  *            the weapon and the near hand over it. They go into the atlas as <frame>_back / <frame>_front and every engine
  *            draws back → weapon → front. layersError: why they are missing. (frames: "first" = whole pictures only)
+ *     fx:    effects the animation fires (baked entries of shared/fx.js, points in frame pixels); their pictures are not packed into the atlas, they get
+ *            their own files next to it (fx-export.js). effects: Map key → { clip, front, back, wav }. No fx = every file exactly as before
  *     grip:  a weapon picture's grip { x, y } (pixels) — used for single-picture assets
  *     aim:   where that weapon points in its own picture (degrees clockwise, 0 = right, -45 = up-right; missing = 0)
  *   options: { targets, padding, maxSize, pow2, frames: "all" | "first", unity: { pixelsPerUnit }, godot: { resDir } }
@@ -18,8 +20,9 @@ import {
   unityTextureMeta, hash128, asciiId, safeFileName, cleanExportHands, cleanGrip, gripPivot, unityHandLocal, addUnityHandCurves,
   UNITY_HAND_README, godotHandScript, mirrorRgba, luaHand, patchText, ROBLOX_PLACE_WEAPON, HAND_SPACE, GRIP_SPACE,
   cleanAim, unityWeaponPrefab, aimWords,
-  cleanLayers, layerWarnings, LAYER_SPACE, addUnityFrontLayer, unityLayerPrefab, UNITY_LAYER_README, godotFrontScript, withFrontLayer
+  cleanLayers, layerWarnings, pivotNorm, LAYER_SPACE, addUnityFrontLayer, unityLayerPrefab, UNITY_LAYER_README, godotFrontScript, withFrontLayer
 } from "./sprite-export.js";
+import { prepareFx, genericFx, FX_SPACE, godotFx, godotFxNode, GODOT_FX_BACK, godotFxReadme, unityFx, addUnityFxEvents, unityFxReadme, robloxFx, withRobloxFx, robloxFxReadme } from "./fx-export.js";
 
 export const ATLAS_TARGETS = ["generic", "roblox", "unity", "godot"];
 const num = v => +(+v).toFixed(6);
@@ -125,7 +128,7 @@ function collectSprites(items, framesMode) {
         return nm;
       });
       if (framesMode === "first") continue;
-      const anim = { name: animName, fps: a.fps, loop: a.loop !== false, frames: names, hands, owner, base };
+      const anim = { name: animName, fps: a.fps, loop: a.loop !== false, frames: names, hands, owner, base, ...(a.fx?.length ? { fx: a.fx } : {}) };
       anims.push(anim);
       const layers = cleanLayers(a.layers, a.frames);
       if (layers) layered.push({ anim, layers, asset: it.asset.name, pivot });
@@ -384,7 +387,7 @@ ${frames.map(s => `    - ${ref(s)}`).join("\n")}
 `;
 }
 
-export function buildAtlasExport({ name, items, options = {} }) {
+export function buildAtlasExport({ name, items, effects = null, options = {} }) {
   const o = {
     targets: ATLAS_TARGETS, padding: 1, maxSize: 1024, pow2: true, frames: "all",
     ...options,
@@ -413,6 +416,10 @@ export function buildAtlasExport({ name, items, options = {} }) {
   const spritesRoblox = flips.length ? [...layeredRoblox, ...flips] : layeredRoblox;
   const hasHands = sprites.some(s => s.hand);
   const anyHidden = anims.some(a => a.hands?.some(h => h.hidden));
+  // effects fired by the animations: the characters that have some, with or without layers, get a ready body
+  const fxAll = anims.some(a => a.fx) ? prepareFx(anims.map(a => ({ ...a, id: a.name, fps: Math.max(0.001, +a.fps || 1), count: a.frames.length })), effects) : null, fx = fxAll?.effects.length ? fxAll : null;
+  const fires = a => fx?.anims.get(a.name), fxOwners = new Set(anims.filter(fires).map(a => a.owner));
+  const fxBodies = [...fxOwners].filter(o => !owners.has(o)).map(o => ({ base: anims.find(a => a.owner === o).base, anims: anims.filter(a => a.owner === o) }));
   const files = [], summary = { name: base, sprites: sprites.length, animations: anims.length, targets: [] };
 
   const makePages = (max, list) => {
@@ -446,6 +453,8 @@ export function buildAtlasExport({ name, items, options = {} }) {
     for (const p of pages) files.push({ path: `${dir}/${p.file}`, kind: "image", width: p.w, height: p.h, rgba: p.rgba });
 
     if (t === "generic") {
+      const gen = fx && genericFx(fx, anims, { dir: "generic", gap: o.padding, scale: 1 }), fxOf = a => gen?.fxOf({ id: a.name, fps: Math.max(0.001, +a.fps || 1) });
+      if (gen) files.push(...gen.files);
       const layerOf = new Map(layerAnims.flatMap(a => a.frames.map((f, i) => [f, { back: a.layers.back[i], front: a.layers.front[i] }])));
       pages.forEach((p, k) => {
         const frames = {};
@@ -459,7 +468,8 @@ export function buildAtlasExport({ name, items, options = {} }) {
           animations: Object.fromEntries(anims.filter(a => a.frames.every(f => loc.get(sprites.findIndex(s => s.name === f)).page === k)).map(a => [a.name, a.frames])),
           meta: {
             app: "PixelPipeline", image: p.file, format: "RGBA8888", size: { w: p.w, h: p.h }, scale: "1", pages: pages.map(q => q.file),
-            pixelAnimations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames, ...(a.hands ? { hands: a.hands } : {}), ...(a.layers ? { layers: a.layers } : {}) })),
+            pixelAnimations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames, ...(a.hands ? { hands: a.hands } : {}), ...(a.layers ? { layers: a.layers } : {}), ...(fxOf(a) ? { fx: fxOf(a) } : {}) })),
+            ...(gen ? { effects: gen.effects, fxSpace: FX_SPACE } : {}),
             ...(hasHands ? { handSpace: HAND_SPACE } : {}),
             ...(hasLayers ? { layerOrder: ["back", "weapon", "front"], layerSpace: LAYER_SPACE } : {}),
             ...(weapons.length ? { pixelGrips: Object.fromEntries(weapons.map(w => [w.name, w.grip])), pixelAims: Object.fromEntries(weapons.map(w => [w.name, w.aim])), gripSpace: GRIP_SPACE } : {})
@@ -486,6 +496,10 @@ export function buildAtlasExport({ name, items, options = {} }) {
         });
         files.push({ path: `${dir}/${p.file}.meta`, kind: "text", text: unityTextureMeta({ guid, sprites: list, single: false, ppu, texW: p.w, texH: p.h, pivot: "center" }) });
       });
+      const ufx = fx && unityFx(fx, { dir, id, ppu, gap: o.padding, seed: `atlas:${id}` }), fired = new Map();
+      if (ufx) files.push(...ufx.files);
+      // the component of one character: its fires in the order its clips count them
+      const fxPart = b => (ufx && fxOwners.has(b.anims[0].owner) ? (comp, go) => ufx.component(comp, go, b.anims.map(a => { const s = byName.get(a.frames[0]); return { id: a.name, fps: Math.max(0.001, +a.fps || 1), loop: a.loop, w: s.w, h: s.h, pivot: pivotNorm(s.pivot) }; })) : null);
       for (const a of anims) {
         let text = unityClip(a.name, (a.layers ? a.layers.back : a.frames).map(f => spriteIds.get(f)), a.fps, a.loop);
         if (a.hands) {
@@ -500,6 +514,7 @@ export function buildAtlasExport({ name, items, options = {} }) {
             active: plainAnims.some(b => b.owner === a.owner) ? (a.layers ? 1 : 0) : null
           });
         }
+        if (fires(a)) { const n = fired.get(a.owner) || 0; text = addUnityFxEvents(text, fires(a), Math.max(0.001, +a.fps || 1), n); fired.set(a.owner, n + fires(a).length); }
         files.push({ path: `${dir}/${a.name}.anim`, kind: "text", text });
         files.push({ path: `${dir}/${a.name}.anim.meta`, kind: "text", text: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:atlas:anim:${id}:${a.name}`)}\nNativeFormatImporter:\n  externalObjects: {}\n  mainObjectFileID: 7400000\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n` });
       }
@@ -512,7 +527,13 @@ export function buildAtlasExport({ name, items, options = {} }) {
       }
       for (const b of bodies) {
         const a = b.anims.find(x => x.layers), s = byName.get(a.layers.back[0]), ref = n => ({ fileID: spriteIds.get(n).internalId, guid: spriteIds.get(n).guid });
-        const pf = unityLayerPrefab({ name: b.base, back: ref(a.layers.back[0]), front: ref(a.layers.front[0]), size: [s.w / ppu, s.h / ppu], seed: `atlas:${id}:${b.base}` });
+        const pf = unityLayerPrefab({ name: b.base, back: ref(a.layers.back[0]), front: ref(a.layers.front[0]), size: [s.w / ppu, s.h / ppu], seed: `atlas:${id}:${b.base}`, component: fxPart(b) });
+        files.push({ path: `${dir}/bodies/${b.base}.prefab`, kind: "text", text: pf.prefab });
+        files.push({ path: `${dir}/bodies/${b.base}.prefab.meta`, kind: "text", text: pf.meta });
+      }
+      for (const b of fxBodies) {
+        const s = byName.get(b.anims[0].frames[0]), ref = spriteIds.get(s.name);
+        const pf = unityLayerPrefab({ name: b.base, back: { fileID: ref.internalId, guid: ref.guid }, front: null, size: [s.w / ppu, s.h / ppu], seed: `atlas:${id}:${b.base}`, component: fxPart(b) });
         files.push({ path: `${dir}/bodies/${b.base}.prefab`, kind: "text", text: pf.prefab });
         files.push({ path: `${dir}/bodies/${b.base}.prefab.meta`, kind: "text", text: pf.meta });
       }
@@ -526,7 +547,7 @@ export function buildAtlasExport({ name, items, options = {} }) {
         ...(handAnims.length ? [`\n带挂点的动画：${handAnims.map(a => a.name).join("、")}。`, ...UNITY_HAND_README(ppu, anyHidden)] : []),
         ...(hasLayers ? [`\n大图里带 _back 的小图是身后层，_front 是前手层，不带的还是完整的一张（不带武器时直接用）。`, ...UNITY_LAYER_README(namesOf(layerAnims), namesOf(plainAnims), bodies.map(b => `bodies/${b.base}.prefab`).join("、"))] : [])
       ];
-      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Unity\n\n把 ${id} 文件夹整个拖进 Assets（.meta 一起）。${sprites.length} 张小图拼在 ${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")} 里，已经切好：贴图设成 Sprite（多张）、Point 过滤、不压缩，Pixels Per Unit = ${ppu}；轴心按素材库里每个素材设的（脚底或中心）。点开大图左边的小三角就能看到每张小图，直接拖进场景。${anims.length ? `\n每段动画一个 .anim（${anims.length} 个），拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。` : ""}${extra.join("\n")}` });
+      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Unity\n\n把 ${id} 文件夹整个拖进 Assets（.meta 一起）。${sprites.length} 张小图拼在 ${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")} 里，已经切好：贴图设成 Sprite（多张）、Point 过滤、不压缩，Pixels Per Unit = ${ppu}；轴心按素材库里每个素材设的（脚底或中心）。点开大图左边的小三角就能看到每张小图，直接拖进场景。${anims.length ? `\n每段动画一个 .anim（${anims.length} 个），拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。` : ""}${extra.join("\n")}${ufx ? `\n${unityFxReadme(fx, [...bodies, ...fxBodies].filter(b => fxOwners.has(b.anims[0].owner)).map(b => `bodies/${b.base}.prefab`).join("、"), ufx.cls).join("\n")}` : ""}` });
       summary.targets.push({ target: "unity", pages: pages.length, sprites: sprites.length, clips: anims.length, ppu });
     }
 
@@ -562,6 +583,25 @@ export function buildAtlasExport({ name, items, options = {} }) {
           return `[gd_resource type="SpriteFrames" load_steps=${pages.length + n + 1} format=3]\n\n${exts.join("\n")}\n\n${subs.join("\n")}\n[resource]\nanimations = [${animText.join(", ")}]\n`;
         };
         files.push({ path: `${dir}/${id}_animations.tres`, kind: "text", text: framesTres(anims, a => a.frames) });
+        if (fx) files.push(...godotFx(fx, { dir, stem: `${id}_fx`, title: `the atlas "${name}"`, gap: o.padding }));
+        for (const b of fxBodies) {
+          const first = b.anims[0], s = byName.get(first.frames[0]), hand = handScript && b.anims.some(a => a.hands);
+          files.push({ path: `${dir}/bodies/${b.base}.tres`, kind: "text", text: framesTres(b.anims, a => a.frames) });
+          files.push({
+            path: `${dir}/bodies/${b.base}.tscn`, kind: "text", text: `[gd_scene load_steps=${hand ? 4 : 3} format=3]
+
+[ext_resource type="SpriteFrames" path="${resDir}/bodies/${b.base}.tres" id="1_frames"]
+${hand ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}[ext_resource type="Script" path="${resDir}/${id}_fx.gd" id="5_fx"]
+
+[node name="${b.base}" type="AnimatedSprite2D"]
+texture_filter = 1
+sprite_frames = ExtResource("1_frames")
+animation = &"${first.name}"
+autoplay = "${first.name}"
+offset = Vector2(0, ${num(s.pivot === "bottom" ? -s.h / 2 : 0)})
+${GODOT_FX_BACK}${hand ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}${godotFxNode("5_fx")}`
+          });
+        }
         // skeleton layers: a ready scene per character — body (back layer) → Hand → Front (front layer, follows the body)
         if (hasLayers) files.push({ path: `${dir}/${id}_front.gd`, kind: "text", text: godotFrontScript(`the atlas "${name}"`) });
         for (const b of bodies) {
@@ -570,25 +610,25 @@ export function buildAtlasExport({ name, items, options = {} }) {
           files.push({ path: `${dir}/bodies/${b.base}_back.tres`, kind: "text", text: framesTres(b.anims, a => (a.layers ? a.layers.back : a.frames)) });
           files.push({ path: `${dir}/bodies/${b.base}_front.tres`, kind: "text", text: framesTres(lay, a => a.layers.front) });
           files.push({
-            path: `${dir}/bodies/${b.base}.tscn`, kind: "text", text: `[gd_scene load_steps=${hand ? 5 : 4} format=3]
+            path: `${dir}/bodies/${b.base}.tscn`, kind: "text", text: `[gd_scene load_steps=${(hand ? 5 : 4) + (fxOwners.has(first.owner) ? 1 : 0)} format=3]
 
 [ext_resource type="SpriteFrames" path="${resDir}/bodies/${b.base}_back.tres" id="1_frames"]
 ${hand ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}[ext_resource type="SpriteFrames" path="${resDir}/bodies/${b.base}_front.tres" id="3_front"]
 [ext_resource type="Script" path="${resDir}/${id}_front.gd" id="4_front"]
-
+${fxOwners.has(first.owner) ? `[ext_resource type="Script" path="${resDir}/${id}_fx.gd" id="5_fx"]\n` : ""}
 [node name="${b.base}" type="AnimatedSprite2D"]
 texture_filter = 1
 sprite_frames = ExtResource("1_frames")
 animation = &"${first.name}"
 autoplay = "${first.name}"
 ${offset}
-${hand ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}
+${fxOwners.has(first.owner) ? GODOT_FX_BACK : ""}${hand ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}
 [node name="Front" type="AnimatedSprite2D" parent="."]
 ${first.layers ? "" : "visible = false\n"}sprite_frames = ExtResource("3_front")
 animation = &"${lay[0].name}"
 ${offset}
 script = ExtResource("4_front")
-`
+${fxOwners.has(first.owner) ? godotFxNode("5_fx") : ""}`
           });
         }
       }
@@ -602,12 +642,14 @@ script = ExtResource("4_front")
           `  身体（AnimatedSprite2D，${bodies.map(b => `${b.base}_back.tres`).join("、")}）放身后层；排在 Hand 后面的 Front 放前手层（${bodies.map(b => `${b.base}_front.tres`).join("、")} + ${id}_front.gd），每帧跟身体放同一段动画、同一帧，画在武器上面。`,
           `  武器该在身体后面的帧身后层是空的，整个身体都在 Front 里。${plainAnims.length ? `没分层的动画（${namesOf(plainAnims)}）会把 Front 藏起来。` : ""}${id}_animations.tres 里还是完整的一张（不带武器时用）。`] : [])
       ];
-      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Godot 4\n\n把 ${id} 文件夹整个放进 ${String(o.godot.resDir).replace(/\/+$/, "")}（放好以后大图的路径是 ${resDir}/${pages[0].file}，路径不对 Godot 就找不到图）。sprites/ 里每个 .tres 是一张切好的小图（AtlasTexture），直接拖到 Sprite2D 的 texture。${anims.length ? `\n${id}_animations.tres 是动画（SpriteFrames），给 AnimatedSprite2D 用。` : ""}\n记得把节点的 Texture Filter 设成 Nearest（或者在项目设置里把默认贴图过滤改成 Nearest）。${extra.join("\n")}` });
+      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Godot 4\n\n把 ${id} 文件夹整个放进 ${String(o.godot.resDir).replace(/\/+$/, "")}（放好以后大图的路径是 ${resDir}/${pages[0].file}，路径不对 Godot 就找不到图）。sprites/ 里每个 .tres 是一张切好的小图（AtlasTexture），直接拖到 Sprite2D 的 texture。${anims.length ? `\n${id}_animations.tres 是动画（SpriteFrames），给 AnimatedSprite2D 用。` : ""}\n记得把节点的 Texture Filter 设成 Nearest（或者在项目设置里把默认贴图过滤改成 Nearest）。${extra.join("\n")}${fx ? `\n${godotFxReadme(fx, [...bodies, ...fxBodies].filter(b => fxOwners.has(b.anims[0].owner)).map(b => `bodies/${b.base}.tscn`).join("、"), `${id}_fx.gd`).join("\n")}` : ""}` });
       summary.targets.push({ target: "godot", resDir, sprites: sprites.length });
     }
 
     if (t === "roblox") {
       const withHands = hasHands || weapons.length > 0 || hasLayers;
+      const rfx = fx && robloxFx(fx, { dir, base: id, gap: o.padding, max: Math.min(1024, o.maxSize) });
+      if (rfx) files.push(...rfx.files);
       const lua = `-- generated by PixelPipeline: ${name}
 -- upload the atlas PNG(s) and put their ids into pages (same order)
 ${hasHands ? `-- hands = the hand point (挂点) of every frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
@@ -624,7 +666,7 @@ ${pages.map(p => `		"rbxassetid://0", -- ${p.file}`).join("\n")}
 ${list.map((s, i) => { const L = loc.get(i); return `		["${s.name}"] = { ${L.page + 1}, ${L.x}, ${L.y}, ${s.w}, ${s.h} },`; }).join("\n")}
 	},
 	animations = {
-${anims.map(a => `		["${a.name}"] = { fps = ${num(a.fps)}, loop = ${a.loop ? "true" : "false"}, frames = { ${a.frames.map(f => `"${f}"`).join(", ")} }${a.hands ? `, hands = { ${a.hands.map(luaHand).join(", ")} }` : ""} },`).join("\n")}
+${anims.map(a => `		["${a.name}"] = { fps = ${num(a.fps)}, loop = ${a.loop ? "true" : "false"}, frames = { ${a.frames.map(f => `"${f}"`).join(", ")} }${a.hands ? `, hands = { ${a.hands.map(luaHand).join(", ")} }` : ""}${rfx?.fires(a.name) ? `, fx = ${rfx.fires(a.name)}` : ""} },`).join("\n")}
 	},${weapons.length ? `
 	-- weapon = { grip = { x, y } (the point the hand holds, pixels from the sprite's top-left), aim = where it points in
 	-- the picture (degrees clockwise, 0 = right, -45 = up-right; it turns by angle - aim), flip = its mirrored copy }
@@ -635,17 +677,18 @@ ${weapons.map(w => `		["${w.name}"] = { grip = { ${w.grip.x}, ${w.grip.y} }, aim
 	fronts = {
 ${fronts.map(s => `		["${s.of}"] = "${s.name}",`).join("\n")}
 	},` : ""}
-}
+${rfx ? rfx.table : ""}}
 `;
       files.push({ path: `${dir}/${id}_atlas.lua`, kind: "text", text: lua });
-      files.push({ path: `${dir}/PixelAtlas.lua`, kind: "text", text: hasLayers ? ROBLOX_ATLAS_LUA_LAYERS : withHands ? ROBLOX_ATLAS_LUA_HANDS : ROBLOX_ATLAS_LUA });
+      files.push({ path: `${dir}/PixelAtlas.lua`, kind: "text", text: rfx ? withRobloxFx(ROBLOX_ATLAS_LUA_LAYERS, "PixelAtlas", "data.sprites[frames[1]][4], data.sprites[frames[1]][5]") : hasLayers ? ROBLOX_ATLAS_LUA_LAYERS : withHands ? ROBLOX_ATLAS_LUA_HANDS : ROBLOX_ATLAS_LUA });
       const extra = withHands ? `\n4. 挂武器（挂点）：local h = PixelAtlas.play(身体的 ImageLabel, data, "动画名")，再 h:Attach(武器的 ImageLabel, ${weapons.length ? `PixelAtlas.weapon(data, "${weapons[0].name}")` : "require(武器_weapon)"})。\n   武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张（${weapons.length ? `合批里的 ${weapons.map(w => w.flip).join("、")}` : "武器自己导出的 _flip.png"}）。h:Detach() 取下。${anyHidden ? "不拿武器的帧（比如死亡）武器会藏起来。" : ""}身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。` : "";
       const extraLayers = hasLayers ? `\n5. 骨骼动画分了两层（${namesOf(layerAnims)}）：身体的 ImageLabel 显示身后层，PixelAtlas 在它旁边（同一个 Parent）自动建一个 <身体名字>_Front 显示前手层，ZIndex 比身体大 2（武器是 ±1），所以是 身体 → 武器 → 前手；位置、大小、Visible、颜色一直跟着身体，身体删掉它也删掉，换成没分层的动画或小图时它会藏起来。\n   别在身体里面放 UIAspectRatioConstraint / UIScale（前手层学不到），放在外面那层 Frame 上；几个人物会叠在一起时，每个人物放进自己的 Frame。几份合批共用一个 PixelAtlas 时用这一份。` : "";
-      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Roblox\n\n${list.length} 张小图拼成 ${pages.length} 张大图：${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")}。\n1. 上传大图，按顺序把编号填进 ${id}_atlas.lua 的 pages。\n2. ${id}_atlas.lua 和 PixelAtlas.lua 建成 ModuleScript。\n3. PixelAtlas.show(ImageLabel, require(${id}_atlas), "小图名字")；动画用 PixelAtlas.play(...)。会自动设 ResampleMode = Pixelated。${extra}${extraLayers}` });
+      files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Roblox\n\n${list.length} 张小图拼成 ${pages.length} 张大图：${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")}。\n1. 上传大图，按顺序把编号填进 ${id}_atlas.lua 的 pages。\n2. ${id}_atlas.lua 和 PixelAtlas.lua 建成 ModuleScript。\n3. PixelAtlas.show(ImageLabel, require(${id}_atlas), "小图名字")；动画用 PixelAtlas.play(...)。会自动设 ResampleMode = Pixelated。${extra}${extraLayers}${rfx ? `\n${robloxFxReadme(fx, { base: id, sheets: rfx.sheets, player: "PixelAtlas", data: `${id}_atlas.lua` }).join("\n")}` : ""}` });
       summary.targets.push({ target: "roblox", pages: pages.map(p => [p.w, p.h]) });
     }
   }
-  const warnings = items.flatMap(it => layerWarnings(it.animations).map(w => `${it.asset.name}：${w}`));
+  const warnings = [...items.flatMap(it => layerWarnings(it.animations).map(w => `${it.asset.name}：${w}`)), ...(fxAll?.warnings || [])];
+  if (fx) { summary.fxAnimations = fx.anims.size; summary.effects = fx.effects.map(e => e.name); }
   if (hasLayers) summary.layerAnimations = layerAnims.length;
   if (warnings.length && o.frames !== "first") summary.warnings = warnings;
   const shown = pagesMain || pagesRoblox;

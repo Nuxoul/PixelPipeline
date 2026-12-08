@@ -19,9 +19,12 @@
  *   grip          weapon pictures only: { x, y } pixels of the picture = the point the hand holds
  *   aim           weapon pictures only: the direction the weapon points in its own picture, degrees clockwise (y down):
  *                 0 = right, -45 = up-right. Missing = 0. On a hand the picture turns by angle − aim (mirrored: angle + aim)
+ *   effects       Map key → { clip, front, back, wav }: the effects the animations fire (animation.fx = baked entries of shared/fx.js with their points in
+ *                 frame pixels { x, y, angle, flip }). See fx-export.js. No fx = every file exactly as before
  *   options       { targets, scale, padding, unity: { pixelsPerUnit }, godot: { resDir }, roblox: { maxTexture } }
  */
 import { normAngle } from "./hands.js";
+import { prepareFx, genericFx, FX_SPACE, godotFx, godotFxNode, GODOT_FX_BACK, godotFxReadme, unityFx, addUnityFxEvents, unityFxReadme, robloxFx, withRobloxFx, robloxFxReadme } from "./fx-export.js";
 
 export const SPRITE_TARGETS = ["generic", "roblox", "unity", "godot"];
 
@@ -238,13 +241,14 @@ ${spriteRendererYaml(go, sprite, size)}`,
  * Unity: a ready body for skeleton (layered) animations: root SpriteRenderer (the back layer) with the empty child "Hand"
  * (the weapon goes under it) and the child "Front" (SpriteRenderer, the front layer, z -0.02 = nearest to the camera).
  * The clips move Hand and change both pictures. back / front: { fileID, guid } of the sprites shown before anything
- * plays, size in units.
+ * plays, size in units. Without front: a body that has only one picture. component(fileID, GameObject) → the text of one more component on the root
+ * (the effects, fx-export.js).
  */
-export function unityLayerPrefab({ name, back, front, size, seed }) {
+export function unityLayerPrefab({ name, back, front, size, seed, component = null }) {
   const id = k => BigInt(`0x${hash128(`pixelpipeline:layer-prefab:${seed}:${k}`).slice(0, 15)}`) % 9000000000000000000n + 100000000000000000n;
   // [GameObject, Transform, SpriteRenderer]
-  const ids = { root: [id(0), id(1), id(2)], hand: [id(3), id(4)], front: [id(5), id(6), id(7)] };
-  const node = ([go, tr, sr], nm, { father = null, children = [], z = 0, order = 0, sprite = null } = {}) => `--- !u!1 &${go}
+  const ids = { root: [id(0), id(1), id(2)], hand: [id(3), id(4)], front: [id(5), id(6), id(7)] }, more = component ? id(8) : null;
+  const node = ([go, tr, sr], nm, { father = null, children = [], z = 0, order = 0, sprite = null, extra = null } = {}) => `--- !u!1 &${go}
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -253,7 +257,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: ${tr}}
-${sr ? `  - component: {fileID: ${sr}}\n` : ""}  m_Layer: 0
+${sr ? `  - component: {fileID: ${sr}}\n` : ""}${extra ? `  - component: {fileID: ${extra}}\n` : ""}  m_Layer: 0
   m_Name: ${nm}
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -275,11 +279,11 @@ Transform:
   m_Father: {fileID: ${father || 0}}
   m_RootOrder: ${order}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-${sr ? `--- !u!212 &${sr}\n${spriteRendererYaml(go, sprite, size)}` : ""}`;
+${sr ? `--- !u!212 &${sr}\n${spriteRendererYaml(go, sprite, size)}` : ""}${extra ? component(extra, go) : ""}`;
   return {
     prefab: `%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
-${node(ids.root, name, { children: [ids.hand[1], ids.front[1]], sprite: back })}${node(ids.hand, "Hand", { father: ids.root[1] })}${node(ids.front, "Front", { father: ids.root[1], z: -0.02, order: 1, sprite: front })}`,
+${node(ids.root, name, { children: front ? [ids.hand[1], ids.front[1]] : [], sprite: back, extra: more })}${front ? node(ids.hand, "Hand", { father: ids.root[1] }) + node(ids.front, "Front", { father: ids.root[1], z: -0.02, order: 1, sprite: front }) : ""}`,
     meta: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:layer-prefab-guid:${seed}`)}\nPrefabImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n`
   };
 }
@@ -686,7 +690,9 @@ function normalizeFrames(animations, pivot) {
         loop: a.loop !== false,
         frames: a.frames.map(place),
         hands: hands && hands.map((h, k) => { const [ox, oy] = offsetOf(a.frames[k]); return { ...h, x: num(h.x + ox), y: num(h.y + oy) }; }),
-        ...(layers ? { layers: { back: layers.back.map(place), front: layers.front.map(place) } } : {})
+        ...(layers ? { layers: { back: layers.back.map(place), front: layers.front.map(place) } } : {}),
+        // (so do the places of the effects; every frame of an animation is the same size)
+        ...(a.fx?.length ? { fx: a.fx.map(e => ({ ...e, points: e.points.map(p => { const [ox, oy] = offsetOf(a.frames[0]); return { ...p, x: num(p.x + ox), y: num(p.y + oy) }; }) })) } : {})
       };
     })
   };
@@ -732,6 +738,8 @@ function exportGeneric(ctx, o) {
       path: `generic/frames/${base}_${a.id}_${String(i).padStart(2, "0")}_${L}.png`, kind: "image", width: cw, height: ch, rgba: buf
     }))));
   }
+  const fx = ctx.fx && genericFx(ctx.fx, anims, { dir: "generic", gap: o.padding, scale: o.scale, upscale });
+  if (fx) files.push(...fx.files);
   const frames = [], tags = [];
   let k = 0;
   anims.forEach((a, r) => {
@@ -762,7 +770,8 @@ function exportGeneric(ctx, o) {
       frameTags: tags,
       pixelSprite: {
         name: ctx.name, frameSize: { w: cw, h: ch }, pivot: ctx.pivot,
-        animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length, ...(ctx.hasLayers && a.layers ? { layers: true } : {}) })),
+        animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length, ...(ctx.hasLayers && a.layers ? { layers: true } : {}), ...(fx?.fxOf(a) ? { fx: fx.fxOf(a) } : {}) })),
+        ...(fx ? { effects: fx.effects, fxSpace: FX_SPACE } : {}),
         ...(ctx.hasHands ? { handSpace: HAND_SPACE } : {}),
         ...(ctx.hasLayers ? { layers: { back: layerFiles.back, front: layerFiles.front, order: ["back", "weapon", "front"], layerSpace: LAYER_SPACE } } : {}),
         ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim, gripSpace: GRIP_SPACE } : {})
@@ -1082,6 +1091,8 @@ export const UNITY_HAND_README = (ppu, hidden = false) => [
   ...(hidden ? [`  有些帧不拿武器（比如死亡）：动画在这些帧把 Hand 关掉（Active 勾掉，武器跟着不见），其他带挂点的动画每帧都会把它打开。`] : [])
 ];
 
+const fxPart = (fx, ctx, pivot) => (compId, go) => fx.component(compId, go, ctx.anims.map(a => ({ id: a.id, fps: a.fps, loop: a.loop, w: ctx.cw, h: ctx.ch, pivot: pivotNorm(pivot) })));
+
 function exportUnity(ctx, o) {
   const { cw, ch, anims, id } = ctx;
   const files = [];
@@ -1119,6 +1130,9 @@ function exportUnity(ctx, o) {
       files.push({ path: `${dir}/${id}_${L}.png.meta`, kind: "text", text: unityTextureMeta({ guid, sprites: list, single: false, ppu, texW: sh.texW, texH: sh.texH, pivot }) });
     }
   }
+  const fx = ctx.fx && unityFx(ctx.fx, { dir, id, ppu, gap: o.padding, seed: `sprite:${id}` });
+  if (fx) files.push(...fx.files);
+  let fired = 0;
   if (!single) {
     anims.forEach((a, r) => {
       const sp = sprites.filter(s => s.anim === r);
@@ -1137,6 +1151,8 @@ function exportUnity(ctx, o) {
           active: ctx.plainNames.length ? (lay ? 1 : 0) : null
         });
       }
+      const fires = ctx.fx?.anims.get(a.id);
+      if (fires) { text = addUnityFxEvents(text, fires, a.fps, fired); fired += fires.length; }
       files.push({ path: `${dir}/${clipName}.anim`, kind: "text", text });
       files.push({ path: `${dir}/${clipName}.anim.meta`, kind: "text", text: `fileFormatVersion: 2\nguid: ${hash128(`pixelpipeline:sprite:anim:${clipName}`)}\nNativeFormatImporter:\n  externalObjects: {}\n  mainObjectFileID: 7400000\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n` });
       clips.push(clipName);
@@ -1148,10 +1164,16 @@ function exportUnity(ctx, o) {
     files.push({ path: `${dir}/${id}.prefab`, kind: "text", text: pf.prefab });
     files.push({ path: `${dir}/${id}.prefab.meta`, kind: "text", text: pf.meta });
   }
+  if (fx && !layer.back) {
+    // no layers: the ready body is one picture that fires the effects
+    const pf = unityLayerPrefab({ name: id, back: { fileID: sprites[0].internalId, guid: texGuid }, front: null, size: [cw / ppu, ch / ppu], seed: `sprite:${id}`, component: fxPart(fx, ctx, pivot) });
+    files.push({ path: `${dir}/${id}_body.prefab`, kind: "text", text: pf.prefab });
+    files.push({ path: `${dir}/${id}_body.prefab.meta`, kind: "text", text: pf.meta });
+  }
   if (layer.back) {
     // the ready body: back + Hand + Front, showing the first layered frame
     const k = sprites.findIndex(s => anims[s.anim].layers), ref = L => ({ fileID: layer[L].list[k].internalId, guid: layer[L].guid });
-    const pf = unityLayerPrefab({ name: id, back: ref("back"), front: ref("front"), size: [cw / ppu, ch / ppu], seed: `sprite:${id}` });
+    const pf = unityLayerPrefab({ name: id, back: ref("back"), front: ref("front"), size: [cw / ppu, ch / ppu], seed: `sprite:${id}`, component: fx && fxPart(fx, ctx, pivot) });
     files.push({ path: `${dir}/${id}_body.prefab`, kind: "text", text: pf.prefab });
     files.push({ path: `${dir}/${id}_body.prefab.meta`, kind: "text", text: pf.meta });
   }
@@ -1168,7 +1190,8 @@ function exportUnity(ctx, o) {
       ] : []),
       ...(withHands ? ["", ...UNITY_HAND_README(ppu, anyHidden)] : []),
       ...(layer.back ? ["", `分层的图：${id}_back.png（身后层）、${id}_front.png（前手层），切法和 ${id}.png 一样；${id}.png 还是完整的一张（不带武器时直接用）。`,
-        ...UNITY_LAYER_README(ctx.layerNames.join("、"), ctx.plainNames.join("、"), `${id}_body.prefab`)] : [])
+        ...UNITY_LAYER_README(ctx.layerNames.join("、"), ctx.plainNames.join("、"), `${id}_body.prefab`)] : []),
+      ...(fx ? unityFxReadme(ctx.fx, `${id}_body.prefab`, fx.cls) : [])
     ].join("\n")
   });
   return { files, info: { target: "unity", ppu, sprites: sprites.length, clips: clips.length, ...(withHands ? { handClips: withHands } : {}), ...(layer.back ? { layerClips: ctx.layerNames.length } : {}) } };
@@ -1241,20 +1264,22 @@ animations = [${animText.join(", ")}]
       files.push({ path: `${dir}/${lid}_front_frames.tres`, kind: "text", text: framesTres(`${lid}_front.png`, allRows.filter(r => anims[r].layers)) });
       files.push({ path: `${dir}/${front}`, kind: "text", text: godotFrontScript(`"${ctx.name}"`) });
     }
+    const fxFile = ctx.fx ? `${lid}_fx.gd` : null;
+    if (fxFile) files.push(...godotFx(ctx.fx, { dir, stem: `${lid}_fx`, title: `"${ctx.name}"`, gap: o.padding }));
     // before the script runs (the editor) Front matches the body's first animation: the same one, or hidden
     const firstLayered = front && anims.find(a => a.layers).id;
     files.push({
-      path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=${(handScript ? 3 : 2) + (front ? 2 : 0)} format=3]
+      path: `${dir}/${lid}.tscn`, kind: "text", text: `[gd_scene load_steps=${(handScript ? 3 : 2) + (front ? 2 : 0) + (fxFile ? 1 : 0)} format=3]
 
 [ext_resource type="SpriteFrames" path="${resDir}/${lid}${front ? "_back" : ""}_frames.tres" id="1_frames"]
-${handScript ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}${front ? `[ext_resource type="SpriteFrames" path="${resDir}/${lid}_front_frames.tres" id="3_front"]\n[ext_resource type="Script" path="${resDir}/${front}" id="4_front"]\n` : ""}
+${handScript ? `[ext_resource type="Script" path="${resDir}/${handScript}" id="2_hand"]\n` : ""}${front ? `[ext_resource type="SpriteFrames" path="${resDir}/${lid}_front_frames.tres" id="3_front"]\n[ext_resource type="Script" path="${resDir}/${front}" id="4_front"]\n` : ""}${fxFile ? `[ext_resource type="Script" path="${resDir}/${fxFile}" id="5_fx"]\n` : ""}
 [node name="${id}" type="AnimatedSprite2D"]
 texture_filter = 1
 sprite_frames = ExtResource("1_frames")
 animation = &"${anims[0].id}"
 autoplay = "${anims[0].id}"
 ${placement}
-${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}${front ? `\n[node name="Front" type="AnimatedSprite2D" parent="."]\n${anims[0].layers ? "" : "visible = false\n"}sprite_frames = ExtResource("3_front")\nanimation = &"${firstLayered}"\n${placement}\nscript = ExtResource("4_front")\n` : ""}`
+${fxFile ? GODOT_FX_BACK : ""}${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResource("2_hand")\n` : ""}${front ? `\n[node name="Front" type="AnimatedSprite2D" parent="."]\n${anims[0].layers ? "" : "visible = false\n"}sprite_frames = ExtResource("3_front")\nanimation = &"${firstLayered}"\n${placement}\nscript = ExtResource("4_front")\n` : ""}${fxFile ? godotFxNode("5_fx") : ""}`
     });
   }
   files.push({
@@ -1281,7 +1306,8 @@ ${handScript ? `\n[node name="Hand" type="Node2D" parent="."]\nscript = ExtResou
         `  每帧跟身体放同一段动画、同一帧（也跟着 offset / flip_h），画在武器上面。Godot 按「父节点 → 子节点按顺序」画，所以是 身体 → 武器 → 前手；Front 一定要排在 Hand 后面。`,
         `  武器该在身体后面的帧（show_behind_parent）身后层是空的，整个身体都在 Front 里，武器就在最后面。${ctx.plainNames.length ? `没分层的动画（${ctx.plainNames.join("、")}）会把 Front 藏起来。` : ""}`,
         `  ${lid}_frames.tres / ${lid}.png 还是完整的一张（不带武器时直接用）；${lid}_back.png、${lid}_front.png 是两层的图，排法和 ${lid}.png 一样。`
-      ] : [])
+      ] : []),
+      ...(ctx.fx ? godotFxReadme(ctx.fx, `${lid}.tscn`, `${lid}_fx.gd`) : [])
     ].join("\n")
   });
   return { files, info: { target: "godot", resDir } };
@@ -1531,6 +1557,8 @@ return {
     sheets.push(img);
   }
   const hands = ctx.hasHands;
+  const fx = ctx.fx && robloxFx(ctx.fx, { dir, base, gap, max });
+  if (fx) files.push(...fx.files);
   const lua = `-- generated by PixelPipeline: ${ctx.name}
 -- upload the PNG(s) below and put their ids into sheets (same order)
 ${hands ? `-- hand = the hand point (挂点) of the frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
@@ -1548,15 +1576,15 @@ ${sheets.map(f => `		"rbxassetid://0", -- ${f}`).join("\n")}
 ${anims.map((a, ai) => `		["${a.id}"] = {
 			fps = ${num(a.fps)},
 			loop = ${a.loop ? "true" : "false"},
-			frames = { ${animFrames[ai].map((f, fi) => `{ ${f.join(", ")}${layered && a.layers ? `, front = { ${animFronts[ai][fi].join(", ")} }` : ""}${a.hands ? `, hand = ${luaHand(a.hands[fi])}` : ""} }`).join(", ")} }, -- { sheet, x, y${layered && a.layers ? ", front" : ""}${a.hands ? ", hand" : ""} }
+			frames = { ${animFrames[ai].map((f, fi) => `{ ${f.join(", ")}${layered && a.layers ? `, front = { ${animFronts[ai][fi].join(", ")} }` : ""}${a.hands ? `, hand = ${luaHand(a.hands[fi])}` : ""} }`).join(", ")} }, -- { sheet, x, y${layered && a.layers ? ", front" : ""}${a.hands ? ", hand" : ""} }${fx?.fires(a.id) ? `\n\t\t\tfx = ${fx.fires(a.id)},` : ""}
 		},`).join("\n")}
 	},${ctx.grip ? `\n\tgrip = { ${ctx.grip.x}, ${ctx.grip.y} }, -- weapon: the point the hand holds, frame pixels\n\taim = ${ctx.aim}, -- weapon: where it points in the picture, degrees clockwise (0 = right)` : ""}
-}
+${fx ? fx.table : ""}}
 `;
   files.push({ path: `${dir}/${base}_frames.lua`, kind: "text", text: lua });
   // the layers player is the biggest one (also weapons): it plays every export, so one copy can serve all characters
-  const player = hands || layered ? ROBLOX_SPRITE_PLAYER_HANDS : ROBLOX_SPRITE_PLAYER;
-  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: layered ? spriteWithLayers(player) : player });
+  const player = hands || layered || fx ? ROBLOX_SPRITE_PLAYER_HANDS : ROBLOX_SPRITE_PLAYER, shown = layered || fx ? spriteWithLayers(player) : player;
+  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: fx ? withRobloxFx(shown, "PixelSprite", "data.frameSize[1], data.frameSize[2]") : shown });
   files.push({
     path: `${dir}/README.txt`, kind: "text", text: [
       `${ctx.name} → Roblox`,
@@ -1579,6 +1607,7 @@ ${anims.map((a, ai) => `		["${a.id}"] = {
    别在身体里面放 UIAspectRatioConstraint / UIScale（前手层学不到），放在外面那层 Frame 上；几个人物会叠在一起时，每个人物放进自己的 Frame。`,
         `   图里存的就是这两层（分层的动画没有完整的一张）。几个人物共用一个 PixelSprite 时，用这一份（不分层的、不拿武器的它也能放；别的导出里那份不会画前手层）。${ctx.plainNames.length ? `没分层的动画（${ctx.plainNames.join("、")}）会把前手层藏起来。` : ""}`
       ] : []),
+      ...(fx ? robloxFxReadme(ctx.fx, { base, sheets: fx.sheets, player: "PixelSprite", data: `${base}_frames.lua` }) : []),
       ...(warnings.length ? ["", "提示：", ...warnings.map(w => `- ${w}`)] : [])
     ].join("\n")
   });
@@ -1586,7 +1615,7 @@ ${anims.map((a, ai) => `		["${a.id}"] = {
 }
 
 /** @returns {{ files: object[], summary: object }} */
-export function buildSpriteExport({ name, exportName, animations, pivot = "center", grip = null, aim = null, options = {} }) {
+export function buildSpriteExport({ name, exportName, animations, pivot = "center", grip = null, aim = null, effects = null, options = {} }) {
   const o = resolveOptions(options);
   const anims0 = (animations || []).filter(a => a?.frames?.length);
   if (!anims0.length) throw new Error("没有可导出的图");
@@ -1611,8 +1640,10 @@ export function buildSpriteExport({ name, exportName, animations, pivot = "cente
     ctx.layerNames = anims.filter(a => a.layers).map(a => a.id);
     ctx.plainNames = anims.filter(a => !a.layers).map(a => a.id);
   }
+  const fx = ctx.frameCount > 1 && anims.some(a => a.fx) ? prepareFx(anims.map(a => ({ ...a, count: a.frames.length })), effects) : null;
+  if (fx?.effects.length) ctx.fx = fx;
   const run = { generic: exportGeneric, roblox: exportRoblox, unity: exportUnity, godot: exportGodot };
-  const files = [], targets = [], warnings = layerWarnings(anims0);
+  const files = [], targets = [], warnings = [...layerWarnings(anims0), ...(fx?.warnings || [])];
   for (const t of o.targets) {
     const r = run[t](ctx, o);
     files.push(...r.files);
@@ -1622,7 +1653,7 @@ export function buildSpriteExport({ name, exportName, animations, pivot = "cente
     files,
     summary: {
       name: ctx.name, base, id, frameSize: [cw, ch], animations: anims.map(a => ({ name: a.name, frames: a.frames.length, fps: a.fps })), targets,
-      ...(ctx.hasHands ? { handAnimations: anims.filter(a => a.hands).length } : {}), ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim } : {}), ...(ctx.hasLayers ? { layerAnimations: ctx.layerNames.length } : {}), ...(warnings.length ? { warnings } : {})
+      ...(ctx.hasHands ? { handAnimations: anims.filter(a => a.hands).length } : {}), ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim } : {}), ...(ctx.hasLayers ? { layerAnimations: ctx.layerNames.length } : {}), ...(ctx.fx ? { fxAnimations: ctx.fx.anims.size, effects: ctx.fx.effects.map(e => e.name) } : {}), ...(warnings.length ? { warnings } : {})
     }
   };
 }

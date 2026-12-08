@@ -174,17 +174,36 @@ function animationLayers(dir, a, strip) {
   return { layers };
 }
 
+/** the effects of a saved animation, their points from the frame's top-left corner */
+const animationFx = a => (Array.isArray(a.fx) && a.fx.length ? { fx: a.fx.map(e => ({ ...e, points: e.points.map(({ dx, dy, ...p }) => ({ x: a.cx + 0.5 + dx, y: a.base + 1 + dy, ...p })) })) } : {});
+
+/** what the effects of these assets look like: as they are in the VFX workbench now, else the copies kept with the asset → { effects?, notes: [中文] } */
+async function effectsOf(list) {
+  const effects = new Map(), notes = [];
+  for (const { asset, animations } of list) {
+    const fired = animations.flatMap(a => a.fx || []);
+    if (!fired.length) continue;
+    const { clipsFor, clipPixels } = await import("./lib/fx-routes.mjs");
+    const r = await clipsFor(ctx, store.assetDir(asset.id), fired.map(f => f.effect), fired.filter(f => f.sound).map(f => f.effect));
+    for (const [key, clip] of r.clips) if (!effects.has(key) || r.sounds.has(key)) effects.set(key, { clip, ...clipPixels(clip), wav: r.sounds.get(key) || null });
+    const names = [...r.stale].map(k => r.clips.get(k).name);
+    if (names.length) notes.push(r.off ? `特效工作台没开，特效「${names.join("」「")}」用的是上次存下来的画面。刚改过的话，打开特效工作台再导一次。` : `特效「${names.join("」「")}」在特效工作台里找不到了，用的是上次存下来的画面。`);
+  }
+  return { ...(effects.size ? { effects } : {}), notes: [...new Set(notes)] };
+}
+
 /**
  * Frames of an asset for export: animations (strips) if it has any, otherwise the current still picture.
  * Saved animations may carry hands (one hand point / 挂点 per frame, frame pixels — see shared/hands.js) and
- * layers (skeleton animations: the body behind the weapon / the near hand over it, see sprite-export.js).
+ * layers (skeleton animations: the body behind the weapon / the near hand over it, see sprite-export.js) and
+ * fx (effects they fire, shared/fx.js; here their points are frame pixels like the hands).
  */
 export function assetAnimations(asset) {
   const dir = store.assetDir(asset.id);
   if (Array.isArray(asset.animations) && asset.animations.length) {
     return asset.animations.map(a => {
       const strip = decodePng(fs.readFileSync(path.join(dir, a.file)));
-      return { name: a.name, fps: a.fps, loop: a.loop, frames: cutStrip(strip, a.frameW, a.frameH, a.count), ...(Array.isArray(a.hands) ? { hands: a.hands } : {}), ...animationLayers(dir, a, strip) };
+      return { name: a.name, fps: a.fps, loop: a.loop, frames: cutStrip(strip, a.frameW, a.frameH, a.count), ...(Array.isArray(a.hands) ? { hands: a.hands } : {}), ...animationLayers(dir, a, strip), ...animationFx(a) };
     });
   }
   const ver = asset.versions.find(v => v.v === asset.current) || asset.versions.at(-1);
@@ -215,29 +234,35 @@ export function assetAim(asset, animations, grip = assetGrip(asset, animations))
   return f ? weaponAim(f.rgba, f.w, f.h, grip) : 0;
 }
 
-function exportAsset(asset, options) {
+async function exportAsset(asset, options) {
   const exportName = String(options.exportName || "").trim() || asset.name;
   const base = safeFileName(exportName);
   const outDir = path.join(store.paths.exports, base);
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("导出名不合法"), { status: 400 });
   const targets = (options.targets || SPRITE_TARGETS).filter(t => SPRITE_TARGETS.includes(t));
+  const animations = assetAnimations(asset), grip = assetGrip(asset, animations), { effects, notes } = await effectsOf([{ asset, animations }]);
   for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
-  const animations = assetAnimations(asset), grip = assetGrip(asset, animations);
-  const r = buildSpriteExport({ name: asset.name, exportName, animations, pivot: asset.pivot, grip, aim: assetAim(asset, animations, grip), options: { ...options, targets } });
+  const r = buildSpriteExport({ name: asset.name, exportName, animations, pivot: asset.pivot, grip, aim: assetAim(asset, animations, grip), effects, options: { ...options, targets } });
+  if (notes.length) r.summary.warnings = [...(r.summary.warnings || []), ...notes];
   const written = [];
   for (const f of r.files) {
     const full = path.resolve(outDir, f.path);
     if (!isInside(outDir, full)) continue;
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    if (f.kind === "image") fs.writeFileSync(full, encodePng(f.width, f.height, f.rgba));
-    else fs.writeFileSync(full, f.text, "utf8");
+    writeExported(full, f);
     written.push(f.path);
   }
   return { outDir, relDir: path.relative(DATA_DIR, outDir).replace(/\\/g, "/"), files: written, summary: r.summary };
 }
 
+function writeExported(full, f) {
+  if (f.kind === "image") fs.writeFileSync(full, encodePng(f.width, f.height, f.rgba));
+  else if (f.kind === "audio") fs.writeFileSync(full, f.data);
+  else fs.writeFileSync(full, f.text, "utf8");
+}
+
 /** 合批：several library assets → atlas pages + per-engine slicing data under exports/atlas_<name>/ */
-function exportAtlas(assetIds, options) {
+async function exportAtlas(assetIds, options) {
   const assets = (assetIds || []).map(id => store.readAsset(id)).filter(Boolean);
   if (!assets.length) throw Object.assign(new Error("没选素材"), { status: 400 });
   const name = String(options.name || "").trim() || "atlas";
@@ -245,19 +270,20 @@ function exportAtlas(assetIds, options) {
   const outDir = path.join(store.paths.exports, base);
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("名字不合法"), { status: 400 });
   const targets = (options.targets || ATLAS_TARGETS).filter(t => ATLAS_TARGETS.includes(t));
-  for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
   const items = assets.map(a => {
     const animations = assetAnimations(a), grip = assetGrip(a, animations);
     return { asset: { id: a.id, name: a.name, pivot: a.pivot, ...(grip ? { grip, aim: assetAim(a, animations, grip) } : {}) }, animations };
   });
-  const r = buildAtlasExport({ name, items, options: { ...options, targets } });
+  const { effects, notes } = options.frames === "first" ? { notes: [] } : await effectsOf(items);
+  for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
+  const r = buildAtlasExport({ name, items, effects, options: { ...options, targets } });
+  if (notes.length) r.summary.warnings = [...(r.summary.warnings || []), ...notes];
   const written = [];
   for (const f of r.files) {
     const full = path.resolve(outDir, f.path);
     if (!isInside(outDir, full)) continue;
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    if (f.kind === "image") fs.writeFileSync(full, encodePng(f.width, f.height, f.rgba));
-    else fs.writeFileSync(full, f.text, "utf8");
+    writeExported(full, f);
     written.push(f.path);
   }
   // the pages of the first target (all of them, an atlas can be several pictures)
@@ -273,7 +299,7 @@ function exportAtlas(assetIds, options) {
 
 // ─── api ───────────────────────────────────────────────────────────────────────
 
-const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, DATA_DIR };
+const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, DATA_DIR, vfxUrl: VFX_URL };
 
 async function handleApi(req, res, url) {
   const p = url.pathname, m = req.method || "GET";
@@ -355,13 +381,13 @@ async function handleApi(req, res, url) {
     }
     if (sub === "export" && m === "POST") {
       const b = await readJsonBody(req);
-      return sendJson(res, 200, { ok: true, ...exportAsset(asset, b.options || {}) });
+      return sendJson(res, 200, { ok: true, ...await exportAsset(asset, b.options || {}) });
     }
   }
 
   if (p === "/api/atlas" && m === "POST") {
     const b = await readJsonBody(req);
-    return sendJson(res, 200, { ok: true, ...exportAtlas(b.assetIds, b.options || {}) });
+    return sendJson(res, 200, { ok: true, ...await exportAtlas(b.assetIds, b.options || {}) });
   }
 
   if (p === "/api/open-folder" && m === "POST") {
@@ -374,6 +400,7 @@ async function handleApi(req, res, url) {
 
   if (p.startsWith("/api/character/") && await handleCharacterApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/rig/") && await (await import("./lib/rig-routes.mjs")).handleRigApi(req, res, url, ctx)) return;
+  if (p.startsWith("/api/fx/") && await (await import("./lib/fx-routes.mjs")).handleFxApi(req, res, url, ctx)) return;
 
   return sendJson(res, 404, { ok: false, error: `没有这个接口：${m} ${p}` });
 }

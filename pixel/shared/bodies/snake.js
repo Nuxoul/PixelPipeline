@@ -836,7 +836,7 @@ function looksLike(P) {
 }
 
 export const snake = kind({
-  certain: 0.95,   // (0 of 800 made-up slimes, 800 flyers and 800 people get that)
+  certain: 0.95,   // (0 of 800 made-up slimes, 800 flyers and 800 people get that; a few long beasts do, and the beast is asked first)
   id: "snake", name: "长条的", about: "蛇、虫子、毛毛虫、鳗鱼、蜈蚣这类一长条的", pieces: "头、一段一段的身体、尾巴，画了舌头、下巴的也分开",
   root: "body", parts: PARTS, joints: JOINTS, line: LINE, hands: false,
   templates: [["walk", "爬"], ["idle", "待机"], ["swing", "扑咬"], ["death", "倒下"]],

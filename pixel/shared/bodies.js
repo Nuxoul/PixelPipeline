@@ -11,10 +11,11 @@
 import { look, realSize } from "./cut.js";
 import { human } from "./bodies/human.js";
 import { slime } from "./bodies/slime.js";
+import { beast } from "./bodies/beast.js";
 import { flyer } from "./bodies/flyer.js";
 import { snake } from "./bodies/snake.js";
 
-export const KINDS = Object.freeze([human, slime, flyer, snake]);
+export const KINDS = Object.freeze([human, beast, flyer, slime, snake]);
 
 const BY_ID = new Map(KINDS.map(k => [k.id, k]));
 export const isKind = id => BY_ID.has(id);
@@ -32,8 +33,8 @@ export function guessKind(frame) {
   if (P.x1 < 0) return { id: human.id, sure: false, why: "图是空的", scores: {} };
   const seen = KINDS.map(k => { let r; try { r = k.looksLike(P); } catch (err) { console.error(err); r = { score: 0, why: "" }; } return { id: k.id, score: r.score || 0, why: r.why || "" }; });
   const scores = Object.fromEntries(seen.map(s => [s.id, Math.round(100 * s.score) / 100])), man = seen[0], rest = seen.slice(1).sort((a, b) => b.score - a.score), [a, b] = rest;
-  const own = rest.filter(s => s.score >= kindOf({ body: s.id }).certain);
-  if (own.length === 1) return { id: own[0].id, sure: true, why: own[0].why, scores };
+  const own = seen.slice(1).find(s => s.score >= kindOf({ body: s.id }).certain);   // (two of them: the first in KINDS)
+  if (own) return { id: own.id, sure: true, why: own.why, scores };
   if (a && a.score >= CLEAR && a.score - (b?.score || 0) >= APART) return { id: a.id, sure: true, why: a.why, scores };
   const sure = man.score >= 0.3 && (!a || a.score < 0.35);
   return { id: human.id, sure, why: sure ? man.why : a && a.score >= 0.35 ? `也有点像「${kindOf({ body: a.id }).name}」` : "看不出是哪一种", scores };

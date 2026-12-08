@@ -1,0 +1,111 @@
+/* ==========================================================================
+   骨骼编辑器的「特效」：帧下面的一条轨、选特效的窗口、右边的设置
+   轨道的高度是定死的（两行），加多少特效页面都不跳；多于两行时轨道自己滚
+   ========================================================================== */
+
+/* ─── 帧和特效两行，左边写着是什么 ───────────────────────────────────────── */
+.rig-lines { display: flex; gap: 6px; min-width: 0; }
+.rig-gutter { flex: none; width: 46px; display: flex; flex-direction: column; font-size: var(--fs-sm); color: var(--muted); }
+.rig-gutter b { font-weight: 600; }
+.rig-gutter > b { height: 100px; padding: 6px 0 0 4px; flex: none; }
+.rig-scroll { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; position: relative; }
+.rig-scroll .rig-thumbs { overflow: visible; width: max-content; }
+
+.fx-label { display: flex; flex-direction: column; gap: 2px; padding-left: 4px; color: #d3b5ff; }
+.fx-label b { line-height: 19px; }
+.fx-label-btns { display: flex; gap: 1px; }
+.fx-more { height: 21px; padding: 0 1px; border: 0; background: none; color: #d3b5ff; font: 600 11px/21px var(--font-sans); cursor: pointer; }
+.fx-more:hover { color: #fff; }
+.fx-more.hidden { display: none; }
+.fx-sound { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 21px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.fx-sound:hover { color: var(--text); border-color: var(--border-strong); }
+.fx-sound.on { color: #e3cfff; background: rgba(199, 155, 255, 0.16); border-color: rgba(199, 155, 255, 0.45); }
+
+.fx-track { position: relative; height: 44px; overflow-x: hidden; overflow-y: auto; border-radius: 6px; background: var(--well); touch-action: none; user-select: none; scrollbar-width: none; }
+.fx-cells, .fx-items { position: absolute; inset: 0 0 auto 0; height: calc(var(--lanes, 2) * 21px + 2px); }
+.fx-items { pointer-events: none; }
+.fx-cell { position: absolute; top: 0; bottom: 0; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.045); cursor: pointer; }
+.fx-cell.on { background: rgba(99, 144, 255, 0.12); border-color: var(--accent-border); }
+.fx-plus {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  height: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  border: 1px dashed transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  opacity: 0;
+}
+.fx-plus span { display: none; }
+.fx-cell:hover .fx-plus { opacity: 0.8; }
+.fx-cell.on .fx-plus { opacity: 1; color: #d3b5ff; border-color: rgba(199, 155, 255, 0.4); }
+.fx-cell.on .fx-plus span { display: inline; }
+.fx-cell .fx-plus:hover { opacity: 1; color: #fff; background: rgba(199, 155, 255, 0.2); border-color: rgba(199, 155, 255, 0.6); }
+
+/* 一个特效：菱形是关键帧，条是从什么时候放到什么时候 */
+.fx-item { position: absolute; height: 21px; pointer-events: auto; cursor: grab; }
+.fx-track.dragging, .fx-track.dragging * { cursor: grabbing; }
+.fx-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: #4a3a68; border: 1px solid #6f58a0; }
+.fx-item.over .fx-bar { border-right-color: transparent; border-radius: 4px 0 0 4px; background: linear-gradient(90deg, #4a3a68 calc(100% - 26px), transparent); }
+.fx-key { position: absolute; top: 4px; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 2px; transform: rotate(45deg); background: #c79bff; border: 1.5px solid #1a1226; }
+.fx-key em { display: block; transform: rotate(-45deg); color: #2a0f0f; font: 700 11px/10px var(--font-sans); text-align: center; }
+.fx-name { position: absolute; top: 0; line-height: 21px; font-size: var(--fs-xs); color: #eadcff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.fx-item:hover .fx-bar { border-color: #a183dc; }
+.fx-item.on { z-index: 2; }
+.fx-item.on .fx-bar { background: #66509a; border-color: #d9bfff; }
+.fx-item.on.over .fx-bar { background: linear-gradient(90deg, #66509a calc(100% - 26px), transparent); }
+.fx-item.on .fx-key { background: #fff; }
+.fx-item.on .fx-name { color: #fff; font-weight: 600; }
+.fx-item.loading .fx-bar, .fx-item.off .fx-bar { background: #2b2f3c; border: 1px dashed #59617a; }
+.fx-item.off .fx-key { background: #8790a8; }
+.fx-item.off .fx-name { color: var(--text-2); }
+.fx-item.gone .fx-bar, .fx-item.bad .fx-bar { background: #4a2a2c; border-color: #a4555a; }
+.fx-item.gone .fx-key, .fx-item.bad .fx-key { background: #ff8f8f; }
+.fx-item.gone .fx-name, .fx-item.bad .fx-name { color: #ffc2c2; }
+.fx-item.late .fx-key { background: var(--warn); }
+
+.fx-add { color: #e3cfff; border-color: rgba(199, 155, 255, 0.45); background: rgba(199, 155, 255, 0.12); flex: none; }
+.fx-add:hover { color: #fff; background: rgba(199, 155, 255, 0.24); }
+.rig-editor.mode-slice .fx-add { display: none; }
+
+/* ─── 选特效的窗口 ───────────────────────────────────────────────────────── */
+.fx-chooser { height: min(760px, 92vh); }
+.fx-chooser .modal-body { display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.fx-chooser .modal-foot { margin-top: 0; flex: none; }
+.fx-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; flex: none; }
+.fx-filter .search-wrap { width: 210px; flex: none; }
+.fx-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.fx-list { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 10px; align-content: start; padding: 2px; }
+.fx-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fx-card:hover, .fx-card:focus-visible { border-color: #c79bff; background: var(--panel2); }
+.fx-card.bad { opacity: 0.55; cursor: default; border-color: var(--border); background: var(--bg-subtle); }
+.fx-card-pic { display: flex; align-items: center; justify-content: center; height: 132px; margin-bottom: 4px; border-radius: 6px; background: #1b202b; overflow: hidden; }
+.fx-card b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-card .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-none { grid-column: 1 / -1; padding: 48px 20px; text-align: center; color: var(--muted); }
+.fx-wait, .fx-off { margin: auto; display: flex; align-items: center; gap: 10px; color: var(--text-2); }
+.fx-off { flex-direction: column; text-align: center; max-width: 460px; line-height: 1.7; }
+.fx-off b { font-size: var(--fs-lg); color: var(--text); }
+.fx-off-ico { display: flex; align-items: center; justify-content: center; width: 54px; height: 54px; border-radius: 50%; background: rgba(199, 155, 255, 0.14); color: #c79bff; }
+
+.tag.fx { color: #e3cfff; background: rgba(199, 155, 255, 0.14); border-color: rgba(199, 155, 255, 0.4); }
+
+/* ─── 右边的设置 ─────────────────────────────────────────────────────────── */
+.fx-head-row { display: flex; align-items: center; gap: 9px; }
+.fx-head-pic { flex: none; display: flex; align-items: center; justify-content: center; width: 58px; height: 58px; border-radius: 6px; border: 1px solid var(--border); background: #1b202b; color: var(--warn); overflow: hidden; }
+.fx-head-text { display: flex; flex-direction: column; gap: 6px; }
+.fx-head-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-note { padding: 6px 9px; line-height: 1.6; }
+.fx-note .btn { margin-top: 6px; max-width: 100%; white-space: normal; height: auto; padding-top: 3px; padding-bottom: 3px; }
+.fx-when { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 20px; }
+.rig-props .rig-group > .rig-seg { align-self: flex-start; }
+.fx-edit { width: 100%; justify-content: center; }

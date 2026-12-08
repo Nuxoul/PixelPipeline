@@ -81,7 +81,7 @@ function hasPixels(buf) {
 }
 
 // @section frames:head | 弹道 / 光束层的弹头遥测 → 逐帧锚点（前后填充）
-function buildHeadTargets(render, project) {
+export function buildHeadTargets(render, project) {
   const N = render.frameCount;
   const kinds = new Set((project?.layers || []).filter(l => l.kind === "projectile" || l.kind === "beam").map(l => l.id));
   const raw = new Array(N).fill(null);
@@ -248,7 +248,9 @@ export function prepareFrames(render, project, file, opts) {
   const { targets, lastHeadFrame } = buildHeadTargets(render, project);
 
   const front = [], back = [], merged = [];
+  const shifts = [];   // whole pixels each frame was moved by the alignment (pp-clip.js puts the flight back with it)
   for (let i = 0; i < N; i++) {
+    shifts.push([0, 0]);
     let f = render.frames[i].front, b = render.frames[i].back;
     let m = compositeOver(f, b, W * H);
     if (anchorMode !== "none") {
@@ -256,6 +258,7 @@ export function prepareFrames(render, project, file, opts) {
       if (!target && anchorMode !== "none") target = alphaCentroid(m, W, H);
       if (target) {
         const dx = W / 2 - target.x, dy = H / 2 - target.y;
+        shifts[i] = [Math.round(dx), Math.round(dy)];
         f = translateFrame(f, W, H, dx, dy);
         b = translateFrame(b, W, H, dx, dy);
         m = translateFrame(m, W, H, dx, dy);
@@ -295,6 +298,7 @@ export function prepareFrames(render, project, file, opts) {
     hitFrame, hitFrames, hitSource: hitSrc.source,
     hasBack: keptBack.some(hasPixels),
     hasFront: keptFront.some(hasPixels),
+    shifts: keep(shifts),
     merged: keptMerged.map(crop), front: keptFront.map(crop), back: keptBack.map(crop)
   };
 }

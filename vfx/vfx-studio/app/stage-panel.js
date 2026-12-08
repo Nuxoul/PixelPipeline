@@ -7,6 +7,7 @@ import { ANCHOR_LABELS } from "../sdk/core/categories.js";
 import { STAGE_SCENES, drawStageBackdrop } from "../sdk/stage/scenes.js";
 import { drawTrainingDummy } from "../sdk/character/dummy.js";
 import { drawRefFigure, loadRefSettings, mountRefControls } from "./pp/ref-figure.js"; // PixelPipeline: reference character
+import { drawRigStage } from "./pp/rig-stage.js"; // PixelPipeline: the skeleton editor's character playing its action
 
 export class StagePanel {
   constructor(opts) {
@@ -120,6 +121,7 @@ export class StagePanel {
     const rt = this.cb.getFileRuntime();
     if (!store || !rt?.render) return false;
     const f = store.file;
+    if (opts.overlay !== false && drawRigStage(ctx, cw, ch, { file: f, rt, nowSec })) return true; // PixelPipeline
     const { width: W, height: H, frameCount: N } = rt.render;
     const curF = clamp(frameIndex, 0, N - 1);
     const anchor = f.anchor?.type || "weapon";

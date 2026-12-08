@@ -19,6 +19,7 @@ import { SketchShapeModal } from "./sketch-shape-modal.js";
 import { StagePanel } from "./stage-panel.js";
 import { GenPopover } from "./gen-popover.js";
 import { AiConfigModal, formatAiButtonBadge } from "./ai-config-modal.js";
+import * as ppRigStage from "./pp/rig-stage.js"; // PixelPipeline: the skeleton editor's character in the preview
 
 const LEGACY_STORAGE_KEY = "vfx_studio_v62_node_projects";
 let customPalettes = [];
@@ -507,7 +508,7 @@ const stagePanel = new StagePanel({
       if (playing) {
         const rt = getRuntime("__file_stage__");
         if (rt) rt.frame = 0;
-        auditionCurrentFile();
+        if (!ppRigStage.rewind(rt)) auditionCurrentFile(); // PixelPipeline: with a character, the sound comes when the effect starts
       } else if (activeAudioSrc) {
         try { activeAudioSrc.stop(); } catch {}
       }
@@ -1117,8 +1118,13 @@ async function boot() {
   loadedGenAssets = (await Promise.all(generatedManifest.map(hotLoadGeneratedEntry))).filter(Boolean);
   rebuildRegistry();
   sidebar.setData({ entries, templates, hiddenNodes: catalog.hidden || [], customShapes, registry });
-  const first = findFirstFile(entries);
-  if (first) {
+  // PixelPipeline: opened from the skeleton editor → that effect instead of the first one
+  const ppOpened = await ppRigStage.start({
+    tabs, fsClient, refreshTree, toast: showToast, openFile: p => sidebar.callbacks.onOpenFile(p),
+    play: () => { playing = true; stagePanel.syncMeta(); }
+  });
+  const first = ppOpened ? null : findFirstFile(entries);
+  if (ppOpened) { /* PixelPipeline */ } else if (first) {
     const data = await fsClient.readFile(first);
     tabs.openTab(first, data);
   } else {
@@ -1139,7 +1145,7 @@ function loop(now) {
       const step = 1 / (rt.render.fps || 24);
       if (rt.acc >= step) {
         rt.acc %= step;
-        const nextF = (rt.frame + 1) % rt.render.frameCount;
+        const nextF = ppRigStage.step(rt, key) ?? (rt.frame + 1) % rt.render.frameCount; // PixelPipeline: in step with the character's action
         rt.frame = nextF;
         if (key === "__file_stage__" && nextF === 0 && rt.baked && tabs.activeTab?.store.file.pipeline === "pixel") {
           playStereoBuffer(rt.baked.wetL, rt.baked.wetR);

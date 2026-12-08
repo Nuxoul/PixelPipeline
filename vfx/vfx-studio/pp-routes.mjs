@@ -3,6 +3,11 @@
  *   POST /api/pp/export/engine   { file, options }  → writes projects/exports/<name>/<target>/...
  *   POST /api/pp/open-folder     { relDir }         → opens a folder under projects/ in the OS file browser
  *   POST /api/pp/models          { provider, baseUrl, apiKey?, anthropicVersion? } → model ids of an OpenAI / Anthropic compatible service
+ * For the pixel workbench (effects on skeleton animations, docs/动画特效-接口约定.md; the work is in sdk/export/pp-effects.mjs):
+ *   GET  /api/pp/effects         → { ok, items }          every effect: the built-in ones and his own
+ *   GET  /api/pp/clip?key=       → { ok, key, v, … }      one effect as a strip of cells
+ *   GET  /api/pp/sound?key=      → wav (404 = it makes no sound)
+ *   POST /api/pp/effects/new     { from: key | null, name? } → { ok, item }   a copy he can change, never over an existing file
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -10,6 +15,7 @@ import { spawn } from "node:child_process";
 import { runEngineExport } from "./sdk/export/node-export.mjs";
 import { safeBaseName, ENGINE_TARGETS } from "./sdk/export/engine-export.js";
 import { readAiConfig } from "./ai/generator.mjs";
+import { listEffects, effectClip, effectSound, newEffect } from "./sdk/export/pp-effects.mjs";
 
 // @section models | 拉模型列表（OpenAI: GET {base}/models；Anthropic: GET {base}/v1/models）
 function modelUrls(provider, baseUrl) {
@@ -123,6 +129,28 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
       sendJson(res, 200, { ok: true, url: r.url, models: r.models });
     } catch (err) {
       sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+    }
+    return true;
+  }
+
+  const effect = { "GET /api/pp/effects": 1, "GET /api/pp/clip": 1, "GET /api/pp/sound": 1, "POST /api/pp/effects/new": 1 }[`${method} ${pathname}`];
+  if (effect) {
+    const key = new URL(req.url, "http://127.0.0.1").searchParams.get("key") || "";
+    try {
+      if (pathname === "/api/pp/effects") sendJson(res, 200, { ok: true, items: await listEffects(projectsDir) });
+      else if (pathname === "/api/pp/clip") sendJson(res, 200, { ok: true, ...await effectClip(key, projectsDir) });
+      else if (pathname === "/api/pp/sound") {
+        const { v, wav } = await effectSound(key, projectsDir);
+        if (!wav) sendJson(res, 404, { ok: false, silent: true, error: "这个特效没有声音" });
+        else { res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "Cache-Control": "no-store", "X-Effect-V": v }); res.end(wav); }
+      } else {
+        // (a form on some other website can't send JSON without asking first)
+        if (!/^application\/json\b/i.test(req.headers["content-type"] || "")) { sendJson(res, 415, { ok: false, error: "要用 JSON" }); return true; }
+        sendJson(res, 200, { ok: true, item: await newEffect(await readJsonBody(req), projectsDir) });
+      }
+    } catch (err) {
+      if (!err.status) console.error(err);
+      sendJson(res, err.status || 500, { ok: false, ...(err.more || {}), error: err.message || String(err) });
     }
     return true;
   }

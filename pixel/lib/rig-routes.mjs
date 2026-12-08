@@ -19,6 +19,10 @@
  *   POST /api/rig/<id>/bake     body { actions?, weapon? } → anims baked into the character work (char/work.json) as
  *                               cells <action>|right and <action>|left (left = mirrored) → { ok, cells, skipped }
  *
+ * Effects fired from keyframes (anims.<action>.fx, shared/fx.js, docs/动画特效-接口约定.md): kept with the action, whatever happens to the skeleton. When a
+ * part is gone its effects move to the body: PUT → fxLost: [{ act, id, part }], slice / sheet / recut → a line in report.warnings. bake works them out
+ * (cell.fx) and answers with warnings: [中文] when something is missing. An action without effects has none of these fields.
+ *
  * Files inside the asset folder:
  *   char/rig/rig.json, char/rig/part_<id>.png          the rig (rig.json keeps no pictures, parts point at their file).
  *                                                      rig.json body: the kind of body, not there = a human
@@ -47,8 +51,10 @@ import * as R from "../shared/rig.js";
 import * as P from "../shared/parts.js";
 import { kindOf, isKind, guessKind } from "../shared/bodies.js";
 import * as C from "../shared/character.js";
-import { defaultGrip, weaponAim, normAngle, mirrorHand } from "../shared/hands.js";
+import { defaultGrip, weaponAim, normAngle, mirrorHand, handToFrame, weaponMatrix } from "../shared/hands.js";
 import { contentBounds, crop } from "../shared/pixelize.js";
+import { cleanFx, moveFx, bakeFx, mirrorFx } from "../shared/fx.js";
+import { clipsFor, dropCopies } from "./fx-routes.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TEAM_PRESETS = path.join(HERE, "..", "presets", "presets.json");
@@ -254,9 +260,39 @@ export function cleanAnims(src) {
     // own: changed by hand (false = exactly what the template gave); v: the template version it comes from (rig.js TEMPLATE_VERSION)
     if (typeof a.own === "boolean") out[id].own = a.own;
     if (Number.isInteger(a.v) && a.v > 0 && a.v < 1000) out[id].v = a.v;
+    const { list } = cleanFx(a.fx, { count: out[id].frames.length });
+    if (list.length) out[id].fx = list;
   }
   return out;
 }
+
+/** the effects of these actions on this skeleton → { anims, lost: [{ act, id, part }] }: what hung on a part that isn't there hangs on the body now */
+function fitFx(anims, parts, kind) {
+  const lost = [], out = {}, ids = parts.map(p => p.id);
+  for (const [act, a] of Object.entries(anims)) {
+    if (!a.fx) { out[act] = a; continue; }
+    const r = cleanFx(a.fx, { count: a.frames?.length, parts: ids, hands: kind.hands });
+    out[act] = { ...a, fx: r.list };
+    lost.push(...r.lost.map(l => ({ act, ...l })));
+  }
+  return { anims: out, lost };
+}
+
+/** another kind of body: its actions start again from the templates, only the effects stay, at the same moment of the motion */
+function fxForKind(old, next, kind) {
+  const out = {};
+  for (const [act, a] of Object.entries(old || {})) {
+    if (!a.fx?.length) continue;
+    const tpl = a.template || TEMPLATE_OF[act] || null;
+    let t = null;
+    try { t = tpl && kind.animationFor(next, tpl, {}); } catch (err) { console.error(err); }
+    out[act] = t ? { template: tpl, fps: t.fps, loop: t.loop, frames: t.frames.map(cleanPose), own: false, v: kind.templateVersion, fx: moveFx(a.fx, { count: t.frames.length }, a.frames?.length || t.frames.length) }
+      : { template: null, fps: a.fps, loop: a.loop, frames: [], fx: a.fx };
+  }
+  return out;
+}
+
+const LOST = (lost, names) => { const parts = [...new Set(lost.map(l => (l.part === "hand" ? "手" : names(l.part))))]; return `有 ${lost.length} 个特效原来挂在「${parts.join("、")}」上，现在没有了，先改挂在身上（没有手的挂在嘴或者头上），去看一眼位置对不对`; };
 
 const weaponIdOf = v => (typeof v === "string" && ASSET_ID.test(v) ? v : null);
 
@@ -295,7 +331,7 @@ function saveRigFromBody(ctx, dir, b, old) {
   for (const f of fs.readdirSync(path.join(dir, "char", "rig"))) if (/^part_[a-z0-9_]+\.png$/.test(f) && !keep.has(f)) fs.rmSync(path.join(dir, "char", "rig", f), { force: true });
   const g = base.grip;
   const grip = g && typeof g === "object" && PART_ID.test(g.part || "") && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { part: g.part, x: r3(+g.x), y: r3(+g.y) } : null;
-  const anims = b.anims !== undefined ? cleanAnims(b.anims) : src && src.anims !== undefined ? cleanAnims(src.anims) : old?.anims || {};
+  const { anims, lost } = fitFx(b.anims !== undefined ? cleanAnims(b.anims) : src && src.anims !== undefined ? cleanAnims(src.anims) : old?.anims || {}, parts, kind);
   const weapon = b.weapon !== undefined ? weaponIdOf(b.weapon) : src && src.weapon !== undefined ? weaponIdOf(src.weapon) : old?.weapon ?? null;
   const rig = {
     version: R.RIG_VERSION, view: "right", ...(own ? { body: kind.id } : {}),
@@ -306,7 +342,7 @@ function saveRigFromBody(ctx, dir, b, old) {
   };
   if (!(rig.height > 0)) rig.height = R.restInfo(loadRigPictures(dir, rig)).height;
   writeJson(path.join(dir, RIG_JSON), rig);
-  return rig;
+  return { rig, lost };
 }
 
 // ─── AI parts sheet → rig ──────────────────────────────────────────────────────
@@ -336,9 +372,9 @@ function cutSheet(store, dir, rawName) {
 
 /**
  * A new rig (pixels in its parts) becomes the current one; the old one → rig.prev.json (+ its pictures in char/rig/prev/), anims and weapon kept
- * (unless it was another kind of body: they are for other parts)
+ * (unless it was another kind of body: they are for other parts; the effects on them stay). report: gets a warning when effects lost their part
  */
-function replaceRig(dir, next, old, { sheet = null, slice = null } = {}) {
+function replaceRig(dir, next, old, { sheet = null, slice = null, report = null } = {}) {
   const rdir = path.join(dir, "char", "rig"), kind = kindOf(next), other = Boolean(old) && kindOf(old) !== kind, sheetWas = other ? lastSheet(dir) : null;
   fs.mkdirSync(rdir, { recursive: true });
   // cutting the standing picture again (he corrects the labels, saves, corrects …) keeps the rig from before the first cut
@@ -369,10 +405,12 @@ function replaceRig(dir, next, old, { sheet = null, slice = null } = {}) {
     for (let i = 0; i < slice.labels.length; i++) { px[i * 4] = slice.labels[i]; px[i * 4 + 3] = 255; }
     fs.writeFileSync(path.join(dir, LABELS_PNG), encodePng(slice.w, slice.h, px));
   }
+  const { anims, lost } = fitFx((other ? fxForKind(old.anims, next, kind) : old?.anims) || {}, parts, kind);
+  if (lost.length) report?.warnings.push(LOST(lost, p => kindOf(old).info.get(p)?.name || p));
   const rig = {
     version: R.RIG_VERSION, view: "right", ...(kind.id === "human" ? {} : { body: kind.id }), height: next.height, weaponZ: next.weaponZ ?? R.DEFAULT_WEAPON_Z,
     grip: next.grip || null, parts,
-    anims: (!other && old?.anims) || {}, weapon: other || !kind.hands ? null : old?.weapon ?? null,
+    anims, weapon: other || !kind.hands ? null : old?.weapon ?? null,
     sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG, v: slice.v, own: slice.own },
     updatedAt: new Date().toISOString()
   };
@@ -388,7 +426,7 @@ function recut(ctx, id, dir, rawName) {
     report.warnings.unshift(`AI 画的部件和站立图对不上（只有 ${Math.round((report.match || 0) * 100)}% 一样），没有用，${old ? "原来的骨骼没动" : "还没有骨骼"}`);
     return { status: 200, body: { ...rigView(ctx, id), rejected: true, report, raw: rawName } };
   }
-  replaceRig(dir, res.rig, old, { sheet: { raw: rawName, report } });
+  replaceRig(dir, res.rig, old, { sheet: { raw: rawName, report: { ...report, warnings: [...report.warnings] } }, report });
   return { status: 200, body: { ...rigView(ctx, id), report, raw: rawName } };
 }
 
@@ -441,7 +479,7 @@ function sliceStand(ctx, id, dir, b, kind) {
   const old = readRig(dir), had = kindOf(old) === kind ? loadSlice(dir, old, stand) : null, found = kind.guessJoints(stand), same = a => a.every((v, i) => v === labels[i]);
   const at = J => kind.joints.every(({ id: k }) => (!J?.[k] && !joints[k]) || (J?.[k] && joints[k] && Math.hypot(J[k].x - joints[k].x, J[k].y - joints[k].y) < 0.01));
   const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: kind.cutVersion(), own: !at(found) || (Boolean(given) && !same(kind.guessLabels(stand, found))) };
-  replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept } });
+  replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept }, report });
   return { ...rigView(ctx, id), report };
 }
 
@@ -472,7 +510,8 @@ function bakeOne(rig, poses, { aim, shift }) {
   return { frames, hands, cv };
 }
 
-function bake(ctx, id, dir, b) {
+/** what baking starts from: the skeleton with its pictures and the weapon in its hand */
+function readyToBake(ctx, dir, b = {}) {
   const { store } = ctx;
   const rigJson = readRig(dir);
   if (!rigJson) throw fail(400, loadStand(dir) ? "还没有骨骼，先把站立图切成部件" : NO_STAND);
@@ -487,7 +526,23 @@ function bake(ctx, id, dir, b) {
     // the one saved in the rig may have been deleted from the library since: bake as without a weapon
     else if (b.weapon !== undefined) throw fail(400, "找不到这把武器");
   }
-  const aim = weapon ? weapon.aim : -45;
+  return { rigJson, rig, kind, weapon, aim: weapon ? weapon.aim : -45 };
+}
+
+/** the poses of an action: his own, else the template's → { poses, fps, loop }, poses null = nothing to show */
+function posesOf({ rigJson, rig, kind, weapon }, act) {
+  const an = rigJson.anims?.[act], tpl = an?.template || TEMPLATE_OF[act];
+  let poses = an?.frames?.length ? an.frames : null, fps = an?.fps, loop = an?.loop;
+  if (!poses && tpl && TEMPLATES.has(tpl)) {
+    let t;
+    try { t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
+    poses = t.frames; fps ??= t.fps; loop ??= t.loop;
+  }
+  return { poses: poses?.length ? poses : null, fps: num(fps, 1, 60, 8), loop: loop !== false };
+}
+
+async function bake(ctx, id, dir, b) {
+  const { store } = ctx, ready = readyToBake(ctx, dir, b), { rigJson, rig, kind, aim } = ready;
   // anchor column: the body centre of the rig standing (the page's rule), the same for every action
   // (still.ax = the rig's anchor column in that picture, so the shift in world pixels is the difference)
   const still = R.renderPose(rig, {}, { margin: 0 }).all;
@@ -500,23 +555,23 @@ function bake(ctx, id, dir, b) {
     const work = readJson(path.join(dir, "char", "work.json"), {});
     actions = actionsOf(store, store.readAsset(id), work).map(a => a.id).filter(a => TEMPLATE_OF[a]);
   }
+  actions = [...new Set(actions)];
+  // the effects on them: as they are in the VFX workbench now, or the copies from last time
+  const fxOf = act => anims[act]?.fx || [], fired = actions.flatMap(fxOf);
+  const effects = fired.length ? await clipsFor(ctx, dir, fired.map(f => f.effect), fired.filter(f => f.sound !== false).map(f => f.effect)) : null;
+  // (read only now: nothing waits between here and writing it back)
   const workFile = path.join(dir, "char", "work.json");
   const work = readJson(workFile, {});
   work.cells = work.cells && typeof work.cells === "object" ? work.cells : {};
-  const cells = [], skipped = [], files = [], gone = [];
-  for (const act of [...new Set(actions)]) {
-    const an = anims[act], tpl = an?.template || TEMPLATE_OF[act];
-    let poses = an?.frames?.length ? an.frames : null;
-    let fps = an?.fps, loop = an?.loop;
-    if (!poses && tpl && TEMPLATES.has(tpl)) {
-      let t;
-      try { t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
-      poses = t.frames; fps ??= t.fps; loop ??= t.loop;
-    }
-    if (!poses?.length) { skipped.push(act); continue; }
+  const cells = [], skipped = [], files = [], gone = [], notes = [];
+  for (const act of actions) {
+    const { poses, fps, loop } = posesOf(ready, act);
+    if (!poses) { skipped.push(act); continue; }
     const baked = bakeOne(rig, poses, { aim, shift });
     if (!baked) throw fail(400, `「${act}」的画面太大了：有的帧把人物挪得太远，或者帧太多`);
     const { frames, hands, cv } = baked;
+    const fx = effects ? bakeFx(rig, { fps, loop, frames: poses }, fxOf(act), effects.clips, { snap: true, aim, shift }) : [];
+    for (const e of fx) if (e.late) notes.push(`「${act}」的特效「${e.name}」要提前开始才能在第 ${e.frame + 1} 帧打中，动作前面不够长，会晚 ${e.late} 帧`);
     for (const d of ["right", "left"]) {
       const flip = d === "left" ? C.mirrorFrame : f => f;
       const rel = `char/cell_${act}_${d}.png`, back = `char/cell_${act}_${d}_back.png`, front = `char/cell_${act}_${d}_front.png`;
@@ -529,8 +584,9 @@ function bake(ctx, id, dir, b) {
         rawFile: null, rows: 1, mirrored: d === "left", warnings: [], status: "done", error: "", prompt: "",
         frameW: cv.w, frameH: cv.h, count: frames.length, cx: cv.cx, base: cv.base,
         file: rel, mode: "rig", ...(kind.hands ? { layers: { back, front } } : { noHands: true }),
-        fps: num(fps, 1, 60, 8), loop: loop !== false,
-        ...(hands && kind.hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {})
+        fps, loop,
+        ...(hands && kind.hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {}),
+        ...(fx.length ? { fx: d === "left" ? fx.map(mirrorFx) : fx } : {})
       };
       cells.push(`${act}|${d}`);
     }
@@ -542,8 +598,36 @@ function bake(ctx, id, dir, b) {
     for (const file of gone) fs.rmSync(path.join(dir, file), { force: true });   // (layers from when it was a person)
     work.updatedAt = new Date().toISOString();
     writeJson(workFile, work);
+    // (copies that nothing uses any more: not the skeleton, not a baked cell, not a saved animation)
+    if (fs.existsSync(path.join(dir, "char", "fx"))) dropCopies(dir, [...Object.values(anims), ...Object.values(work.cells), ...(store.readAsset(id).animations || [])].flatMap(a => a?.fx || []).map(f => f.effect));
   }
-  return { ok: true, cells, skipped };
+  if (effects?.missing.size) notes.unshift(`${effects.off ? "特效工作台没开" : "有的特效找不到了"}，这些特效的画面拿不到：${[...new Set(fired.filter(f => effects.missing.has(f.effect)).map(f => f.name || f.effect.replace(/^.*[:/]|\.vfx\.json$/g, "")))].join("、")}`);
+  return { ok: true, cells, skipped, ...(notes.length ? { warnings: notes } : {}) };
+}
+
+/** GET /api/fx/stage: one saved action the way it is baked, with its weapon, for the preview of the VFX workbench */
+export async function stageOf(ctx, id, actId) {
+  const { store } = ctx, dir = store.assetDir(id), act = cleanId(actId), asset = store.readAsset(id);
+  { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); }
+  const ready = readyToBake(ctx, dir), { rig, rigJson, weapon, aim } = ready, { poses, fps, loop } = posesOf(ready, act);
+  if (!poses) throw fail(404, "这个动作还没有画面");
+  const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0, cv = R.canvasForAnimation(rig, poses, 1 + reach);
+  if (cv.w * poses.length > MAX_STRIP || cv.h > MAX_FRAME_H) throw fail(400, "这个动作的画面太大了");
+  const strip = new Uint8ClampedArray(cv.w * poses.length * cv.h * 4), W = cv.w * poses.length;
+  poses.forEach((pose, i) => {
+    const r = R.renderPose(rig, pose, { canvas: cv, snap: true, aim }), out = new Uint8ClampedArray(cv.w * cv.h * 4);
+    const lay = src => { for (let p = 0; p < src.length; p += 4) if (src[p + 3]) for (let k = 0; k < 4; k++) out[p + k] = src[p + k]; };
+    lay(r.back.rgba);
+    if (weapon && r.hand) R.drawSprite(out, cv.w, cv.h, weapon.rgba, weapon.w, weapon.h, weaponMatrix(handToFrame(r.hand, cv), weapon.grip, weapon.aim));
+    lay(r.front.rgba);
+    for (let y = 0; y < cv.h; y++) strip.set(out.subarray(y * cv.w * 4, (y + 1) * cv.w * 4), (y * W + i * cv.w) * 4);
+  });
+  const list = rigJson.anims?.[act]?.fx || [], effects = list.length ? await clipsFor(ctx, dir, list.map(f => f.effect), [], { save: false }) : null;
+  return {
+    ok: true, id, name: asset.name, act, actionName: actionsOf(store, asset, readJson(path.join(dir, "char", "work.json"), {})).find(a => a.id === act)?.name || act,
+    fps, loop, count: poses.length, w: cv.w, h: cv.h, cx: cv.cx, base: cv.base, height: R.restInfo(rig).height, strip: dataUrl(strip, W, cv.h),
+    fx: effects ? bakeFx(rig, { fps, loop, frames: poses }, list, effects.clips, { snap: true, aim }) : []
+  };
 }
 
 // ─── routes ────────────────────────────────────────────────────────────────────
@@ -563,8 +647,8 @@ export async function handleRigApi(req, res, url, ctx) {
 
   if (!sub && method === "PUT") {
     const b = (await readJsonBody(req)) || {};
-    saveRigFromBody(ctx, dir, b, readRig(dir));
-    sendJson(res, 200, rigView(ctx, id));
+    const { lost } = saveRigFromBody(ctx, dir, b, readRig(dir));
+    sendJson(res, 200, { ...rigView(ctx, id), ...(lost.length ? { fxLost: lost } : {}) });
     return true;
   }
 
@@ -619,7 +703,7 @@ export async function handleRigApi(req, res, url, ctx) {
 
   if (sub === "bake" && method === "POST") {
     const b = (await readJsonBody(req)) || {};
-    sendJson(res, 200, bake(ctx, id, dir, b));
+    sendJson(res, 200, await bake(ctx, id, dir, b));
     return true;
   }
 

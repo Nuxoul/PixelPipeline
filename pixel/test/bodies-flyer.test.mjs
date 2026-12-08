@@ -1,4 +1,5 @@
 // node pixel/test/bodies-flyer.test.mjs — 会飞的 (shared/bodies/flyer.js): the cut of made-up ones it has never seen, beating wings, the four actions
+import fs from "node:fs";
 import * as R from "../shared/rig.js";
 import { look, realSize } from "../shared/cut.js";
 import { flyer } from "../shared/bodies/flyer.js";
@@ -30,9 +31,15 @@ for (const [title, first, n, want, mean, few] of [[`${new Set([...SORTS, ...LATE
   const score = f => flyer.looksLike(look(realSize(f).frame)).score, all = (n, first, make) => Array.from({ length: n }, (_, i) => score(make(first + i).f));
   const own = all(200, 20001, flyerFigure), man = all(900, 1, castFigure), odd = [["back", "wings"], ["cape", true], ["holds", "staff"], ["holds", "spear"], ["lower", "gown"], ["hat", "wide"]].flatMap(([k, v]) => all(60, 5001, s => castFigure(s, { [k]: v }))), blob = all(300, 1, slimeFigure), top = ["crown", "feeler", "horn", "leaf"].flatMap(v => all(40, 900, s => slimeFigure(s, { top: v })));
   const over = (l, v) => l.filter(q => q >= v).length;
-  check(over(own, 0.6) >= 0.6 * own.length, `像不像：${own.length} 个会飞的认出 ${over(own, 0.6)} 个，另外 ${over(own, 0.35) - over(own, 0.6)} 个说拿不准`);
+  check(over(own, 0.6) >= 0.88 * own.length, `像不像：${own.length} 个会飞的认出 ${over(own, 0.6)} 个，另外 ${over(own, 0.35) - over(own, 0.6)} 个说拿不准`);
   check(!over(man, 0.6) && over(man, 0.35) <= 0.01 * man.length && !over(odd, 0.6) && over(odd, 0.35) <= 0.02 * odd.length, `${man.length} 个人、${odd.length} 个有翅膀 / 披风 / 长杆 / 长袍的人：认错 ${over([...man, ...odd], 0.6)} 个，拿不准 ${over([...man, ...odd], 0.35)} 个`);
   check(over([...blob, ...top], 0.45) <= 6, `${blob.length + top.length} 个史莱姆（有的头上有东西）：像会飞的 ${over([...blob, ...top], 0.45)} 个`);
+  // the made-up figures of every other kind there are (a new kind: run tools/seer/kinds/flyer-outline.mjs again)
+  const dir = new URL("./bodies/", import.meta.url);
+  for (const id of fs.readdirSync(dir).map(f => /^(\w+)-figures\.mjs$/.exec(f)?.[1]).filter(id => id && id !== "flyer" && id !== "slime").sort()) {
+    const l = all(200, 20001, (await import(new URL(`${id}-figures.mjs`, dir).href))[`${id}Figure`]);
+    check(over(l, 0.6) <= 2 && over(l, 0.35) <= 8, `${l.length} 个 ${id}：认成会飞的 ${over(l, 0.6)} 个，有点像 ${over(l, 0.35)} 个`);
+  }
 }
 
 // ── wings ──
