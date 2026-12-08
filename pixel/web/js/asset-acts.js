@@ -4,6 +4,7 @@
  *   renameAsset(a, name, after)  copyAssets(list, after) → made  removeAssets(list, after)  tagAssets(list, after, all)  kindAssets(list, after, presets)  addPictures(files, kind, after) → made
  *   menuLines(list, after, o)    the lines for createThings({ more })
  *   kindName(presets, id)
+ *   nameField(a, after)          its name in the head of a page: a click and it can be changed
  */
 import { h, api, toast, modal, navigate, session } from "./util.js";
 import { loadRgba, rgbaToDataUrl, fileToDataUrl } from "./imageio.js";
@@ -104,4 +105,31 @@ export function menuLines(list, after, { presets, tags = [] }) {
     { label: one ? "合批…" : `合批 ${list.length} 个…`, icon: "layers", act: "atlas", run: async () => (await import("./atlas-dialog.js")).openAtlasDialog(list) },
     one ? { label: "再出一张类似的", icon: "sparkle", act: "remix", run: () => { session.generateFrom = { subject: a.prompt || a.name, kind: a.kind }; navigate("#/generate"); } } : null
   ].filter((l, i, all) => l || (i && all[i - 1]));
+}
+
+/** a: { id, name }; after(name) when it is saved, also by 撤销 */
+export function nameField(a, after) {
+  const text = h("span", {}, a.name), b = h("button", { type: "button", class: "name-field", title: "点一下改名", "data-act": "name", onclick: e => { e.stopPropagation(); change(); } }, text, icon("edit", 12));
+  const put = (n, who) => { a.name = n; text.textContent = n; after?.(n, who); };
+  function change() {
+    const was = a.name, inp = h("input", { class: "inp name-field-edit", value: was, maxlength: "120", "aria-label": "名字", "data-field": "page-name" });
+    let open = true;
+    const end = async save => {
+      if (!open) return;
+      open = false;
+      const next = inp.value.trim();
+      inp.replaceWith(b);
+      if (!save || !next || next === was) return;
+      put(next);
+      try {
+        const r = await post("edit", { list: [{ id: a.id, name: next }] });
+        if (r.failed.length) throw new Error(r.failed[0].error);
+        done(`改名叫「${next}」了`, async () => { const x = await post("edit", { list: r.before }); if (x.failed.length) throw new Error(x.failed[0].error); put(was); });
+      } catch (err) { put(was); toast(`没改成：${err.message}`, "err"); }
+    };
+    b.replaceWith(inp); inp.focus(); inp.select();
+    inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === "Enter") { e.preventDefault(); end(true); } else if (e.key === "Escape") { e.preventDefault(); end(false); } });
+    inp.addEventListener("blur", () => end(true));
+  }
+  return b;
 }

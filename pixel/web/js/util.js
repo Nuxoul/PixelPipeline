@@ -76,10 +76,11 @@ export async function getServices() {
 
 /**
  * Generate pictures with a saved AI service.
+ * note: what he asked for (subject, kind, w, h …), kept with the pictures so that they can be found again on 出图
  * @returns {Promise<{ images: {file, url, mime}[], endpoint, text, errors, ms }>}
  */
-export function generateImages({ serviceId, model, prompt, n = 1, size = "", refImages = [], extra = {}, signal }) {
-  return api("/api/generate", { method: "POST", body: { serviceId, model, prompt, n, size, refImages, extra }, signal });
+export function generateImages({ serviceId, model, prompt, n = 1, size = "", refImages = [], extra = {}, note = null, signal }) {
+  return api("/api/generate", { method: "POST", body: { serviceId, model, prompt, n, size, refImages, extra, note }, signal });
 }
 
 const openModals = [];

@@ -5,6 +5,7 @@
  *   renderStyleManager(el)                                                设置页里的管理面板
  */
 import { h, api, toast, modal, getStyles } from "./util.js";
+import { createThings, done } from "./things.js";
 import { loadRgba, rgbaToDataUrl, enlargeToDataUrl, shrinkToDataUrl, fileToDataUrl } from "./imageio.js";
 import { icon } from "./icons.js";
 import { parseHexList } from "/shared/palettes.js";
@@ -118,37 +119,45 @@ export async function renderStyleManager(el) {
       h("h3", {}, "风格模板"),
       countBadge,
       h("span", { class: "grow" }),
-      h("button", { class: "btn sm primary", onclick: () => edit(null) }, icon("plus", 13), "新建风格")),
+      h("button", { class: "btn sm primary", "data-act": "new-style", onclick: () => edit(null) }, icon("plus", 13), "新建风格")),
     h("div", { class: "callout", style: { marginBottom: "14px" } },
       icon("palette", 15),
       h("span", {}, "出图时选一个风格，它的提示词会加在最前面；有色板的话整理时默认压到这个色板；有参考图的话会一起发给模型。同一批素材用同一个风格，画风就能统一。团队风格存在 pixel/presets/styles.json，提交 git 大家都有。")),
     h("div", { class: "style-two" }, list, editor)));
 
-  function drawList(active) {
-    countBadge.textContent = `${styles.length} 个`;
-    list.innerHTML = "";
-    for (const s of styles) {
-      const on = active && s.id === active.id && s.scope === active.scope;
-      list.append(h("div", { class: `svc-item ${on ? "on" : ""}`, onclick: () => edit(s) },
-        h("div", { class: "svc-item-top" },
-          h("b", { class: "grow" }, s.name),
-          h("span", { class: `tag ${s.scope === "team" ? "blue" : ""}` }, s.scope === "team" ? "团队" : "我的")),
-        h("div", { class: "muted small" }, s.prefix.slice(0, 68) || "（没写提示词）"),
-        s.palette?.length ? h("div", { class: "pal-strip" }, ...s.palette.slice(0, 24).map(c => h("i", { style: { background: "#" + c } }))) : ""));
-    }
-    if (!styles.length) {
-      list.append(h("div", { class: "empty-state compact" },
-        h("div", { class: "empty-state-ico" }, icon("palette", 20)),
-        h("div", { class: "empty-state-title" }, "还没有风格模板"),
-        h("div", { class: "empty-state-desc" }, "点右上角「新建风格」，配一套固定画风给团队共用。")));
-    }
-  }
+  const idOf = s => `${s.scope}:${s.id}`;
+  let shown = null;   // the one in the editor
+  /** the list as it is now: an AI (MCP) or another window may have added something since, and the whole list is written */
+  const fresh = async () => { styles = (await api("/api/styles")).styles; };
+  const put = async (scope, f) => { await fresh(); styles = (await api(`/api/styles/${scope}`, { method: "PUT", body: { styles: f(styles.filter(s => s.scope === scope)) } })).styles; };
+  const tryTo = async f => { try { await f(); return true; } catch (e) { toast(`没做成：${e.message}`, "err"); return false; } };
+  const again = who => { const s = styles.find(x => idOf(x) === who); if (s) edit(s); else { shown = null; editor.innerHTML = ""; drawList(); } };
+  const T = createThings({
+    grid: list, local: true, line: "y", key: idOf, name: s => s.name,
+    make: s => h("div", { class: `svc-item ${shown === idOf(s) ? "on" : ""}`, title: "双击改名 · 拖动换顺序 · 右键更多" },
+      h("div", { class: "svc-item-top" }, h("b", { class: "grow name" }, s.name), h("span", { class: `tag ${s.scope === "team" ? "blue" : ""}` }, s.scope === "team" ? "团队" : "我的"), h("span", { class: "dots" })),
+      h("div", { class: "muted small" }, s.prefix.slice(0, 68) || "（没写提示词）"),
+      s.palette?.length ? h("div", { class: "pal-strip" }, ...s.palette.slice(0, 24).map(c => h("i", { style: { background: "#" + c } }))) : ""),
+    open: s => edit(s),
+    rename: async (s, name) => { const was = s.name, to = n => tryTo(() => put(s.scope, l => l.map(x => (x.id === s.id ? { ...x, name: n } : x)))); if (!(await to(name))) return false; again(shown); done(`改名叫「${name}」了`, async () => { await to(was); again(shown); }); return true; },
+    copy: async l => { let made = []; if (!(await tryTo(async () => { const had = new Set(styles.map(idOf)); await put("mine", m => [...m, ...l.map(s => ({ ...structuredClone(s), id: "", scope: "mine", name: `${s.name.replace(/ 副本$/, "")} 副本` }))]); made = styles.filter(s => !had.has(idOf(s))).map(idOf); }))) return; again(made[0]); done("复制好了，放在「我的」里", async () => { await put("mine", m => m.filter(s => !made.includes(idOf(s)))); again(null); }); },
+    remove: async l => {
+      const at = new Map(styles.map((s, i) => [idOf(s), i])), gone = l.map(s => structuredClone(s)), scopes = [...new Set(l.map(s => s.scope))], keys = new Set(l.map(idOf));
+      if (!(await tryTo(async () => { for (const sc of scopes) await put(sc, m => m.filter(s => !keys.has(idOf(s)))); }))) return;
+      again(keys.has(shown) ? null : shown);
+      done(gone.length > 1 ? `删掉了 ${gone.length} 个风格` : `删掉了风格「${gone[0].name}」`, async () => { for (const sc of scopes) await put(sc, m => [...m, ...gone.filter(s => s.scope === sc && !m.some(x => x.id === s.id))].sort((a, b) => (at.get(idOf(a)) ?? 1e6) - (at.get(idOf(b)) ?? 1e6))); again(idOf(gone[0])); });
+    },
+    sort: async order => { const was = styles.map(idOf), to = o => tryTo(async () => { for (const sc of ["team", "mine"]) if (styles.some(s => s.scope === sc)) await put(sc, m => [...m].sort((a, b) => o.indexOf(idOf(a)) - o.indexOf(idOf(b)))); }); if (await to(order)) { again(shown); done("换了顺序", async () => { await to(was); again(shown); }); } },
+    empty: () => h("div", { class: "empty-state compact" }, h("div", { class: "empty-state-ico" }, icon("palette", 20)), h("div", { class: "empty-state-title" }, "还没有风格模板"), h("div", { class: "empty-state-desc" }, "点右上角「新建风格」，配一套固定画风给团队共用。"))
+  });
+  function drawList() { countBadge.textContent = `${styles.length} 个`; T.show(styles); }
 
   function edit(src, asNew = false) {
     const st = src ? structuredClone(src) : { id: "", name: "", prefix: "", palette: [], refs: [], refUrls: [], colors: 16, outline: true, scope: "mine" };
     const isNew = !src || asNew;
     const wasScope = st.scope;
-    drawList(isNew ? null : src);
+    const now = isNew ? null : idOf(src);
+    if (now !== shown || !list.children.length || T.items() !== styles) { shown = now; if (T.items() !== styles) drawList(); else for (const el of list.children) el.classList.toggle("on", el.dataset.id === shown); }
     editor.innerHTML = "";
     const name = h("input", { class: "inp", value: st.name, placeholder: "比如：我们游戏的森林关卡风格" });
     const prefix = h("textarea", { class: "inp", rows: 5, placeholder: "用英文写效果更稳。比如：16-bit SNES-era pixel art, muted earthy palette, 1px dark outlines, light from top-left…" }, st.prefix);
@@ -194,8 +203,6 @@ export async function renderStyleManager(el) {
       fileInp.value = "";
     });
 
-    /** the list as it is now: an AI (MCP) or another window may have added something since, and the whole list is written */
-    const fresh = async () => { styles = (await api("/api/styles")).styles; };
     async function save() {
       try { await fresh(); } catch (e) { return toast(`没存上：${e.message}`, "err"); }
       const me = { ...st, name: name.value.trim() || "未命名风格", prefix: prefix.value.trim(), palette: parseHexList(palTa.value), colors: +colors.value || 0, outline: outline.checked };
@@ -215,13 +222,6 @@ export async function renderStyleManager(el) {
       const saved = styles.filter(s => s.scope === target);
       edit((inPlace ? saved.find(s => s.id === st.id) : saved.at(-1)) || null);
     }
-    async function remove() {
-      if (!confirm(`删除风格「${st.name}」？`)) return;
-      try { await fresh(); } catch (e) { return toast(`没删掉：${e.message}`, "err"); }
-      styles = await api(`/api/styles/${st.scope}`, { method: "PUT", body: { styles: styles.filter(s => s.scope === st.scope && s.id !== st.id) } }).then(r => r.styles);
-      editor.innerHTML = ""; drawList();
-    }
-
     editor.append(h("div", { class: "card stack", style: { background: "var(--bg-subtle)" } },
       h("div", { class: "card-head", style: { marginBottom: "4px" } },
         h("h3", {}, isNew ? "新建风格模板" : `编辑风格：${st.name}`),
@@ -253,9 +253,9 @@ export async function renderStyleManager(el) {
           } }, icon("library", 13), "从素材库选"),
           fileInp)),
       h("div", { class: "modal-foot", style: { marginTop: "6px" } },
-        !isNew ? h("button", { class: "btn danger", onclick: remove }, icon("trash", 14), "删除") : "",
+        !isNew ? h("button", { class: "btn danger", onclick: () => T.remove([src]) }, icon("trash", 14), "删除") : "",
         h("span", { class: "grow" }),
-        !isNew ? h("button", { class: "btn", onclick: () => edit({ ...structuredClone(st), id: "", name: st.name + " 副本", scope: "mine" }, true) }, icon("copy", 14), "复制一份") : "",
+        !isNew ? h("button", { class: "btn", onclick: () => T.copy([src]) }, icon("copy", 14), "复制一份") : "",
         h("button", { class: "btn primary", onclick: save }, icon("check", 14), "保存风格"))));
     drawRefs(); drawPal();
   }

@@ -2,7 +2,8 @@
  * PixelPipeline: nothing of his gets lost in the file tree (not part of upstream anormal-vfx-pix).
  *   create(H, path, file)   a new effect: never over one that is there, it gets a number → { path, file }
  *   remove(H, item)         an effect or a folder goes into the bin, with 撤销; its tabs are closed (a tab saves itself and would bring the file back)
- *   start(H)                the button 回收站 over the tree
+ *   start(H)                the button 回收站 over the tree; F2, Delete, Ctrl+D for what was clicked last in it
+ *   say(text, undo)         done, with 撤销        ask(text, yes) → bool        askName(title, value) → text or null       (instead of the browser's own boxes)
  * H: { fsClient, tabs, refreshTree, openFile, toast }. The server's side: pp-files.mjs.
  */
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -14,7 +15,7 @@ export async function create(H, path, file) {
 }
 
 let note = null;
-function say(text, undo) {
+export function say(text, undo) {
   note?.remove();
   const box = note = el("div", "pp-toast pp-undo"), b = el("button", "tbtn sm", "撤销");
   b.dataset.act = "bin-undo";
@@ -46,6 +47,21 @@ export async function remove(H, item) {
   } catch (err) { H.toast(`删除失败：${err.message}`); }
 }
 
+/** a small window: the question, what is in it, 取消 and the button. → what `value` gives, null = he changed his mind */
+function small(title, inner, yes, value, danger = false) {
+  return new Promise(resolve => {
+    const mask = el("div", "pp-modal-mask"), box = el("div", "pp-modal glass pp-small"), head = el("div", "pp-head"), body = el("div", "pp-body"), foot = el("div", "pp-foot"), no = el("button", "tbtn sm", "取消"), go = el("button", `tbtn sm ${danger ? "pp-danger" : "accent"}`, yes);
+    const end = v => { mask.remove(); window.removeEventListener("keydown", key, true); resolve(v); }, key = e => { if (e.isComposing) return; if (e.key === "Escape") { e.preventDefault(); end(null); } else if (e.key === "Enter") { e.preventDefault(); end(value()); } e.stopPropagation(); };
+    go.dataset.act = "pp-yes"; no.addEventListener("click", () => end(null)); go.addEventListener("click", () => end(value()));
+    head.append(el("b", "", title)); if (inner) body.append(inner); foot.append(el("span", "pp-grow"), no, go); box.append(head, ...(inner ? [body] : []), foot); mask.append(box);
+    box.setAttribute("role", "dialog"); box.setAttribute("aria-label", title); document.body.append(mask);
+    window.addEventListener("keydown", key, true);
+    (inner?.matches?.("input") ? inner : go).focus(); inner?.select?.();
+  });
+}
+export const ask = async (title, yes, text = "") => (await small(title, text ? el("div", "", text) : null, yes, () => true, true)) === true;
+export function askName(title, value = "") { const i = document.createElement("input"); i.value = value; i.maxLength = 80; i.dataset.field = "pp-name"; return small(title, i, "好", () => i.value.trim() || null); }
+
 const when = id => { const d = new Date(+id); return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 async function show(H) {
@@ -70,7 +86,7 @@ async function show(H) {
     }) : [el("div", "pp-note", "回收站是空的。")]));
   };
   // (the only thing here that can't be taken back)
-  all.addEventListener("click", async () => { if (!window.confirm(`把回收站里的 ${items.length} 个彻底删掉？删了就拿不回来了。`)) return; try { const r = await post("empty", { ids: items.map(i => i.id) }); H.toast(r.stuck.length ? `有 ${r.stuck.length} 个正被别的程序占着，没删掉` : "回收站清空了"); } catch (err) { H.toast(`没清空：${err.message}`); } draw(); });
+  all.addEventListener("click", async () => { if (!(await ask("清空回收站？", "清空", `里面的 ${items.length} 个会从硬盘上删掉，再也拿不回来。`))) return; try { const r = await post("empty", { ids: items.map(i => i.id) }); H.toast(r.stuck.length ? `有 ${r.stuck.length} 个正被别的程序占着，没删掉` : "回收站清空了"); } catch (err) { H.toast(`没清空：${err.message}`); } draw(); });
   await draw().catch(err => body.replaceChildren(el("div", "pp-warn", `读不出来：${err.message}`)));
 }
 
@@ -80,4 +96,14 @@ export function start(H) {
   b.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.2 4.5V3.2h3.6v1.3M4.2 4.5l.6 8.3h6.4l.6-8.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   b.addEventListener("click", () => show(H));
   document.getElementById("btn-refresh-tree")?.after(b);
+  // keys for what was clicked last in the tree, like in the lists of the pixel workbench
+  const tree = document.getElementById("ft-tree"), find = (l, p) => { for (const x of l || []) { if (x.path === p) return x; const c = find(x.children, p); if (c) return c; } return null; };
+  let last = null;
+  if (!tree) return;
+  tree.tabIndex = 0;
+  tree.addEventListener("click", e => { const t = e.target.closest(".ft-row")?.querySelector(".ft-label")?.title || e.target.closest(".ft-row")?.dataset.path; if (t) { last = t; tree.focus({ preventScroll: true }); } }, true);
+  tree.addEventListener("keydown", e => {
+    const item = last && find(H.sidebar.entries, last), cb = H.sidebar.callbacks, f = !item ? null : e.key === "F2" ? () => cb.onRenameEntry(item) : e.key === "Delete" ? () => cb.onDeleteEntry(item) : (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && item.type === "file" ? () => cb.onDuplicateFile(item) : null;
+    if (f) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) f(); }
+  });
 }

@@ -245,7 +245,7 @@ export class SketchShapeModal {
     wrap.querySelector("#sk-undo").addEventListener("click", () => this.undo());
     wrap.querySelector("#sk-clear").addEventListener("click", () => {
       if (this.busy || !this.curves.length) return;
-      if (!window.confirm("确定清空画板上的全部曲线吗？")) return;
+      // PixelPipeline: not asked, 撤销 brings them back
       this._pushHistory();
       this.curves = [];
       this.selectedId = null;

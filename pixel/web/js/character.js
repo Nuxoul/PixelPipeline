@@ -6,7 +6,10 @@
 import { h, api, toast, navigate, generateImages, modal, esc, getPresets } from "./util.js";
 import { loadRgba, rgbaToDataUrl, rgbaToCanvas, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
-import { stylePicker } from "./styles.js";
+import { stylePicker, pickAsset } from "./styles.js";
+import { assetList, versionOf } from "./asset-list.js";
+import { nameField } from "./asset-acts.js";
+import { ask, createThings, done } from "./things.js";
 import { icon } from "./icons.js";
 import { pixelize } from "/shared/pixelize.js";
 import * as C from "/shared/character.js";
@@ -15,7 +18,7 @@ import * as HD from "/shared/hands.js";
 import * as FX from "/shared/fx.js";
 import * as V from "./fx-clips.js";
 import { follow } from "./changes.js";
-import { actNumber, freshAct, freeAct } from "/shared/act-ids.js";
+import { actNumber, freshAct } from "/shared/act-ids.js";
 
 const LS = "pp.character.v1";
 const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow", FX_LS = "pp.character.fx";
@@ -24,19 +27,23 @@ const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponSh
 // 3: swinging actions turn the weapon with the arm
 const HANDS_V = 3;
 let S = null;          // state of the open character
+let frameClip = null, frameNo = 0;   // copied frames of a cell: [{ f, hand }], for another cell too
 let W = null;          // weapon preview: { id, asset, rgba, w, h, canvas, show }
 let ticker = 0;        // preview animation timer
 let unfollow = null;   // what others change (changes.js)
+let list = null;       // the list of characters (asset-list.js)
 let fxOn = localStorage.getItem(FX_LS) !== "0", fxStop = null;   // effects in the previews
 
 export function leave() {
+  list?.destroy();
+  list = null;
   if (ticker) cancelAnimationFrame(ticker);
   ticker = 0;
   fxStop?.();
   fxStop = null;
   unfollow?.();
   unfollow = null;
-  if (S) { S.stop = true; S.aborts.forEach(a => a.abort()); flushSave(); }
+  if (S) { S.things?.destroy(); S.stop = true; S.aborts.forEach(a => a.abort()); flushSave(); }
   S = null;
 }
 
@@ -52,64 +59,18 @@ export async function render(el, { arg }) {
 const isCharacter = (a, presets) => a.kind === "character" || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions));
 
 async function renderPick(el) {
-  const { assets } = await api("/api/assets");
   const presets = await getPresets();
-  const isChar = a => isCharacter(a, presets);
-  const chars = assets.filter(isChar);
-  const others = assets.filter(a => !isChar(a));
-  const thumb = a => {
-    const v = a.versions.find(x => x.v === a.current) || a.versions.at(-1);
-    return h("div", { class: "thumb", onclick: () => navigate(`#/character/${a.id}`) },
-      h("div", { class: "pic checker" }, h("img", { src: `/data/library/${a.id}/${v.file}`, class: "px" })),
-      h("div", { class: "name", title: a.name }, a.name),
-      h("div", { class: "thumb-meta" },
-        a.animations?.length ? h("span", { class: "tag accent" }, `${a.animations.length} 段动画`) : h("span", { class: "tag mono" }, `${v.w}×${v.h}`)));
-  };
-  const file = h("input", { type: "file", accept: "image/*", style: { display: "none" } });
-  file.addEventListener("change", () => file.files[0] && uploadConcept(file.files[0]));
-  el.append(
-    h("div", { class: "card char-hero" },
-      h("div", { class: "stack-sm" },
-        h("h3", { style: { fontSize: "var(--fs-lg)" } }, "人物动画工作台"),
-        h("div", { class: "muted small" }, "选一张全身单人定稿，自动按方向生成逐帧动作，直接保存并导出给游戏引擎。"),
-        h("div", { class: "char-hero-steps" },
-          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "1"), "选或传定稿"),
-          h("span", { class: "char-hero-arrow" }, "→"),
-          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "2"), "生成各方向"),
-          h("span", { class: "char-hero-arrow" }, "→"),
-          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "3"), "生成动作帧"),
-          h("span", { class: "char-hero-arrow" }, "→"),
-          h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, "4"), "保存与导出"))),
-      h("div", { class: "row center" },
-        h("button", { class: "btn primary", onclick: () => file.click() }, icon("upload", 14), "上传一张定稿图"),
-        h("button", { class: "btn", onclick: () => navigate("#/generate") }, icon("sparkle", 14), "去出图做定稿"),
-        file)),
-    h("div", { class: "card" },
-      h("div", { class: "card-head" }, h("h3", {}, "人物定稿"), h("span", { class: "tag blue" }, `${chars.length} 个`)),
-      chars.length
-        ? h("div", { class: "thumbs" }, chars.map(thumb))
-        : h("div", { class: "empty-state compact" },
-            h("div", { class: "empty-state-ico" }, icon("character", 20)),
-            h("div", { class: "empty-state-title" }, "素材库里还没有人物"),
-            h("div", { class: "empty-state-desc" }, "可以点上方「上传一张定稿图」，或者去「出图」页把类型选成「人物（定稿）」生成一张。"))),
-    others.length ? h("div", { class: "card" },
-      h("div", { class: "card-head" }, h("h3", {}, "其它素材"), h("span", { class: "tag" }, `${others.length} 个`), h("span", { class: "muted small" }, "也可以拿这些当定稿")),
-      h("div", { class: "thumbs" }, others.map(thumb))) : null);
-}
-
-async function uploadConcept(f) {
-  try {
-    const url = await fileToDataUrl(f);
-    let { rgba, w, h: H } = await loadRgba(url);
-    // a big picture is an AI picture: turn it into real pixels first
-    if (Math.max(w, H) > 160) ({ rgba, w, h: H } = pixelize(rgba, w, H, { colors: 24 }));
-    const name = prompt("人物名字：", f.name.replace(/\.[^.]+$/, "")) || "人物";
-    const { asset } = await api("/api/assets", { method: "POST", body: { name, kind: "character", pivot: "bottom", tags: ["人物"], png: rgbaToDataUrl(rgba, w, H), prompt: "" } });
-    toast("定稿已存进素材库", "ok");
-    navigate(`#/character/${asset.id}`);
-  } catch (err) {
-    toast(`上传失败：${err.message}`, "err");
-  }
+  el.append(h("div", { class: "card char-hero" },
+    h("div", { class: "stack-sm" },
+      h("h3", { style: { fontSize: "var(--fs-lg)" } }, "人物动画工作台"),
+      h("div", { class: "char-hero-steps" }, ["选或传定稿", "生成各方向", "生成动作帧", "保存与导出"].flatMap((t, i) => [...(i ? [h("span", { class: "char-hero-arrow" }, "→")] : []), h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, String(i + 1)), t)])))));
+  list = await assetList(el, {
+    at: "character", title: "人物", presets, only: a => isCharacter(a, presets), filters: ["tag", "rig", "anim"], open: a => navigate(`#/character/${a.id}`),
+    add: "character", addLabel: "上传定稿", addMain: true, added: a => navigate(`#/character/${a.id}`),
+    tags: a => [a.skeleton ? h("span", { class: "tag ok" }, "骨骼") : null, a.moves ? h("span", { class: "tag accent" }, `${a.moves} 个动作`) : h("span", { class: "tag mono" }, `${versionOf(a).w}×${versionOf(a).h}`)],
+    head: [h("button", { class: "btn", "data-act": "from-library", title: "素材库里别的图也能拿来当人物定稿", onclick: async () => { const p = await pickAsset("拿哪张图当人物定稿"); if (p) navigate(`#/character/${p.asset.id}`); } }, icon("library", 14), "从素材库选"), h("button", { class: "btn", onclick: () => navigate("#/generate") }, icon("sparkle", 14), "去出图")],
+    empty: pick => [icon("character", 20), "还没有人物", "把一张全身单人图拖进来，或者去「出图」把类型选成「人物」画一张。", h("button", { class: "btn primary", onclick: pick }, icon("upload", 14), "上传定稿")]
+  });
 }
 
 // ─── state ─────────────────────────────────────────────────────────────────────
@@ -345,6 +306,7 @@ function watchOthers() {
     if (S !== s || !(c.reset || c.id === s.id)) return;
     const { work } = await api(`/api/character/${s.id}/work`).catch(() => ({}));
     if (S !== s || !work) return;
+    if (c.list) { const r = await api(`/api/character/${s.id}/work`).catch(() => null); if (S === s && r && !s.inOp && unsaved()?.what !== "正在生成") await takeActions(s, r.work, r.usedActs); return; }
     // (drawn by an AI or taken back: those cells too. What is being generated here stays)
     const drawn = k => c.by === "mcp" && (c.cells?.includes(k) || (c.what === "undo" && !s.saveTimer)) && s.cells[k]?.status !== "running";
     if (c.by === "mcp" && ["cells", "undo"].includes(c.what)) for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (!mine) s.actions.push(migrateActions([{ ...a }])[0]); else if (c.act === a.id) Object.assign(mine, a); }
@@ -447,7 +409,7 @@ async function pickWeapon() {
 function scheduleSave() {
   if (!S) return;
   clearTimeout(S.saveTimer);
-  S.saveTimer = setTimeout(() => saveWork().catch(err => toast(`自动保存失败：${err.message}`, "err")), 700);
+  S.saveTimer = setTimeout(() => (S?.inOp ? scheduleSave() : saveWork().catch(err => toast(`自动保存失败：${err.message}`, "err"))), 700);
 }
 
 /** for restart.js, before it loads the page again */
@@ -458,7 +420,7 @@ export function unsaved() {
 }
 
 function flushSave() {
-  if (S?.saveTimer) { clearTimeout(S.saveTimer); S.saveTimer = 0; saveWork().catch(() => {}); }
+  if (S?.saveTimer && !S.inOp) { clearTimeout(S.saveTimer); S.saveTimer = 0; saveWork().catch(() => {}); }
 }
 
 async function saveWork() {
@@ -559,7 +521,7 @@ async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows
     const r = await generateImages({
       serviceId: p.serviceId, model: p.model, prompt, n: 1,
       size: S.settings.size === "fit" ? C.sizeForGrid(grid) : S.settings.size,
-      refImages: refs, extra, signal: ac.signal
+      refImages: refs, extra, signal: ac.signal, note: { subject: `${S.asset.name}（人物动画）`, kind: S.asset.kind }
     });
     const raw = await loadRgba(r.images[0].url);
     const res = C.processStrip(raw.rgba, raw.w, raw.h, { count, rows: grid.rows, cols: grid.cols, ...procOpts(refFrame.by + 1), ...(match ? {} : { matchHeight: false }) });
@@ -581,7 +543,7 @@ async function runStep({ prompt, stand, bob, refPictures }) {
     const r = await generateImages({
       serviceId: p.serviceId, model: p.model, prompt, n: 1,
       size: S.settings.size === "fit" ? C.sizeForGrid({ cols: 1, rows: 1 }) : S.settings.size,
-      refImages: refs, extra, signal: ac.signal
+      refImages: refs, extra, signal: ac.signal, note: { subject: `${S.asset.name}（人物动画）`, kind: S.asset.kind }
     });
     const raw = await loadRgba(r.images[0].url);
     return { ...D.cutStep(raw, stand, bob, S.settings, S.palette), rawFile: r.images[0].file };
@@ -851,7 +813,7 @@ async function renderCharacter(el, id) {
       h("a", { href: "#/character", class: "btn ghost sm" }, icon("arrowLeft", 13), "人物列表"),
       h("div", { class: "char-concept-frame checker" }, conceptCv),
       h("div", { class: "char-title-group grow" },
-        h("div", { class: "char-title" }, S.asset.name),
+        h("div", { class: "char-title" }, nameField(S.asset)),
         h("div", { class: "muted small mono" }, `定稿 ${S.concept.w}×${S.concept.by + 1} 像素 · ${S.palette.length} 种颜色`)),
       h("div", { class: "char-head-actions" },
         h("button", { class: "btn", "data-act": "rig", title: "把人物拆成部件，用关节摆姿势做动画", onclick: () => openRig() }, icon("bone", 14), "骨骼编辑器"),
@@ -868,7 +830,7 @@ async function renderCharacter(el, id) {
   el.append(h("div", { class: "card char-bar" },
     dirBtnsEl = h("span", { class: "char-bar-dirs" }),
     h("button", { class: "btn primary", onclick: () => generateAll() }, icon("sparkle", 14), "2. 生成全部动画"),
-    h("button", { class: "btn ghost", onclick: () => { if (confirm("把所有动画都重新生成一遍？会按格子数重新花钱。（骨骼做的格子不动）")) generateAll({ redo: true }); } }, icon("refresh", 14), "全部重做"),
+    h("button", { class: "btn ghost", onclick: () => { ask("全部重做？", ["所有动画都重新生成一遍，会按格子数重新花钱。骨骼做的格子不动。"], [{ label: "取消", value: null }, { label: "全部重做", value: "go", cls: "danger", act: "redo-all" }]).then(v => { if (v === "go" && S) generateAll({ redo: true }); }); } }, icon("refresh", 14), "全部重做"),
     h("button", { class: "btn ghost danger", onclick: stopAll }, icon("stop", 13), "停止"),
     h("span", { class: "char-bar-sep" }),
     countEl,
@@ -1130,27 +1092,68 @@ function settingsCard(openDefault) {
         h("input", { class: "inp", value: st.note, placeholder: "例如：chibi proportions, 2-head-tall", onchange: e => { st.note = e.target.value; scheduleSave(); } }))));
 }
 
+/** something about the list of actions: pictures, poses and saved animations go along, so the server does it (lib/action-routes.mjs) and the page reads it again. → its answer or null */
+function actionOp(body, url = `/api/actions/${S.id}`) {
+  const s = S, run = () => (S === s ? actionOpNow(s, body, url) : null);
+  // (one after the other, and nothing is saved by itself in between: the page still has the list from before)
+  s.ops = (s.ops || Promise.resolve()).then(run, run);
+  return s.ops;
+}
+async function actionOpNow(s, body, url) {
+  if (unsaved()?.what === "正在生成") { toast("正在生成，等它好了再改动作列表"); return null; }
+  try {
+    clearTimeout(s.saveTimer);
+    await saveWork();
+    s.inOp = true;
+    const r = await api(url, { method: "POST", body });
+    if (r.failed?.length) throw new Error(r.failed[0].error);
+    const { work, usedActs } = await api(`/api/character/${s.id}/work`);
+    if (S !== s) return r;
+    await takeActions(s, work, usedActs);
+    return r;
+  } catch (err) { toast(`没做成：${err.message}`, "err"); return null; } finally { s.inOp = false; }
+}
+async function takeActions(s, work, usedActs) {
+  const cells = {};
+  for (const [k, m] of Object.entries(work.cells || {})) cells[k] = await cellFrom(k, m, { ...s, actions: work.actions });
+  if (S !== s) return;
+  s.actions = migrateActions(work.actions.map(a => ({ ...a }))); s.cells = cells;
+  s.usedActs = new Set(usedActs); s.lastAct = Math.max(s.lastAct, Number(work.settings?.lastAct) || 0, actNumber(usedActs));
+  s.drawActions?.(); drawAll();
+}
+/** done, with the way back */
+async function actionDo(body, back) {
+  const s = S, r = await actionOp(body);
+  if (!r || r.same) return Boolean(r);
+  done(r.text, async () => { if (S !== s) throw new Error("先回到这个人物的页面"); if (!(await back(r))) throw new Error("没退回去"); });
+  return true;
+}
+
 function actionsCard(openDefault) {
-  const body = h("tbody");
+  const body = h("tbody"), restore = keys => actionOp({ keys }, "/api/things/restore");
   actionsMetaEl = h("div", { class: "fold-meta" });
-  const draw = () => {
-    body.innerHTML = "";
-    S.actions.forEach((a, i) => {
+  S.things?.destroy();
+  const T = S.things = createThings({
+    grid: body, local: true, line: "y", key: a => a.id, name: a => a.name,
+    make: a => {
       const inp = (field, type = "text", w) => h("input", {
-        class: "inp", type, value: a[field], style: w ? { width: w } : null,
-        onchange: e => { a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; if (field === "id") { const want = C.animId(a.id, "x").replace(/_x$/, ""); a.id = freeAct(want, S.actions.filter(o => o !== a).map(o => o.id)); e.target.value = a.id; if (a.id !== want) toast(`已经有一个「${want}」了，这个叫「${a.id}」`); } drawAll(); scheduleSave(); }
+        class: "inp", type, value: a[field], style: w ? { width: w } : null, "data-field": `act-${field}`,
+        onchange: e => {
+          if (field === "id") { const to = e.target.value.trim(); if (to && to !== a.id) actionDo({ do: "id", act: a.id, to }, r => actionOp({ do: "id", act: r.act, to: r.before })).then(ok => { if (!ok) e.target.value = a.id; }); else e.target.value = a.id; return; }
+          a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; drawAll(); scheduleSave();
+        }
       });
       const make = C.actionMake(a);
       const framesInp = inp("frames", "number", "62px");
       if (make === "steps") { framesInp.value = C.STEP_FRAMES; framesInp.disabled = true; framesInp.title = "「站立 + 两步」固定 4 帧：迈步、站立、迈步、站立"; }
       if (make === "breathe") { framesInp.value = C.BREATHE_FRAMES; framesInp.disabled = true; framesInp.title = "「程序做呼吸」固定 4 帧：站立、往下 1 像素、往下 1 像素、站立"; }
-      body.append(h("tr", {},
-        h("td", {}, inp("name", "text", "88px")),
+      return h("tr", { "data-action": a.id },
+        h("td", { class: "act-name", title: "双击改名 · 拖动换顺序 · 右键更多" }, h("div", {}, h("span", { class: "name" }, a.name), h("span", { class: "dots" }))),
         h("td", {}, inp("id", "text", "92px")),
         h("td", {}, h("select", {
           class: "inp", style: { width: "150px" },
           title: "一次出整条：AI 一张图画完所有帧，便宜但常常前后不像一个人。站立 + 两步：AI 只画左右两步（每步单独一次请求），站立直接用方向图，适合走路。程序做呼吸：用方向图上半身往下 1 像素再回来，不花钱，适合待机",
-          onchange: e => { a.make = e.target.value; delete a.steps; if (a.make === "steps") a.frames = C.STEP_FRAMES; if (a.make === "breathe") a.frames = C.BREATHE_FRAMES; draw(); drawAll(); scheduleSave(); }
+          onchange: e => { a.make = e.target.value; delete a.steps; if (a.make === "steps") a.frames = C.STEP_FRAMES; if (a.make === "breathe") a.frames = C.BREATHE_FRAMES; S.drawActions(); drawAll(); scheduleSave(); }
         }, h("option", { value: "strip", selected: make === "strip" }, "一次出整条"), h("option", { value: "steps", selected: make === "steps" }, "站立 + 两步"), h("option", { value: "breathe", selected: make === "breathe" }, "程序做呼吸（不花钱）"))),
         h("td", {}, framesInp),
         h("td", {}, h("select", {
@@ -1160,10 +1163,15 @@ function actionsCard(openDefault) {
         }, [["hide", "不显示"], ["hold", "拿着"], ["swing", "跟着手臂挥"]].map(([v, t]) => h("option", { value: v, selected: C.actionWeapon(a) === v }, t)))),
         h("td", {}, inp("fps", "number", "62px")),
         h("td", {}, h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } })),
-        h("td", { class: "wide" }, inp("prompt")),
-        h("td", {}, h("button", { class: "btn ghost xs danger", onclick: () => { if (confirm(`删掉动作「${a.name}」？`)) { S.actions.splice(i, 1); draw(); drawAll(); scheduleSave(); } } }, "删"))));
-    });
-  };
+        h("td", { class: "wide" }, inp("prompt")));
+    },
+    open: () => {}, rename: (a, name) => actionDo({ do: "name", act: a.id, name }, r => actionOp({ do: "name", act: a.id, name: r.before })),
+    copy: l => actionDo({ do: "copy", acts: l.map(a => a.id) }, r => actionOp({ do: "remove", acts: r.acts })),
+    remove: l => actionDo({ do: "remove", acts: l.map(a => a.id) }, r => restore(r.keys)),
+    sort: acts => actionDo({ do: "order", acts }, r => actionOp({ do: "order", acts: r.before })),
+    more: l => (l.length === 1 ? [{ label: "在骨骼编辑器里改", icon: "bone", act: "act-rig", run: () => openRig(l[0]) }] : [])
+  });
+  const draw = S.drawActions = () => T.show(S.actions);
   draw();
   return h("details", { class: "char-fold", open: openDefault },
     h("summary", {},
@@ -1173,11 +1181,15 @@ function actionsCard(openDefault) {
     h("div", { class: "char-fold-body" },
       h("div", { class: "char-actions-wrap" },
         h("table", { class: "char-actions" },
-          h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "做法", "帧数", "武器", "帧/秒", "循环", "动作说明（英文，发给模型）", ""].map(t => h("th", {}, t)))),
+          h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "做法", "帧数", "武器", "帧/秒", "循环", "动作说明（英文，发给模型）"].map(t => h("th", {}, t)))),
           body)),
       h("div", { class: "row center" },
-        h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: newActId(), name: "新动作", frames: 6, fps: 10, loop: false, make: "strip", prompt: "" }); draw(); drawAll(); scheduleSave(); } }, icon("plus", 13), "加动作"),
-        h("button", { class: "btn ghost sm", onclick: () => { if (confirm(S.kindActions ? "动作改回这个素材类型自带的那一套？" : "动作改回默认的 移动 / 攻击 / 死亡 / 待机？")) { S.actions = migrateActions((S.kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))); draw(); drawAll(); scheduleSave(); } } }, "用默认动作"))));
+        h("button", { class: "btn sm", "data-act": "add-action", onclick: async () => { let act = null; if (await actionDo({ do: "add" }, r => actionOp({ do: "remove", acts: [r.act] }))) act = S?.actions.at(-1)?.id; if (act) T.rename(act); } }, icon("plus", 13), "加动作"),
+        h("button", { class: "btn ghost sm", "data-act": "default-actions", title: S.kindActions ? "改回这个素材类型自带的那一套" : "改回默认的 移动 / 攻击 / 死亡 / 待机", onclick: () => {
+          const s = S, was = s.actions;
+          s.actions = migrateActions((s.kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))); draw(); drawAll(); scheduleSave();
+          done("动作列表改回默认的了", async () => { if (S !== s) throw new Error("先回到这个人物的页面"); s.actions = was; draw(); drawAll(); scheduleSave(); });
+        } }, "用默认动作"))));
 }
 
 function promptsCard() {
@@ -1378,9 +1390,12 @@ function openRigCell(a, d) {
       }))),
     h("div", { class: "modal-foot" },
       h("button", { class: "btn ghost danger", title: "清空以后，这个动作就能用 AI 重新生成", onclick: () => {
-        if (!confirm(`清空「${a.name}」骨骼做的格子（朝右和朝左）？骨骼还在的话，随时能再烘。`)) return;
-        for (const k of [key(a.id, "right"), key(a.id, "left")]) if (isRig(S.cells[k])) delete S.cells[k];
-        m.close(); drawAll(); scheduleSave();
+        const s = S;
+        ask(`清空「${a.name}」骨骼做的格子？`, ["朝右和朝左的都清掉。骨骼还在的话，随时能再烘。"], [{ label: "取消", value: null }, { label: "清空", value: "go", cls: "danger" }]).then(v => {
+          if (v !== "go" || S !== s) return;
+          for (const k of [key(a.id, "right"), key(a.id, "left")]) if (isRig(S.cells[k])) delete S.cells[k];
+          m.close(); drawAll(); scheduleSave();
+        });
       } }, "清空这一格"),
       h("span", { class: "grow" }),
       h("button", { class: "btn", onclick: () => m.close() }, "关闭"),
@@ -1393,7 +1408,8 @@ function openCell(a, d) {
   if (!cell?.frames?.length) return;
   handsOf(cell, d, a);
   const src = mirrorSource(d);
-  const m = modal(`${a.name} × ${C.DIRECTIONS[d].name}${src ? "（镜像）" : ""}`, { wide: true, onClose: () => { clearInterval(play); drawAll(); scheduleSave(); } });
+  const m = modal(`${a.name} × ${C.DIRECTIONS[d].name}${src ? "（镜像）" : ""}`, { wide: true, onClose: () => { clearInterval(play); F.destroy(); drawAll(); scheduleSave(); } });
+  m.el.tabIndex = -1;
   const big = h("canvas", { class: "px char-cell-big", tabindex: "0", title: "点一下：把选中那一帧的挂点放到这里；方向键挪 1 像素" });
   const stripEl = h("div", { class: "char-frames" });
   let play = 0, playing = true, shown = 0, sel = 0;
@@ -1446,12 +1462,15 @@ function openCell(a, d) {
   };
   // after any change of the hands: keep the mirrored side in step, redraw, save
   const handsChanged = ({ strip = true } = {}) => { applyMirrorBack(); if (strip) drawFrames(); syncHand(); scheduleSave(); };
+  let handAt = 0;
   const editHand = (fn, opts) => {
     if (playing) setPlaying(false);
+    // (a slider: one step)
+    if (Date.now() - handAt > 800) { before.push(shot()); after.length = 0; }
+    handAt = Date.now();
     cell.hands[sel] = HD.cleanHand(fn({ ...cell.hands[sel] }));
     handsChanged(opts);
   };
-  const selectFrame = i => { sel = i; if (playing) setPlaying(false); drawFrames(); syncHand(); };
 
   big.addEventListener("click", e => {
     const [cx, base, sc] = String(big.dataset.view || "").split(",").map(Number);
@@ -1496,38 +1515,50 @@ function openCell(a, d) {
       } }, "重新自动猜")),
     weaponRow);
 
-  const drawFrames = () => {
-    const cv = viewCanvas();
-    const sc = fitScale(cv.w, cv.h, 88, 88);
-    stripEl.innerHTML = "";
-    cell.frames.forEach((f, i) => {
-      const c = h("canvas", { class: "px" });
-      drawFrame(c, f, weaponShownOn(a) ? cell.hands[i] : null, cv, sc);
-      drawHandMark(c, cell.hands[i], cv, sc, { size: 3, len: 8, width: 1 });
-      const act = (fn) => () => { fn(); applyMirrorBack(); drawFrames(); syncHand(); scheduleSave(); };
-      // frames and their hands move together
-      const swap = j => act(() => {
-        [cell.frames[j], cell.frames[i]] = [cell.frames[i], cell.frames[j]];
-        [cell.hands[j], cell.hands[i]] = [cell.hands[i], cell.hands[j]];
-        if (sel === i) sel = j; else if (sel === j) sel = i;
-      });
-      const nudge = (dx, dy) => act(() => { f.ax -= dx; f.by -= dy; cell.hands[i] = HD.cleanHand({ ...cell.hands[i], dx: cell.hands[i].dx + dx, dy: cell.hands[i].dy + dy }); });
-      stripEl.append(h("div", { class: `char-frame${i === sel ? " is-sel" : ""}` },
-        h("div", { class: "muted xs mono" }, `#${i + 1}`),
-        h("div", { class: "char-frame-canvas checker", title: "点一下：改这一帧的挂点", onclick: () => selectFrame(i) }, c),
-        h("div", { class: "char-frame-btns" },
-          h("button", { class: "btn ghost sm", title: "往前挪", disabled: i === 0, onclick: swap(i - 1) }, "←"),
-          h("button", { class: "btn ghost sm", title: "往后挪", disabled: i === cell.frames.length - 1, onclick: swap(i + 1) }, "→"),
-          h("button", { class: "btn ghost sm", title: "复制一帧", onclick: act(() => { cell.frames.splice(i + 1, 0, C.cloneFrame(f)); cell.hands.splice(i + 1, 0, { ...cell.hands[i] }); if (sel > i) sel++; }) }, "复制"),
-          h("button", { class: "btn ghost sm danger", title: "删掉这一帧", disabled: cell.frames.length <= 1, onclick: act(() => { cell.frames.splice(i, 1); cell.hands.splice(i, 1); if (sel > i) sel--; }) }, "删")),
+  // ── frames as things: picking several, dragging, Delete, Ctrl+C / V / D, Ctrl+Z
+  const ids = new WeakMap(), before = [], after = [], idOf = f => { if (!ids.has(f)) ids.set(f, `f${++frameNo}`); return ids.get(f); };
+  const shot = () => ({ frames: cell.frames.map(f => { const c = C.cloneFrame(f); ids.set(c, idOf(f)); return c; }), hands: cell.hands.map(x => ({ ...x })), sel });
+  const put = t => { cell.frames.splice(0, Infinity, ...t.frames); cell.hands.splice(0, Infinity, ...t.hands); sel = t.sel; };
+  const redraw = () => { applyMirrorBack(); drawFrames(); syncHand(); scheduleSave(); };
+  /** one change, one step of undo */
+  const act = fn => { before.push(shot()); if (before.length > 60) before.shift(); after.length = 0; fn(); redraw(); };
+  const turnBack = (from, to) => { if (!from.length) return; to.push(shot()); put(from.pop()); redraw(); };
+  // frames and their hands move together
+  const at = l => l.map(f => cell.frames.indexOf(f)).filter(i => i >= 0).sort((p, q) => p - q);
+  const add = (list, i) => act(() => { const f = list.map(x => C.cloneFrame(x.f)); cell.frames.splice(i, 0, ...f); cell.hands.splice(i, 0, ...list.map(x => ({ ...x.hand }))); sel = i; queueMicrotask(() => { if (f.length > 1) F.pick(f.map(idOf)); }); });
+  const take = l => at(l).map(i => ({ f: cell.frames[i], hand: cell.hands[i] }));
+  const copyFrames = l => { frameClip = take(l).map(x => ({ f: C.cloneFrame(x.f), hand: { ...x.hand } })); toast(`${frameClip.length} 帧复制好了，按 Ctrl+V 放在选中的帧后面（别的格子也行）`, "ok"); };
+  const paste = () => { if (frameClip) add(frameClip, sel + 1); };
+  const F = createThings({
+    grid: stripEl, local: true, line: "x", key: idOf, name: f => `第 ${cell.frames.indexOf(f) + 1} 帧`,
+    make: f => {
+      const i = cell.frames.indexOf(f), c = h("canvas", { class: "px" }), cv = viewCanvas();
+      drawFrame(c, f, weaponShownOn(a) ? cell.hands[i] : null, cv, fitScale(cv.w, cv.h, 88, 88));
+      drawHandMark(c, cell.hands[i], cv, fitScale(cv.w, cv.h, 88, 88), { size: 3, len: 8, width: 1 });
+      const nudge = (dx, dy) => () => act(() => { const n = cell.frames.indexOf(f), g = cell.frames[n]; g.ax -= dx; g.by -= dy; cell.hands[n] = HD.cleanHand({ ...cell.hands[n], dx: cell.hands[n].dx + dx, dy: cell.hands[n].dy + dy }); });
+      return h("div", { class: `char-frame${i === sel ? " is-sel" : ""}`, title: "点一下改挂点；拖动换顺序；Ctrl 或 Shift 点，选几帧；右键更多" },
+        h("div", { class: "row center nowrap char-frame-top" }, h("span", { class: "muted xs mono grow" }, `#${i + 1}`), h("span", { class: "dots" })),
+        h("div", { class: "char-frame-canvas checker" }, c),
         h("div", { class: "char-frame-btns" },
           h("button", { class: "btn ghost sm", title: "整帧左移 1 像素", onclick: nudge(-1, 0) }, "◀"),
           h("button", { class: "btn ghost sm", title: "整帧右移 1 像素", onclick: nudge(1, 0) }, "▶"),
           h("button", { class: "btn ghost sm", title: "整帧上移 1 像素", onclick: nudge(0, -1) }, "▲"),
           h("button", { class: "btn ghost sm", title: "整帧下移 1 像素", onclick: nudge(0, 1) }, "▼"),
-          h("button", { class: "btn sm", onclick: async () => { const nf = await editFrame(f, `改第 ${i + 1} 帧`); if (nf) { cell.frames[i] = nf; applyMirrorBack(); drawFrames(); syncHand(); scheduleSave(); } } }, "改"))));
-    });
-  };
+          h("button", { class: "btn sm", onclick: async () => { const nf = await editFrame(f, `改第 ${i + 1} 帧`); if (nf) act(() => { cell.frames[cell.frames.indexOf(f)] = nf; }); } }, "改")));
+    },
+    open: f => { sel = cell.frames.indexOf(f); if (playing) setPlaying(false); for (const [k, el] of [...stripEl.children].entries()) el.classList.toggle("is-sel", k === sel); syncHand(); },
+    copy: l => { const i = at(l); add(take(l), i.at(-1) + 1); },
+    remove: l => { if (l.length >= cell.frames.length) { toast("至少要留一帧"); return; } act(() => { for (const i of at(l).reverse()) { cell.frames.splice(i, 1); cell.hands.splice(i, 1); if (sel > i) sel--; } }); },
+    sort: order => act(() => { const was = cell.frames.slice(), hands = cell.hands.slice(), to = order.map(k => was.findIndex(f => idOf(f) === k)), on = was[sel]; cell.frames.splice(0, Infinity, ...to.map(i => was[i])); cell.hands.splice(0, Infinity, ...to.map(i => hands[i])); sel = cell.frames.indexOf(on); }),
+    more: l => [{ label: l.length > 1 ? `复制 ${l.length} 帧` : "复制", icon: "copy", key: "Ctrl+C", act: "frame-copy", run: () => copyFrames(l) }, { label: "粘贴到后面", icon: "plus", key: "Ctrl+V", act: "frame-paste", off: !frameClip, run: () => { sel = at(l).at(-1); paste(); } }]
+  });
+  const drawFrames = () => F.show(cell.frames.slice());
+  m.el.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if (!(e.ctrlKey || e.metaKey) || e.isComposing || e.target.closest?.("input, textarea, select")) return;
+    const now = F.picked().length ? F.picked() : [cell.frames[sel]], f = { z: () => (e.shiftKey ? turnBack(after, before) : turnBack(before, after)), y: () => turnBack(after, before), c: () => copyFrames(now), v: paste }[k];
+    if (f) { e.preventDefault(); e.stopPropagation(); f(); }
+  });
 
   const fpsInp = h("input", { class: "inp", type: "number", min: 1, max: 60, value: a.fps, style: { width: "76px" }, onchange: e => { a.fps = Math.max(1, +e.target.value || 1); restart(); scheduleSave(); } });
   const loopInp = h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } });
@@ -1555,6 +1586,7 @@ function openCell(a, d) {
   const noteTa = withValue(h("textarea", { class: "inp mono", rows: 3, placeholder: "例如：big steps, the cape flutters behind（英文，两步都会加上）" }), srcCell?.stepNote || "");
   const replaceFrames = (frames, warnings) => {
     const fr = src ? frames.map(C.mirrorFrame) : frames;
+    before.push(shot()); after.length = 0;
     cell.frames.splice(0, cell.frames.length, ...fr);
     cell.hands.splice(0, cell.hands.length, ...guessHands(fr, d, a));
     cell.warnings = warnings;
@@ -1651,10 +1683,11 @@ function openCell(a, d) {
         redoBox,
         promptBox)),
     h("div", { class: "modal-foot" },
-      h("span", { class: "grow muted small" }, "所有逐帧微调和挂点都自动保存"),
+      h("span", { class: "grow muted small" }, "改完自动保存，Ctrl+Z 撤销"),
       h("button", { class: "btn primary", onclick: () => m.close() }, "完成")));
   setPlaying(true);
   drawFrames();
   syncHand();
   restart();
+  m.el.focus({ preventScroll: true });
 }

@@ -40,6 +40,8 @@ export function createStore(dataDir) {
   for (const d of [p.raw, p.library, p.exports, p.trash, p.styleRefs]) fs.mkdirSync(d, { recursive: true });
 
   // ─── services ───
+  // a service he deleted: its key stays in memory until the program ends, never on the disk, so that 撤销 brings it back whole
+  const deleted = new Map();
   const readServices = () => readJson(p.services, { services: [] }).services || [];
   const publicService = s => ({ ...s, apiKey: undefined, hasKey: Boolean(s.apiKey) });
 
@@ -48,7 +50,7 @@ export function createStore(dataDir) {
     const out = [];
     for (const s of list || []) {
       const id = ID_RE.test(s.id || "") ? s.id : newId("svc_");
-      const prev = old.get(id);
+      const prev = old.get(id) || (deleted.has(id) && deleted.get(id).baseUrl === String(s.baseUrl || "").trim() ? deleted.get(id) : null) || (s.copyOf && old.get(s.copyOf)?.baseUrl === String(s.baseUrl || "").trim() ? old.get(s.copyOf) : null);
       const key = typeof s.apiKey === "string" && s.apiKey.trim() ? s.apiKey.trim() : prev?.apiKey || "";
       out.push({
         id,
@@ -60,6 +62,8 @@ export function createStore(dataDir) {
         extra: s.extra && typeof s.extra === "object" && !Array.isArray(s.extra) ? s.extra : {}
       });
     }
+    for (const [id, s] of old) if (!out.some(x => x.id === id)) deleted.set(id, s);
+    for (const s of out) deleted.delete(s.id);
     writeJson(p.services, { services: out });
     return out.map(publicService);
   }
@@ -140,7 +144,7 @@ export function createStore(dataDir) {
     const a = readAsset(id);
     if (!a) return null;
     const dir = assetDir(id);
-    const v = Math.max(0, ...a.versions.map(x => x.v)) + 1;
+    const v = Math.max(0, a.lastV || 0, ...a.versions.map(x => x.v)) + 1;   // (lastV: one that was deleted)
     const raw = addVersionFiles(dir, v, pngBuf, rawName) || a.versions.find(x => x.v === a.current)?.raw || null;
     const now = new Date().toISOString();
     a.versions.push({ v, file: `v${v}.png`, raw, w, h, params: params || null, palette: palette || [], note: String(note || ""), createdAt: now });

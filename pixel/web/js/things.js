@@ -8,11 +8,19 @@
  *     copy(items), remove(items)                                             Ctrl+D, Delete
  *     more(items)              further lines of the menu                      → [{ label, icon, run, key?, danger?, off?, act? } | null = a line between]
  *     picked(items)            another choice: for the bar of the page        empty() → element when there is nothing to show
+ *   Other shapes than cards (a list of rows, tabs):
+ *     make(item)               the whole element instead of card(); the name in it has the class "name", `dots` (class) is where the 「…」 goes (left out: only the right click)
+ *     local                    keys only while the list has the focus (several lists on a page, or a page with keys of its own)
+ *     quiet                    a click doesn't keep the focus (the page's own keys go on)      edit(item) → what is in the field when it is renamed, mayEmpty
+ *     still                    a click on the name doesn't open it (where opening goes somewhere else, two clicks could never change the name)
+ *     can(what, items)         "rename" | "copy" | "remove": false = not with these (built-in ones)
+ *     single                   nothing to pick several of                     line: "x" | "y"    which way it goes, for the arrows and for dragging
+ *     sort(ids)                dragging changes the order → promise
  *   }
  *   T.show(items)  T.items()  T.picked()  T.pick(ids)  T.all()  T.none()  T.mode(on): a click picks  T.rename(id)  T.destroy()
  * Picking: the mark on the card, Ctrl + click, Shift + click (from the last one), Ctrl+A, Space; as soon as something is picked a click picks too. Arrows move, Esc lets go.
  *
- * openMenu(x, y, lines)  the menu itself        ask(title, lines, buttons) → value        done(text, undo)  said, with 撤销; Ctrl+Z does the last one as well
+ * openMenu(x, y, lines)  the menu itself        ask(title, lines, buttons) → value        askName(title, value) → text        done(text, undo)  said, with 撤销; Ctrl+Z does the last one as well
  */
 import { h, toast, modal } from "./util.js";
 import { icon } from "./icons.js";
@@ -22,13 +30,15 @@ import { icon } from "./icons.js";
 const undos = [];
 /** something was done that can be taken back: undo() → promise, throws when it can't */
 export function done(text, undo) {
-  const u = { undo, note: null, run: async () => { if (!undos.includes(u)) return; undos.splice(undos.indexOf(u), 1); u.note?.remove(); try { const said = await undo(); toast(typeof said === "string" ? said : "撤销好了", "ok"); } catch (err) { toast(`撤销不了：${err.message}`, "err"); } } };
+  const u = { undo, note: null, page: location.hash, run: async () => { if (!undos.includes(u)) return; undos.splice(undos.indexOf(u), 1); u.note?.remove(); try { const said = await undo(); toast(typeof said === "string" ? said : "撤销好了", "ok"); } catch (err) { toast(`撤销不了：${err.message}`, "err"); } } };
   u.note = toast(text, "ok", { label: "撤销", act: "undo", run: u.run });
   undos.push(u);
   if (undos.length > 30) undos.shift();
 }
-/** the last thing said with done(). → was there one */
-export const undoLast = () => { const u = undos.at(-1); u?.run(); return Boolean(u); };
+/** the last thing said with done() on this page. → was there one */
+export const undoLast = () => { const u = undos.findLast(x => x.page === location.hash); u?.run(); return Boolean(u); };
+// (the skeleton editor and windows have an undo of their own)
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !e.defaultPrevented && !e.isComposing && !typing(e) && !document.querySelector(".rig-editor, .modal-mask") && undoLast()) e.preventDefault(); });
 
 export function ask(title, lines, buttons) {
   return new Promise(resolve => {
@@ -36,6 +46,17 @@ export function ask(title, lines, buttons) {
     const m = modal(title, { onClose: () => resolve(v) });
     m.body.append(h("div", { class: "stack-sm" }, lines.map(l => h("div", {}, l)), h("div", { class: "modal-foot" }, h("span", { class: "grow" }), buttons.map(b => h("button", { class: `btn ${b.cls || ""}`, "data-act": b.act || null, onclick: () => { v = b.value; m.close(); } }, b.label)))));
     m.body.querySelector(".btn.danger, .btn.primary")?.focus();
+  });
+}
+
+/** a question for a name → the text, null = he changed his mind */
+export function askName(title, value = "") {
+  return new Promise(resolve => {
+    let v = null;
+    const m = modal(title, { onClose: () => resolve(v) }), inp = h("input", { class: "inp", value, maxlength: "120", "data-field": "ask-name" }), go = () => { v = inp.value.trim() || null; m.close(); };
+    inp.addEventListener("keydown", e => { if (e.isComposing) return; if (e.key === "Enter") { e.preventDefault(); go(); } else if (e.key === "Escape") { e.preventDefault(); m.close(); } });
+    m.body.append(h("div", { class: "stack-sm" }, inp, h("div", { class: "modal-foot" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => m.close() }, "取消"), h("button", { class: "btn primary", "data-act": "ask-name-go", onclick: go }, "好"))));
+    inp.focus(); inp.select();
   });
 }
 
@@ -74,9 +95,9 @@ export function openMenu(x, y, lines) {
 const typing = e => Boolean(e.target?.closest?.("input:not([type=checkbox]), textarea, select, [contenteditable]"));
 
 export function createThings(o) {
-  const { grid } = o, cards = new Map(), chosen = new Set();
-  let list = [], mode = false, last = null, at = null, naming = null;
-  grid.classList.add("things");
+  const { grid } = o, cards = new Map(), chosen = new Set(), own = Boolean(o.make);
+  let list = [], mode = false, last = null, at = null, naming = null, dragged = false;
+  grid.classList.add("things"); if (own) grid.classList.add("things-own"); if (o.line === "x") grid.classList.add("things-x");
 
   const item = id => list.find(a => o.key(a) === id), picked = () => list.filter(a => chosen.has(o.key(a)));
   /** what a command is about: the picked ones when this is one of them, else only this one */
@@ -84,43 +105,45 @@ export function createThings(o) {
 
   function sync() {
     grid.classList.toggle("is-choosing", mode || chosen.size > 0);
-    for (const [id, c] of cards) { const on = chosen.has(id); c.classList.toggle("on", on); c.setAttribute("aria-selected", String(on)); c.tabIndex = id === (at && cards.has(at) ? at : o.key(list[0] || {})) ? 0 : -1; }
+    for (const [id, c] of cards) { const on = chosen.has(id); if (!own) c.classList.toggle("on", on); c.setAttribute("aria-selected", String(on)); c.tabIndex = id === (at && cards.has(at) ? at : o.key(list[0] || {})) ? 0 : -1; }
     o.picked?.(picked());
   }
-  const focus = id => { if (!cards.has(id)) return; at = id; for (const [k, c] of cards) c.tabIndex = k === id ? 0 : -1; cards.get(id).focus({ preventScroll: true }); cards.get(id).scrollIntoView({ block: "nearest" }); };
-  const toggle = id => { chosen.has(id) ? chosen.delete(id) : chosen.add(id); last = id; sync(); };
+  const focus = (id, scroll = true) => { if (!cards.has(id)) return; at = id; for (const [k, c] of cards) c.tabIndex = k === id ? 0 : -1; cards.get(id).focus({ preventScroll: true }); if (scroll) cards.get(id).scrollIntoView({ block: "nearest" }); };
+  const toggle = id => { if (o.single) return; chosen.has(id) ? chosen.delete(id) : chosen.add(id); last = id; sync(); };
   function upTo(id, keep) {
+    if (o.single) return;
     const ids = list.map(o.key), a = Math.max(0, ids.indexOf(last ?? at ?? ids[0])), b = ids.indexOf(id);
     if (!keep) chosen.clear();
     for (const k of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) chosen.add(k);
     sync();
   }
 
+  const can = (what, l) => Boolean(o[what]) && l.length > 0 && o.can?.(what, l) !== false;
   function lines(id) {
     const l = about(id), one = l.length === 1, n = one ? "" : ` ${l.length} 个`, more = o.more?.(l) || [];
     return [
-      one && o.open ? { label: "打开", icon: "external", key: "Enter", act: "open", run: () => o.open(l[0]) } : null,
-      one && o.rename ? { label: "改名", icon: "edit", key: "F2", act: "rename", run: () => rename(o.key(l[0])) } : null,
-      o.copy ? { label: `复制一份${n}`, icon: "copy", key: "Ctrl+D", act: "copy", run: () => o.copy(l) } : null,
+      one && o.open && !own ? { label: "打开", icon: "external", key: "Enter", act: "open", run: () => o.open(l[0]) } : null,
+      one && can("rename", l) ? { label: "改名", icon: "edit", key: "F2", act: "rename", run: () => rename(o.key(l[0])) } : null,
+      can("copy", l) ? { label: `${o.copyLabel || "复制一份"}${n}`, icon: "copy", key: "Ctrl+D", act: "copy", run: () => o.copy(l) } : null,
       null, ...more, null,
-      o.remove ? { label: `删除${n}`, icon: "trash", key: "Delete", act: "remove", danger: true, run: () => o.remove(l) } : null
+      can("remove", l) ? { label: `删除${n}`, icon: "trash", key: "Delete", act: "remove", danger: true, run: () => o.remove(l) } : null
     ];
   }
 
   function rename(id) {
     const a = item(id), c = cards.get(id), el = c?.querySelector(".name");
-    if (!a || !el || !o.rename || naming) return;
-    const was = o.name(a), inp = h("input", { class: "inp name-edit", value: was, "aria-label": "新名字", maxlength: "120" });
+    if (!a || !el || !can("rename", [a]) || naming) return;
+    const was = (o.edit || o.name)(a), inp = h("input", { class: "inp name-edit", value: was, "aria-label": "新名字", maxlength: "120" });
     const end = async save => {
       if (naming !== inp) return;
       const next = inp.value.trim();
       naming = null;
       inp.replaceWith(el);
-      const back = document.activeElement === document.body || grid.contains(document.activeElement);
-      if (back) focus(id);
-      if (!save || !next || next === was) return;
+      if (!o.quiet && (document.activeElement === document.body || grid.contains(document.activeElement))) focus(id);
+      if (!save || (!next && !o.mayEmpty) || next === was) return;
+      const text = el.textContent;
       el.textContent = next;
-      try { await o.rename(a, next); } catch (err) { el.textContent = was; toast(`没改成：${err.message}`, "err"); }
+      try { if ((await o.rename(a, next)) === false) el.textContent = text; } catch (err) { el.textContent = text; toast(`没改成：${err.message}`, "err"); }
     };
     naming = inp;
     el.replaceWith(inp);
@@ -130,23 +153,74 @@ export function createThings(o) {
     for (const t of ["click", "dblclick", "pointerdown"]) inp.addEventListener(t, e => e.stopPropagation());
   }
 
+  const dotsFor = a => h("button", { type: "button", class: "thing-dots", tabindex: "-1", title: "更多操作（右键也行）", "aria-label": `「${o.name(a)}」的更多操作`, "data-act": "dots" }, h("i"), h("i"), h("i"));
+  function ownCard(a) {
+    const id = o.key(a), c = o.make(a), name = c.querySelector(".name"), hole = c.querySelector(".dots"), dots = hole ? dotsFor(a) : null;
+    c.classList.add("thing-own"); c.dataset.id = id; c.setAttribute("role", "option"); c.tabIndex = -1;
+    if (dots) hole.append(dots);
+    c.addEventListener("click", e => {
+      if (dragged || e.target.closest(".name-edit")) return;
+      if (dots && e.target.closest('[data-act="dots"]')) { const r = dots.getBoundingClientRect(); focus(id, false); openMenu(r.left, r.bottom + 4, lines(id)); return; }
+      if (e.target.closest("button, input, select, textarea, a")) return;
+      if (!o.single && e.shiftKey) { upTo(id, e.ctrlKey || e.metaKey); focus(id, false); return; }
+      if (!o.single && (e.ctrlKey || e.metaKey)) { if (!chosen.size && at && at !== id && cards.has(at)) chosen.add(at); toggle(id); focus(id, false); return; }
+      if (chosen.size) { chosen.clear(); sync(); }
+      if (o.quiet) document.activeElement?.blur?.(); else focus(id, false);
+      last = at = id;
+      if (o.still && e.target.closest(".name") && can("rename", [a])) return;
+      o.open?.(a);
+    });
+    name?.addEventListener("dblclick", e => { e.preventDefault(); rename(id); });
+    c.addEventListener("contextmenu", e => { if (e.target.closest("input, textarea, select")) return; e.preventDefault(); if (!chosen.has(id) && chosen.size) { chosen.clear(); sync(); } focus(id, false); openMenu(e.clientX, e.clientY, lines(id)); });
+    c.addEventListener("focus", () => { at = id; });
+    c.addEventListener("mousedown", e => { if (e.shiftKey) e.preventDefault(); });
+    if (o.sort) c.addEventListener("pointerdown", e => drag(e, id, c));
+    return c;
+  }
+  /** picked up and put down somewhere else in the list */
+  function drag(e, id, c) {
+    if (e.button !== 0 || e.ctrlKey || e.shiftKey || e.target.closest("button:not(.thing-own), input, select, textarea")) return;
+    const x0 = e.clientX, y0 = e.clientY, x = o.line === "x";
+    let to = null, on = false;
+    const clean = () => { for (const k of cards.values()) k.classList.remove("drop-before", "drop-after", "dragging"); };
+    const move = ev => {
+      if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+      if (!on) { on = true; c.setPointerCapture(e.pointerId); }
+      ev.preventDefault(); clean(); c.classList.add("dragging"); to = null;
+      for (const [k, el] of cards) { const r = el.getBoundingClientRect(), p = x ? ev.clientX : ev.clientY, a = x ? r.left : r.top, b = x ? r.right : r.bottom; if (p >= a && p <= b + 4) { const after = p > (a + b) / 2; if (k !== id) el.classList.add(after ? "drop-after" : "drop-before"); to = [k, after]; break; } }
+    };
+    const end = ev => {
+      for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) window.removeEventListener(t, f);
+      clean();
+      if (!on) return;
+      // (the click that comes after it)
+      dragged = true; setTimeout(() => { dragged = false; }, 0);
+      if (ev.type === "pointercancel" || !to || to[0] === id) return;
+      const was = list.map(o.key), ids = was.filter(k => k !== id);
+      ids.splice(ids.indexOf(to[0]) + (to[1] ? 1 : 0), 0, id);
+      if (ids.join("\n") !== was.join("\n")) o.sort(ids);
+    };
+    for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) window.addEventListener(t, f);
+  }
+
   function cardOf(a) {
+    if (own) return ownCard(a);
     const id = o.key(a), [top, below] = o.card(a);
     const name = h("div", { class: "name", title: `${o.name(a)}${o.rename ? "\n双击改名" : ""}` }, o.name(a));
-    const dots = h("button", { type: "button", class: "thing-dots", tabindex: "-1", title: "更多操作（右键也行）", "aria-label": `「${o.name(a)}」的更多操作`, "data-act": "dots" }, h("i"), h("i"), h("i"));
+    const dots = dotsFor(a);
     const c = h("div", { class: "thumb thing", "data-id": id, role: "option", tabindex: "-1" },
       h("button", { type: "button", class: "pick-mark", tabindex: "-1", title: "选中（也可以按住 Ctrl 点）", "aria-label": `选中「${o.name(a)}」`, "data-act": "mark" }, icon("check", 13)), dots, top, name, below);
     c.addEventListener("click", e => {
-      if (e.target.closest('[data-act="mark"]')) { e.shiftKey ? upTo(id, true) : toggle(id); focus(id); return; }
-      if (e.target.closest('[data-act="dots"]')) { const r = dots.getBoundingClientRect(); focus(id); openMenu(r.left, r.bottom + 4, lines(id)); return; }
-      if (e.shiftKey) { upTo(id, e.ctrlKey || e.metaKey); focus(id); return; }
-      if (e.ctrlKey || e.metaKey || mode || chosen.size) { toggle(id); focus(id); return; }
+      if (e.target.closest('[data-act="mark"]')) { e.shiftKey ? upTo(id, true) : toggle(id); focus(id, false); return; }
+      if (e.target.closest('[data-act="dots"]')) { const r = dots.getBoundingClientRect(); focus(id, false); openMenu(r.left, r.bottom + 4, lines(id)); return; }
+      if (e.shiftKey) { upTo(id, e.ctrlKey || e.metaKey); focus(id, false); return; }
+      if (e.ctrlKey || e.metaKey || mode || chosen.size) { toggle(id); focus(id, false); return; }
       // the name: one click only goes there (two change it), the picture opens it
-      if (o.rename && e.target.closest(".name")) { focus(id); last = id; return; }
+      if (o.rename && e.target.closest(".name")) { focus(id, false); last = id; return; }
       o.open?.(a);
     });
     name.addEventListener("dblclick", e => { e.preventDefault(); if (!mode && !chosen.size) rename(id); });
-    c.addEventListener("contextmenu", e => { if (e.target.closest("input")) return; e.preventDefault(); if (!chosen.has(id)) { chosen.clear(); sync(); } focus(id); openMenu(e.clientX, e.clientY, lines(id)); });
+    c.addEventListener("contextmenu", e => { if (e.target.closest("input")) return; e.preventDefault(); if (!chosen.has(id)) { chosen.clear(); sync(); } focus(id, false); openMenu(e.clientX, e.clientY, lines(id)); });
     c.addEventListener("focus", () => { at = id; });
     // (Shift + click would mark the text between)
     c.addEventListener("mousedown", e => { if (e.shiftKey) e.preventDefault(); });
@@ -154,29 +228,29 @@ export function createThings(o) {
   }
 
   function step(dx, dy) {
-    const ids = list.map(o.key), i = Math.max(0, ids.indexOf(at)), cols = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+    const ids = list.map(o.key), i = Math.max(0, ids.indexOf(at)), cols = own ? 1 : Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
     return ids[Math.max(0, Math.min(ids.length - 1, i + dx + dy * cols))];
   }
   function onKey(e) {
-    if (menu || naming || e.isComposing || typing(e) || document.querySelector(".modal-mask") || !grid.isConnected) return;
+    if (menu || naming || e.isComposing || typing(e) || !grid.isConnected || [...document.querySelectorAll(".modal-mask")].some(m => !m.contains(grid))) return;
     const ctrl = e.ctrlKey || e.metaKey, k = e.key, inGrid = grid.contains(document.activeElement), id = inGrid ? at : null, l = chosen.size ? picked() : id ? [item(id)].filter(Boolean) : [];
-    const go = f => { e.preventDefault(); f(); };
-    if (ctrl && k.toLowerCase() === "a") return go(() => { for (const a of list) chosen.add(o.key(a)); sync(); });
-    if (ctrl && !e.shiftKey && k.toLowerCase() === "z") { if (undoLast()) e.preventDefault(); return; }
+    const go = f => { e.preventDefault(); if (o.local) e.stopPropagation(); f(); };
+    if (ctrl && !o.single && k.toLowerCase() === "a") return go(() => { for (const a of list) chosen.add(o.key(a)); sync(); });
     // (the browser's own Ctrl+D makes a bookmark)
-    if (ctrl && k.toLowerCase() === "d") return go(() => { if (l.length && o.copy && !e.repeat) o.copy(l); });
+    if (ctrl && k.toLowerCase() === "d") return go(() => { if (can("copy", l) && !e.repeat) o.copy(l); });
     if (ctrl || e.altKey) return;
     if (k === "Escape" && (chosen.size || mode)) return go(() => { chosen.clear(); setMode(false); });
-    if (k === "Delete" && l.length && o.remove) return go(() => { if (!e.repeat) o.remove(l); });
+    if (k === "Delete" && can("remove", l)) return go(() => { if (!e.repeat) o.remove(l); });
     if (k === "F2" && l.length === 1) return go(() => rename(o.key(l[0])));
-    if (!inGrid || document.activeElement.closest("button")) return;
+    if (!inGrid || document.activeElement.closest("button:not(.thing-own)")) return;
     if ((k === "ContextMenu" || (k === "F10" && e.shiftKey)) && id) return go(() => { const r = cards.get(id).getBoundingClientRect(); openMenu(r.left + 20, r.top + 40, lines(id)); });
     if (k === "Enter" && id) return go(() => o.open?.(item(id)));
-    if (k === " " && id) return go(() => toggle(id));
+    if (k === " " && id && !o.single) return go(() => toggle(id));
     const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
-    if (mv) go(() => { const to = step(...mv); if (e.shiftKey) { last ??= at; upTo(to, false); } else last = null; focus(to); });
+    if (mv && !(o.line === "x" && mv[1]) && !(o.line === "y" && mv[0])) go(() => { const to = step(...mv); if (e.shiftKey) { last ??= at; upTo(to, false); } else last = null; focus(to); });
   }
-  document.addEventListener("keydown", onKey);
+  const keys = o.local ? grid : document;
+  keys.addEventListener("keydown", onKey);
 
   function setMode(on) { mode = on; o.mode?.(on); sync(); }
   function show(items) {
@@ -193,9 +267,9 @@ export function createThings(o) {
   grid.addEventListener("click", e => { if (e.target === grid && chosen.size) { chosen.clear(); sync(); } });
 
   return {
-    show, items: () => list, picked, rename, focus,
+    show, items: () => list, picked, rename, focus, copy: l => o.copy(l), remove: l => o.remove(l),
     pick: ids => { chosen.clear(); for (const id of ids) if (item(id)) chosen.add(id); last = ids.at(-1) ?? null; sync(); },
     all: () => { for (const a of list) chosen.add(o.key(a)); sync(); }, none: () => { chosen.clear(); sync(); }, mode: setMode, choosing: () => mode,
-    destroy: () => { document.removeEventListener("keydown", onKey); closeMenu(); }
+    destroy: () => { keys.removeEventListener("keydown", onKey); closeMenu(); }
   };
 }

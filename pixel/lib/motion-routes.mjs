@@ -4,7 +4,8 @@
  *   GET    /api/motions?body=human[&full=1]   { ok, items: [{ key, body, name, kind, about, needs, frames, fps, loop, hit, at? }] }   full: with `motion`
  *   GET    /api/motions/<key>[?body=]         { ok, key, motion }; gone → 404 { gone: true }
  *   POST   /api/motions        { motion }     → { ok, key, motion, problems }   saved as his own, never over another one
- *   DELETE /api/motions/<key>                 only his own; actions that use it keep the frames they were saved with
+ *   PATCH  /api/motions/<key>  { name }       → { ok, before }    only his own; the key stays, so the actions that use it go on
+ *   DELETE /api/motions/<key>                 → { ok, bin }       only his own, into the bin; actions that use it keep the frames they were saved with
  *   GET    /api/motions/ai[?rigId=]           { ok, ready, channel, model, label, why, configUrl, off?, busy? }
  *   POST   /api/motions/ai     { rigId, action, kind, text, from?, before? } → { ok, motion, problems, model, rounds, seconds }
  * key: "preset:<id>" = presets/motions/<body>/<id>.json (in the repository), "mine:<id>" = data/motions/<id>.json. In rig.json: anims.<action>.template.
@@ -20,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import * as M from "../shared/motion.js";
 import * as R from "../shared/rig.js";
 import { kindOf, isKind } from "../shared/bodies.js";
+import { boxUp, patient } from "./boxes.mjs";
 
 const PRESETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "presets", "motions");
 const KEY = /^(preset|mine):([a-z0-9_]{1,60})$/, KINDS = ["move", "attack", "idle", "death", "other"], ASSET_ID = /^[a-z0-9_-]{4,64}$/i;
@@ -94,6 +96,16 @@ export function saveMotion(dataDir, src) {
     return { key: `mine:${id}`, motion: load(file) || out, problems };
   }
   throw fail(409, "同名的动作太多了，换个名字");
+}
+
+/** out of the bin (things.mjs): under its old key, so that the actions that were made with it find it again */
+export function restoreMotion(ctx, box) {
+  const file = String(box.info.file || ""), to = path.join(mineDir(ctx.DATA_DIR), file);
+  if (!/^[a-z0-9_]{1,60}\.json$/.test(file)) throw fail(422, "回收站里的这一条坏了");
+  if (fs.existsSync(to)) { const r = saveMotion(ctx.DATA_DIR, JSON.parse(fs.readFileSync(path.join(box.dir, file), "utf8"))); return { type: "motion", id: null, name: r.motion.name, motion: r.key, text: `动作「${r.motion.name}」回来了` }; }
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  patient(() => fs.copyFileSync(path.join(box.dir, file), to)); cache.delete(to);
+  return { type: "motion", id: null, name: box.name, motion: `mine:${file.slice(0, -5)}`, text: `动作「${box.name}」回来了` };
 }
 
 // ─── what the AI is told about the figure ──────────────────────────────────────
@@ -321,14 +333,25 @@ export async function handleMotionApi(req, res, url, ctx) {
       return true;
     }
     const key = (() => { try { return decodeURIComponent(p.slice("/api/motions/".length)); } catch { return ""; } })();
+    if (p.startsWith("/api/motions/") && m === "PATCH") {
+      const file = path.join(mineDir(ctx.DATA_DIR), `${key.slice(5)}.json`), name = String((await ctx.readJsonBody(req, MAX_SCRIPT))?.name || "").trim().slice(0, 40);
+      if (!isMotionKey(key) || !key.startsWith("mine:")) throw fail(403, "自带的动作不能改名。复制一份就能改");
+      if (!name) throw fail(400, "名字不能是空的");
+      if (!fs.existsSync(file)) throw fail(404, "这个动作已经没有了", { gone: true });
+      const src = JSON.parse(fs.readFileSync(file, "utf8")), tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ ...src, name }, null, 2), "utf8"); patient(() => fs.renameSync(tmp, file)); cache.delete(file);
+      sendJson(res, 200, { ok: true, before: src.name || "" });
+      return true;
+    }
     if (p.startsWith("/api/motions/") && (m === "GET" || m === "DELETE")) {
       if (!isMotionKey(key)) throw fail(400, "动作的名字不对");
       if (m === "DELETE") {
         if (!key.startsWith("mine:")) throw fail(403, "自带的动作不能删");
         const file = path.join(mineDir(ctx.DATA_DIR), `${key.slice(5)}.json`);
         if (!fs.existsSync(file)) throw fail(404, "这个动作已经没有了", { gone: true });
-        fs.rmSync(file); cache.delete(file);
-        sendJson(res, 200, { ok: true });
+        const name = path.basename(file), bin = boxUp(ctx, "motions", { name: readMotion(ctx.DATA_DIR, key)?.name || key.slice(5), file: name }, box => patient(() => fs.copyFileSync(file, path.join(box, name))));
+        patient(() => fs.rmSync(file)); cache.delete(file);
+        sendJson(res, 200, { ok: true, bin });
         return true;
       }
       const body = q.get("body"), motion = readMotion(ctx.DATA_DIR, key, isKind(body) ? body : null);

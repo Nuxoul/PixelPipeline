@@ -4,7 +4,7 @@ import { icon } from "./icons.js";
 import { ask, createThings } from "./things.js";
 import { kindName } from "./asset-acts.js";
 
-const TYPE = { asset: "素材", rig: "骨骼", effect: "特效", folder: "特效文件夹" };
+const TYPE = { asset: "素材", rig: "骨骼", action: "动作", version: "旧版本", raw: "AI 原图", motion: "我的动作", effect: "特效", folder: "特效文件夹" };
 const when = t => { const d = new Date(t), p = n => String(n).padStart(2, "0"); return `${d.toDateString() === new Date().toDateString() ? "今天" : `${d.getMonth() + 1} 月 ${d.getDate()} 日`} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const post = (name, body) => api(`/api/things/${name}`, { method: "POST", body });
 
@@ -31,10 +31,10 @@ export async function renderBin(el, presets) {
 
   const T = createThings({
     grid, key: t => t.key, name: t => (t.type === "rig" ? `${t.name}的骨骼` : t.name),
-    card: t => [h("div", { class: "pic checker" }, t.picture ? h("img", { src: t.picture, class: "px", loading: "lazy" }) : h("div", { class: "bin-none" }, icon(t.type === "folder" ? "folder" : t.type === "effect" ? "bolt" : "bone", 34))),
+    card: t => [h("div", { class: "pic checker" }, t.picture ? h("img", { src: t.picture, class: "px", loading: "lazy" }) : h("div", { class: "bin-none" }, icon({ folder: "folder", effect: "bolt", raw: "image", version: "image" }[t.type] || "bone", 34))),
       h("div", { class: "thumb-meta" }, h("span", { class: `tag ${t.type === "asset" ? "" : "blue"}` }, t.type === "asset" && t.kind ? kindName(presets, t.kind) : TYPE[t.type]), h("span", { class: "muted xs" }, when(t.at)))],
     more: l => [{ label: l.length > 1 ? `拿回来 ${l.length} 个` : "拿回来", icon: "undo", act: "bin-back", run: () => back(l) }, null, { label: l.length > 1 ? `彻底删掉 ${l.length} 个…` : "彻底删掉…", icon: "trash", danger: true, act: "bin-away", run: () => away(l) }],
-    empty: () => h("div", { class: "empty-state", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, icon("trash", 20)), h("div", { class: "empty-state-title" }, type === "all" ? "回收站是空的" : `没有删掉的${TYPE[type]}`), h("div", { class: "empty-state-desc" }, "删掉的素材、骨骼、特效都会先放在这里。")),
+    empty: () => h("div", { class: "empty-state", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, icon("trash", 20)), h("div", { class: "empty-state-title" }, type === "all" ? "回收站是空的" : `没有删掉的${TYPE[type]}`), h("div", { class: "empty-state-desc" }, "删掉的素材、骨骼、动作、特效都会先放在这里。")),
     picked: l => {
       bar.classList.toggle("hidden", !l.length); el.classList.toggle("has-picked", l.length > 0);
       bar.replaceChildren(h("span", { class: "pick-count" }, `已选 ${l.length} 个`), h("button", { class: "btn sm", onclick: () => T.all() }, "全选"), h("button", { class: "btn sm ghost", onclick: () => T.none() }, "取消"), h("span", { class: "grow" }), h("button", { class: "btn sm ghost danger", "data-act": "bar-away", onclick: () => away(l) }, "彻底删掉…"), h("button", { class: "btn sm primary", "data-act": "bar-back", onclick: () => back(l) }, icon("undo", 13), "拿回来"));

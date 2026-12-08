@@ -6,12 +6,16 @@
  *   POST remove  { ids }                   { gone: [{ key, id, name }], failed, held: [names of characters that hold it] }   into the bin
  *   POST edit    { list: [{ id, name?, tags?, kind?, pivot? }] }   { assets, before: the same list as it was (send it back = undone), failed }
  *   POST add     { png, raw?, name, kind, pivot?, tags?, params?, palette? }   { asset }      raw: the big picture it was made from
- *   GET  bin                               { items: [{ key, type: "asset" | "rig" | "effect" | "folder", name, kind, at, was, picture }], vfx: is the VFX workbench there }
+ *   GET  bin                               { items: [{ key, type: "asset" | "rig" | "action" | "version" | "raw" | "motion" | "effect" | "folder", name, kind, at, was, picture }], vfx: is the VFX workbench there }
  *   GET  bin-picture?key=                  the picture of a deleted asset
  *   POST restore { keys }                  { back: [{ key, type, id, name, text }], failed: [{ key, error, exists? }] }   replace: true = a skeleton made since goes into the bin
  *   POST empty   { keys, sure: true }      { gone: how many, failed }                for good
+ *   POST version { id, do: "note" | "remove" | "asset", v, note? }   { asset, key?, before? }                       (versions.mjs)
+ *   GET  raws?q=&from=&n=                  { total, items: [{ file, url, at, name, meta }] }   every picture an AI drew
+ *   POST raw     { file, do: "name" | "remove", name? }   { key, used } | { before }
  * failed: [{ id | key, name, error }]: one that can't doesn't stop the others.
- * The bin is what was there before: data/trash (pages), data/mcp/trash (an AI), data/trash/rigs (skeletons, rig-clear.mjs), projects/.mcp-trash of the VFX workbench (pp-files.mjs).
+ * The bin is what was there before: data/trash (pages), data/mcp/trash (an AI), data/trash/rigs (skeletons, rig-clear.mjs), projects/.mcp-trash of the VFX workbench (pp-files.mjs),
+ * and boxes for small things: data/trash/actions, versions, raws, motions (boxes.mjs).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +23,10 @@ import { busyWith } from "./busy.mjs";
 import { noteChange } from "./changes.mjs";
 import { restoreRig } from "./rig-clear.mjs";
 import { trashOf, GET as REST } from "./mcp-rest.mjs";
+import { boxes, openBox, dropBox } from "./boxes.mjs";
+import { restoreAction } from "./action-routes.mjs";
+import { restoreMotion } from "./motion-routes.mjs";
+import { versionDo, restoreVersion, rawList, rawName, rawRemove, restoreRaw } from "./versions.mjs";
 
 const fail = (status, message, more) => Object.assign(new Error(message), { status, more });
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
@@ -79,10 +87,17 @@ async function vfx(ctx, name, body) {
 async function effectsIn(ctx) {
   try { return (await vfx(ctx, "trash?all=1")).items.map(t => ({ key: `fx:${t.id}`, type: t.folder ? "folder" : "effect", id: null, name: t.name, kind: "", at: +t.id, was: t.was, picture: null })); } catch { return null; }
 }
-const here = ctx => [...assetsIn(ctx), ...rigsIn(ctx)];
+const OUT = { actions: restoreAction, versions: restoreVersion, raws: restoreRaw, motions: restoreMotion };
+const boxesIn = ctx => boxes(ctx).map(b => {
+  const a = b.info.id ? ctx.store.readAsset(b.info.id) : null, pic = b.info.picture ? `/api/things/bin-picture?key=${encodeURIComponent(b.key)}` : a ? `/data/library/${a.id}/${(a.versions.find(v => v.v === a.current) || a.versions.at(-1))?.file}` : null;
+  return { key: b.key, type: b.type.slice(0, -1), id: b.info.id || null, name: b.type === "actions" ? `${a?.name || b.info.of}：${b.name}` : b.name, kind: "", at: b.at, dir: b.dir, picture: pic };
+});
+const here = ctx => [...assetsIn(ctx), ...rigsIn(ctx), ...boxesIn(ctx)];
 
 async function restoreOne(ctx, key, { replace }) {
   if (key.startsWith("fx:")) { const r = await vfx(ctx, "restore", { id: key.slice(3), free: true }).catch(err => { throw err.status ? err : fail(503, "特效工作台没开，拿不回来"); }); return { type: "effect", id: null, name: r.name, text: r.text }; }
+  const box = openBox(ctx, key);
+  if (box) { const r = await OUT[box.type](ctx, box); dropBox(box); return r; }
   const t = here(ctx).find(x => x.key === key);
   if (!t) throw fail(404, "它已经不在回收站里了");
   if (t.type === "rig") {
@@ -106,12 +121,15 @@ export async function handleThingsApi(req, res, url, ctx) {
   if (what === "GET list") { yes({ assets: store.listAssets(url.searchParams.get("q") || "").map(a => ({ ...a, skeleton: fs.existsSync(path.join(store.assetDir(a.id), "char", "rig", "rig.json")), moves: movesOf(store, a) })) }); return true; }
   if (what === "GET bin") { const fx = await effectsIn(ctx); yes({ items: [...here(ctx), ...(fx || [])].map(({ dir, ...t }) => t).sort((a, b) => b.at - a.at), vfx: Boolean(fx) }); return true; }
   if (what === "GET bin-picture") {
+    const box = openBox(ctx, url.searchParams.get("key")), pic = box?.info.picture && path.join(box.dir, path.basename(String(box.info.picture)));
+    if (pic && fs.existsSync(pic)) { const type = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" }[path.extname(pic).toLowerCase()]; if (type) { const buf = fs.readFileSync(pic); res.writeHead(200, { "Content-Type": type, "Content-Length": buf.length, "Cache-Control": "no-store" }); res.end(buf); return true; } }
     const t = assetsIn(ctx).find(x => x.key === url.searchParams.get("key")), a = t && readJson(path.join(t.dir, "asset.json"), null), v = a && (a.versions?.find(x => x.v === a.current) || a.versions?.at(-1)), file = v && path.join(t.dir, path.basename(String(v.file)));
     if (!file || !/\.png$/i.test(file) || !fs.existsSync(file)) { sendJson(res, 404, { ok: false, error: "没有图" }); return true; }
     const buf = fs.readFileSync(file);
     res.writeHead(200, { "Content-Type": "image/png", "Content-Length": buf.length, "Cache-Control": "no-store" }); res.end(buf);
     return true;
   }
+  if (what === "GET raws") { const q = url.searchParams; yes(rawList(ctx, { q: q.get("q") || "", from: Math.max(0, parseInt(q.get("from"), 10) || 0), n: Math.min(200, Math.max(1, parseInt(q.get("n"), 10) || 60)) })); return true; }
   if ((req.method || "GET") !== "POST") return false;
   const b = (await readJsonBody(req)) || {}, client = String(req.headers["x-pp-client"] || "").slice(0, 40) || null, tell = (id, name, text, more) => noteChange({ by: "page", client, id, name, what: "asset", text, ...more });
   const each = async (list, f) => { const ok = [], failed = []; for (const x of list) try { ok.push(await f(x)); } catch (err) { if (!err.status) console.error(err); failed.push({ ...(typeof x === "string" ? (x.includes(":") ? { key: x } : { id: x, name: store.readAsset(x)?.name || "" }) : { id: x.id, name: store.readAsset(x.id)?.name || "" }), error: err.message, ...(err.exists ? { exists: true } : {}) }); } return { ok, failed }; };
@@ -144,9 +162,17 @@ export async function handleThingsApi(req, res, url, ctx) {
     const png = pngFromDataUrl(b.png), raw = b.raw ? store.saveRaw(pngFromDataUrl(b.raw).buf, "png") : null, a = store.createAsset({ ...b, source: null, prompt: "", finalPrompt: "" }, png.buf, raw, { w: png.w, h: png.h });
     tell(a.id, a.name, `加了「${a.name}」`);
     yes({ asset: a });
+  } else if (what === "POST version") {
+    const r = versionDo(ctx, String(b.id || ""), b);
+    tell(r.asset.id, r.asset.name, b.do === "asset" ? `加了「${r.asset.name}」` : `改了「${r.asset.name}」`);
+    yes(r);
+  } else if (what === "POST raw") {
+    if (!["name", "remove"].includes(b.do)) throw fail(400, "不知道要做什么");
+    yes(b.do === "name" ? rawName(ctx, b.file, b.name) : rawRemove(ctx, b.file));
   } else if (what === "POST restore") {
-    const r = await each(idsOf(b.keys, "keys"), async key => ({ key, ...await restoreOne(ctx, key, b) }));
-    for (const t of r.ok) if (t.id) tell(t.id, t.name, t.text, t.type === "rig" ? { what: "restore", rev: t.rev } : {});
+    // (what went last comes back first: then everything finds its old place)
+    const num = k => +(/(\d{10,})$/.exec(k)?.[1] || 0), r = await each(idsOf(b.keys, "keys").sort((p, q) => num(q) - num(p)), async key => ({ key, ...await restoreOne(ctx, key, b) }));
+    for (const t of r.ok) if (t.id) tell(t.id, t.name, t.text, t.type === "rig" ? { what: "restore", rev: t.rev } : t.type === "action" ? { what: "actions", list: true, rev: t.rev } : {});
     yes({ back: r.ok, failed: r.failed });
   } else if (what === "POST empty") {
     if (b.sure !== true) throw fail(400, "彻底删掉要先问过他（sure）");

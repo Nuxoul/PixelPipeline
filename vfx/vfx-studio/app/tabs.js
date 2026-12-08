@@ -89,10 +89,7 @@ export class TabManager {
     const idx = this.tabs.findIndex(t => t.path === relPath);
     if (idx < 0) return true;
     const tab = this.tabs[idx];
-    if (tab.dirty && !force) {
-      const ok = window.confirm(`「${tab.store.file.name}」有未保存的修改，确定关闭标签页吗？`);
-      if (!ok) return false;
-    }
+    if (tab.dirty && !force) return false; // PixelPipeline: who closes a tab saves it first (main.js), nobody is asked
     this.tabs.splice(idx, 1);
     if (this.activePath === relPath) {
       const next = this.tabs[idx] || this.tabs[idx - 1] || null;

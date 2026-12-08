@@ -113,6 +113,7 @@ function loadStyles() {
   return [...withUrls(team, "team"), ...withUrls(store.readLocalStyles(), "mine")];
 }
 
+const KEPT_REFS = path.join(store.paths.trash, "style-refs");
 function saveStyles(scope, list) {
   const here = styleRefDir(scope), there = styleRefDir(scope === "team" ? "mine" : "team");
   // a reference picture uploaded while the style pointed at the other place (or a style moved between 我的 / 团队) → copy it over
@@ -120,9 +121,11 @@ function saveStyles(scope, list) {
     ...st,
     refs: st.refs.filter(f => {
       if (fs.existsSync(path.join(here, f))) return true;
-      if (!fs.existsSync(path.join(there, f))) return false;
+      // (kept: pictures of styles he deleted, so that 撤销 finds them)
+      const from = [there, KEPT_REFS].map(d => path.join(d, f)).find(x => fs.existsSync(x));
+      if (!from) return false;
       fs.mkdirSync(here, { recursive: true });
-      fs.copyFileSync(path.join(there, f), path.join(here, f));
+      fs.copyFileSync(from, path.join(here, f));
       return true;
     })
   }));
@@ -133,7 +136,7 @@ function saveStyles(scope, list) {
     fs.writeFileSync(TEAM_STYLES, JSON.stringify(doc, null, 2) + "\n", "utf8");
     // pictures no team style uses any more (deleted / moved to 我的) would only sit in git: remove them (only names this program makes)
     const used = new Set(clean.flatMap(st => st.refs));
-    for (const f of fs.existsSync(here) ? fs.readdirSync(here) : []) if (/^s\d{8}_[0-9a-f]{8}\.png$/.test(f) && !used.has(f)) fs.rmSync(path.join(here, f), { force: true });
+    for (const f of fs.existsSync(here) ? fs.readdirSync(here) : []) if (/^s\d{8}_[0-9a-f]{8}\.png$/.test(f) && !used.has(f)) { fs.mkdirSync(KEPT_REFS, { recursive: true }); fs.copyFileSync(path.join(here, f), path.join(KEPT_REFS, f)); fs.rmSync(path.join(here, f), { force: true }); }
   } else store.saveLocalStyles(clean);
   return loadStyles();
 }
@@ -362,6 +365,8 @@ async function handleApi(req, res, url) {
       const file = store.saveRaw(im.buf, im.ext);
       return { file, url: `/data/raw/${file}`, mime: im.mime };
     });
+    // (what he asked for: so that the pictures can be found again later)
+    if (b.note) try { (await import("./lib/versions.mjs")).rawNote(ctx, images.map(i => i.file), b.note); } catch (err) { console.error(err); }
     return sendJson(res, 200, { ok: true, images, endpoint: r.endpoint, text: r.text || "", errors: r.errors || [], ms: Date.now() - t0 });
   }
 
@@ -391,6 +396,7 @@ async function handleApi(req, res, url) {
     }
   }
 
+  if (p.startsWith("/api/actions/") && await (await import("./lib/action-routes.mjs")).handleActionsApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/things/") && await (await import("./lib/things.mjs")).handleThingsApi(req, res, url, ctx)) return;
 
   if (p === "/api/atlas" && m === "POST") {

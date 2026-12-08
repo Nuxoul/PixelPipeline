@@ -181,6 +181,7 @@ export function createFx(R) {
     const f = selected();
     if (!f) return;
     copied = { ...structuredClone(f), name: V.effectName(f.effect, f.name) };
+    R.copied?.("fx");
     syncPaste();
     toast(`「${copied.name}」复制好了。选一帧（别的动作也行），按 Ctrl+V 或者点「粘贴特效」`, "ok");
   }
@@ -206,7 +207,7 @@ export function createFx(R) {
   function ctrl(e, k) {
     if (e.shiftKey || S.mode === "slice" || S.live || pull) return false;
     if (k === "c" && selected() && !String(window.getSelection() || "")) { copy(); return true; }
-    if (k === "v" && copied) { if (!e.repeat) paste(); return true; }
+    if (k === "v" && copied && R.copiedLast?.() !== "frames") { if (!e.repeat) paste(); return true; }
     if (k === "d" && selected()) { if (!e.repeat) twice(); return true; }
     return false;
   }

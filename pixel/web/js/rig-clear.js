@@ -4,7 +4,6 @@
  *   R.reopen(id)   that character's page is read again if it is the open one, unsaved changes or not → was it
  *   clear(list, { dirty, save, base })   list: [{ id, name }] → [{ id, name, key }] that were cleared, null = he changed his mind
  *   restoreBox(id)       an element: the way back to the last one that was cleared, empty when there is none
- *   picker(grid, done)   the list of characters: { tools, bar (elements), add(asset, card) } for every character with a skeleton
  */
 import { h, api, toast, modal, navigate, CLIENT } from "./util.js";
 import { icon } from "./icons.js";
@@ -100,48 +99,5 @@ export function createClear(R) {
     return box;
   }
 
-  // ─── the list of characters ──────────────────────────────────────────────────
-
-  function picker(grid, done) {
-    const all = new Map(), on = new Set();   // all: id → { a, card }, those with a skeleton
-    let picking = false;
-    const tools = h("button", { type: "button", class: "btn sm hidden", "data-act": "pick", onclick: () => set(!picking) }), bar = h("div", { class: "pick-bar hidden" });
-    const some = async list => { const r = await clear(list); if (r?.length) { set(false); for (const a of r) { all.get(a.id)?.btn.remove(); all.delete(a.id); done(a.id); } draw(); } };
-    const set = v => { picking = v; on.clear(); draw(); };
-    function draw() {
-      tools.classList.toggle("hidden", !all.size);
-      tools.replaceChildren(icon(picking ? "close" : "checkSquare", 13), picking ? "退出多选" : "多选");
-      grid.classList.toggle("is-picking", picking);
-      for (const card of grid.children) {
-        const id = card.dataset.id, can = all.has(id);
-        card.querySelector(".pick-mark")?.remove();
-        card.classList.toggle("on", on.has(id));
-        card.classList.toggle("no-pick", picking && !can);
-        if (picking && can) card.prepend(h("div", { class: "pick-mark" }, on.has(id) ? "✓" : ""));
-      }
-      bar.classList.toggle("hidden", !picking);
-      if (picking) bar.replaceChildren(
-        h("span", { class: "pick-count" }, `已选 ${on.size} 个`),
-        h("button", { class: "btn sm", "data-act": "pick-all", onclick: () => { for (const id of all.keys()) on.add(id); draw(); } }, "全选有骨骼的"),
-        h("span", { class: "grow" }),
-        h("button", { class: "btn sm ghost", onclick: () => set(false) }, "退出多选"),
-        h("button", { class: "btn sm danger", "data-act": "clear-picked", disabled: !on.size, onclick: () => some([...on].map(id => all.get(id).a)) }, icon("trash", 13), "清除骨骼"));
-    }
-    // (before the card's own click, which opens the character)
-    grid.addEventListener("click", e => {
-      const id = picking && e.target.closest("[data-id]")?.dataset.id;
-      if (!id) return;
-      e.stopPropagation();
-      if (all.has(id)) { if (!on.delete(id)) on.add(id); draw(); }
-    }, true);
-    const add = ({ id, name }, card) => {
-      const a = { id, name }, btn = h("button", { type: "button", class: "btn xs ghost danger rig-clear-one", "data-act": "clear-one", title: "清除这个人物的骨骼", onclick: e => { e.stopPropagation(); some([a]); } }, icon("trash", 11), "清除骨骼");
-      all.set(id, { a, btn });
-      card.querySelector(".thumb-meta").append(btn);
-      draw();
-    };
-    return { tools, bar, add };
-  }
-
-  return { clear, restoreBox, picker };
+  return { clear, restoreBox };
 }

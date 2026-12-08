@@ -1,7 +1,7 @@
 /** 设置：AI 服务与预设 + 风格模板（双标签页） */
-import { h, api, toast, esc, getPresets } from "./util.js";
+import { h, api, toast, modal, esc, getPresets } from "./util.js";
 import { renderStyleManager } from "./styles.js";
-import { done } from "./things.js";
+import { createThings, done } from "./things.js";
 import { icon } from "./icons.js";
 
 const KIND_RULES = [
@@ -61,28 +61,30 @@ export async function render(el, { query } = {}) {
       editor),
     await otherAisCard());
 
-  function drawList(activeId) {
-    svcCountTag.textContent = String(services.length);
-    list.innerHTML = "";
-    if (!services.length) {
-      list.append(h("div", { class: "empty-state compact" },
-        h("div", { class: "empty-state-title" }, "还没有 AI 服务"),
-        h("div", { class: "empty-state-desc" }, "点右上角「添加服务」，填入接口地址和密钥即可开始出图。")));
-    }
-    for (const s of services) {
-      list.append(h("div", { class: `svc-item ${s.id === activeId ? "on" : ""}`, onclick: () => edit(s) },
-        h("div", { class: "svc-item-top" },
-          h("b", { class: "grow" }, s.name),
-          s.hasKey ? h("span", { class: "tag ok" }, "已配密钥") : h("span", { class: "tag accent" }, "没填密钥")),
-        h("div", { class: "muted mono small" }, s.baseUrl),
-        h("div", { class: "muted small" }, `${s.format === "openai-chat" ? "Chat Completions" : s.format === "openai-responses" ? "Responses" : "Images"} · ${s.models.length} 个模型`)));
-    }
-  }
+  let shown = null;   // the one in the editor
+  /** keys never come to the page: the server keeps the one of a service by its id, also of one that was deleted (in memory, until the program ends) */
+  const put = async f => { services = (await api("/api/services")).services; services = (await api("/api/services", { method: "PUT", body: { services: f(services).map(s => ({ ...s, apiKey: "" })) } })).services; };
+  const tryTo = async f => { try { await f(); return true; } catch (e) { toast(`没做成：${e.message}`, "err"); return false; } };
+  const again = id => { const s = services.find(x => x.id === id); shown = null; if (s) edit(s); else { editor.innerHTML = ""; drawList(); } };
+  const T = createThings({
+    grid: list, local: true, line: "y", key: s => s.id, name: s => s.name,
+    make: s => h("div", { class: `svc-item ${s.id === shown ? "on" : ""}`, title: "双击改名 · 拖动换顺序 · 右键更多" },
+      h("div", { class: "svc-item-top" }, h("b", { class: "grow name" }, s.name), s.hasKey ? h("span", { class: "tag ok" }, "已配密钥") : h("span", { class: "tag accent" }, "没填密钥"), h("span", { class: "dots" })),
+      h("div", { class: "muted mono small" }, s.baseUrl),
+      h("div", { class: "muted small" }, `${s.format === "openai-chat" ? "Chat Completions" : s.format === "openai-responses" ? "Responses" : "Images"} · ${s.models.length} 个模型`)),
+    open: s => edit(s),
+    rename: async (s, name) => { const was = s.name, to = n => tryTo(() => put(l => l.map(x => (x.id === s.id ? { ...x, name: n } : x)))); if (!(await to(name))) return false; again(shown); done(`改名叫「${name}」了`, async () => { await to(was); again(shown); }); return true; },
+    copy: async l => { const had = new Set(services.map(s => s.id)); if (!(await tryTo(() => put(m => m.flatMap(s => (l.some(x => x.id === s.id) ? [s, { ...s, id: "", copyOf: s.id, name: `${s.name.replace(/ 副本$/, "")} 副本` }] : [s])))))) return; const made = services.filter(s => !had.has(s.id)).map(s => s.id); again(made[0]); done("复制好了，密钥也带着", async () => { await put(m => m.filter(s => !made.includes(s.id))); again(services[0]?.id); }); },
+    remove: async l => { const ids = l.map(s => s.id), order = services.map(s => s.id), gone = l.map(s => structuredClone(s)); if (!(await tryTo(() => put(m => m.filter(s => !ids.includes(s.id)))))) return; again(ids.includes(shown) ? services[0]?.id : shown); done(gone.length > 1 ? `删掉了 ${gone.length} 个服务` : `删掉了服务「${gone[0].name}」`, async () => { await put(m => [...m, ...gone.filter(g => !m.some(s => s.id === g.id))].sort((a, b) => (order.indexOf(a.id) + 1 || 1e6) - (order.indexOf(b.id) + 1 || 1e6))); again(ids[0]); return services.find(s => s.id === ids[0])?.hasKey || !gone[0].hasKey ? "撤销好了" : "回来了，但密钥要再填一次"; }); },
+    sort: async ids => { const was = services.map(s => s.id), to = o => tryTo(() => put(m => [...m].sort((a, b) => o.indexOf(a.id) - o.indexOf(b.id)))); if (await to(ids)) { drawList(); done("换了顺序", async () => { await to(was); drawList(); }); } },
+    empty: () => h("div", { class: "empty-state compact" }, h("div", { class: "empty-state-title" }, "还没有 AI 服务"), h("div", { class: "empty-state-desc" }, "点右上角「添加服务」，填入接口地址和密钥即可开始出图。"))
+  });
+  function drawList() { svcCountTag.textContent = String(services.length); T.show(services); }
 
   function edit(svc) {
     const isNew = !svc;
     const s = svc ? structuredClone(svc) : { id: "", name: "", baseUrl: "", format: "openai-images", models: [], extra: {}, hasKey: false };
-    drawList(s.id);
+    if (shown !== (s.id || null) || T.items() !== services) { shown = s.id || null; if (T.items() !== services) drawList(); else for (const el of list.children) el.classList.toggle("on", el.dataset.id === shown); }
     editor.innerHTML = "";
     let fetched = [];
     const name = h("input", { class: "inp", value: s.name, placeholder: "随便起，比如 lowseek 出图" });
@@ -166,19 +168,12 @@ export async function render(el, { query } = {}) {
         edit(saved);
       } catch (e) { toast(`保存失败：${e.message}`, "err"); }
     }
-    async function remove() {
-      if (!confirm(`删除服务「${s.name}」？`)) return;
-      services = (await api("/api/services", { method: "PUT", body: { services: services.filter(x => x.id !== s.id).map(x => ({ ...x, apiKey: "" })) } })).services;
-      editor.innerHTML = ""; drawList();
-      toast("已删除");
-    }
-
     editor.append(h("div", { class: "card svc-card" },
       h("div", { class: "card-head" },
         h("h3", {}, isNew ? "添加 AI 服务" : `编辑 AI 服务：${s.name}`),
         h("span", { class: "grow" }),
         h("button", { class: "btn sm ghost", onclick: () => advanced.classList.toggle("hidden") }, icon("sliders", 13), "高级设置"),
-        isNew ? "" : h("button", { class: "btn sm danger", onclick: remove }, icon("trash", 13), "删除"),
+        isNew ? "" : h("button", { class: "btn sm danger", onclick: () => T.remove([svc]) }, icon("trash", 13), "删除"),
         h("button", { class: "btn sm primary", onclick: save }, icon("check", 13), "保存服务")),
       h("div", { class: "grid2" },
         h("label", { class: "field" }, h("span", {}, "名称"), name),
@@ -215,25 +210,29 @@ export async function render(el, { query } = {}) {
 
 async function presetsCard() {
   const p = await getPresets(true);
-  const body = h("div", { class: "stack-sm" });
-  const box = h("div", { class: "card stack" }, h("h3", {}, "我的预设"), body);
-  const draw = () => {
-    body.innerHTML = "";
-    if (!p.myKinds.length) {
-      body.append(h("div", { class: "muted small" }, "在「出图」页设好尺寸、颜色数这些，点「存为我的预设」就会出现在这里。团队共用的预设在 pixel/presets/presets.json，改了提交 git 大家都有。"));
-      return;
-    }
-    for (const k of p.myKinds) body.append(h("div", { class: "preset-row row center" },
-      h("span", { class: "grow" }, h("b", {}, k.name), " ", h("span", { class: "muted xs mono" }, `${k.size?.join("×")} · ${k.colors} 色`)),
-      h("button", { class: "btn xs ghost danger", onclick: async () => {
-        // (as it is now: an AI may have added one since)
-        const save = async change => { p.myKinds = change((await getPresets(true)).myKinds); Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } })); draw(); };
-        let at = 0;
-        await save(l => { at = Math.max(0, l.findIndex(x => x.id === k.id)); return l.filter(x => x.id !== k.id); });
-        done(`删掉了预设「${k.name}」`, () => save(l => (l.some(x => x.id === k.id) ? l : l.toSpliced(at, 0, k))));
-      } }, "删除")));
-  };
-  draw();
+  const body = h("div", { class: "stack-sm" }), box = h("div", { class: "card stack" }, h("h3", {}, "我的预设"), body);
+  // (as it is now: an AI may have added one since)
+  const put = async f => { p.myKinds = f((await getPresets(true)).myKinds); Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } })); T.show(p.myKinds); };
+  const tryTo = async f => { try { await f(); return true; } catch (e) { toast(`没做成：${e.message}`, "err"); return false; } };
+  /** one change, and the list as it was */
+  const change = async (text, f) => { let was, now; if (!(await tryTo(() => put(l => { was = structuredClone(l); const next = f(l); now = new Set(next.map(k => k.id)); return next; })))) return false; done(text, () => put(l => [...was, ...l.filter(k => !now.has(k.id) && !was.some(w => w.id === k.id))])); return true; };
+  const T = createThings({
+    grid: body, local: true, still: true, line: "y", key: k => k.id, name: k => k.name,
+    make: k => h("div", { class: "preset-row row center", title: "双击改名 · 拖动换顺序 · 右键更多" }, h("b", { class: "name" }, k.name), h("span", { class: "muted xs mono grow" }, `${k.size?.join("×")} · ${k.colors} 色`), h("span", { class: "dots" })),
+    open: k => editKind(k), rename: (k, name) => change(`改名叫「${name}」了`, l => l.map(x => (x.id === k.id ? { ...x, name } : x))),
+    copy: l => change("复制好了", m => m.flatMap(k => (l.some(x => x.id === k.id) ? [k, { ...structuredClone(k), id: `my_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: `${k.name.replace(/ 副本$/, "")} 副本` }] : [k]))),
+    remove: l => change(l.length > 1 ? `删掉了 ${l.length} 个预设` : `删掉了预设「${l[0].name}」`, m => m.filter(k => !l.some(x => x.id === k.id))),
+    sort: ids => change("换了顺序", m => [...m].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))),
+    more: l => (l.length === 1 ? [{ label: "改设置…", icon: "sliders", act: "kind-edit", run: () => editKind(l[0]) }] : []),
+    empty: () => h("div", { class: "muted small" }, "在「出图」页设好尺寸、颜色数这些，点「存为我的预设」就会出现在这里。团队共用的预设在 pixel/presets/presets.json，改了提交 git 大家都有。")
+  });
+  function editKind(k) {
+    const m = modal(`预设「${k.name}」`), num = (v, min, max) => h("input", { class: "inp", type: "number", min, max, value: v }), w = num(k.size?.[0] || 32, 4, 512), hh = num(k.size?.[1] || 32, 4, 512), c = num(k.colors || 16, 2, 64), line = h("input", { type: "checkbox", checked: k.outline !== false }), view = h("select", { class: "inp", value: k.view || "front" }, p.views.map(v => h("option", { value: v.id }, v.name))), hint = h("textarea", { class: "inp", rows: 3 }, k.hint || "");
+    const lim = (i, a, b) => Math.max(a, Math.min(b, Math.round(+i.value) || a)), f = (t, e) => h("label", { class: "field" }, h("span", {}, t), e);
+    m.body.append(h("div", { class: "stack-sm", "data-screen": "kind" }, h("div", { class: "grid3" }, f("宽", w), f("高", hh), f("颜色数", c)), f("视角", view), h("label", { class: "check" }, line, "要 1 像素深色描边"), f("给模型的说明（英文更好）", hint),
+      h("div", { class: "modal-foot" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => m.close() }, "取消"), h("button", { class: "btn primary", "data-act": "kind-save", onclick: () => { m.close(); change(`「${k.name}」改好了`, l => l.map(x => (x.id === k.id ? { ...x, size: [lim(w, 4, 512), lim(hh, 4, 512)], colors: lim(c, 2, 64), outline: line.checked, view: view.value, hint: hint.value.trim() } : x))); } }, "保存"))));
+  }
+  T.show(p.myKinds);
   return box;
 }
 

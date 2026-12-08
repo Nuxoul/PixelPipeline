@@ -339,17 +339,17 @@ async function handleApi(req, res, urlObj) {
       const src = resolveProjectPath(body?.from || "");
       const dst = resolveProjectPath(body?.to || "");
       if (!fs.existsSync(src.full)) {
-        return sendJson(res, 404, { ok: false, error: "Source does not exist" });
+        return sendJson(res, 404, { ok: false, error: "它已经不在了，刷新一下" }); // PixelPipeline: 中文
       }
       if (fs.existsSync(dst.full) && !pathsEqual(src.full, dst.full)) {
-        return sendJson(res, 409, { ok: false, error: "Destination already exists" });
+        return sendJson(res, 409, { ok: false, error: `那里已经有「${path.basename(dst.full).replace(/\.vfx\.json$/, "")}」了，换个名字` }); // PixelPipeline: 中文
       }
       const isFile = fs.statSync(src.full).isFile();
       if (isFile && !dst.rel.endsWith(".vfx.json")) {
         return sendJson(res, 400, { ok: false, error: "Target file must end with .vfx.json" });
       }
       if (!isFile && (pathsEqual(dst.full, src.full) || isSubPath(src.full, dst.full))) {
-        return sendJson(res, 400, { ok: false, error: "Cannot move folder into itself" });
+        return sendJson(res, 400, { ok: false, error: "文件夹不能挪进自己里面" }); // PixelPipeline: 中文
       }
       fs.mkdirSync(path.dirname(dst.full), { recursive: true });
       fs.renameSync(src.full, dst.full);
@@ -360,7 +360,7 @@ async function handleApi(req, res, urlObj) {
       const rel = urlObj.searchParams.get("path") || "";
       const { full, rel: cleanRel } = resolveProjectPath(rel);
       if (!fs.existsSync(full)) {
-        return sendJson(res, 404, { ok: false, error: "Entry not found" });
+        return sendJson(res, 404, { ok: false, error: "它已经不在了，刷新一下" }); // PixelPipeline: 中文
       }
       // PixelPipeline: into the bin instead of fs.rmSync, so that it can be taken back
       return sendJson(res, 200, { ok: true, deleted: cleanRel, bin: intoBin(PROJECTS_DIR, cleanRel).id });

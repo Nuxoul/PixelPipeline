@@ -8,6 +8,7 @@
 import { isThing } from "/shared/held.js";
 import { h, api, toast, modal } from "./util.js";
 import { icon } from "./icons.js";
+import { createThings, done } from "./things.js";
 import { motionFrames } from "/shared/motion.js";
 import { makeCard } from "./motion-card.js";
 
@@ -38,7 +39,7 @@ export function createMotions(R) {
   let S = null, W = null;        // the open skeleton, the open window
   let fig = { rev: "" }, worker = null, slow = false;
   const cards = new Map();       // key → { card | error } of the figure as it is now
-  let raf = 0;
+  let raf = 0, T = null;         // T: the cards as things (things.js)
 
   // ─── the scripts ─────────────────────────────────────────────────────────────
 
@@ -152,7 +153,7 @@ export function createMotions(R) {
     if (W || !S?.doc || S.busy) return;
     const s = S, act = S.act, info = S.data.actions.find(a => a.id === act);
     R.setPlaying(false);
-    const m = modal(`「${info.name}」换一个动作`, { wide: true, onClose: () => { cancelAnimationFrame(raf); clearInterval(W.clock); window.removeEventListener("focus", W.back); W.eye.disconnect(); worker?.postMessage({ rev: fig.rev, jobs: [] }); W = null; } });
+    const m = modal(`「${info.name}」换一个动作`, { wide: true, onClose: () => { cancelAnimationFrame(raf); clearInterval(W.clock); window.removeEventListener("focus", W.back); W.eye.disconnect(); T?.destroy(); T = null; worker?.postMessage({ rev: fig.rev, jobs: [] }); W = null; } });
     m.el.classList.add("mo-chooser");
     const grid = h("div", { class: "mo-list" }), tabs = h("div", { class: "rig-seg mo-tabs" }), aiBox = h("div", { class: "mo-ai" });
     const search = h("input", { class: "inp", placeholder: "搜动作的名字…", "data-field": "mo-search", oninput: () => drawList() });
@@ -160,6 +161,7 @@ export function createMotions(R) {
     W.eye = new IntersectionObserver(list => { for (const e of list) { const p = e.target.pic; if (p) { p.seen = e.isIntersecting; if (p.seen) p.last = -1; } } want(); }, { root: m.body, rootMargin: "80px" });
     m.body.append(aiBox, h("div", { class: "mo-filter" }, tabs, h("div", { class: "search-wrap" }, h("span", { class: "search-ico" }, icon("search", 14)), search), h("span", { class: "grow" }), h("span", { class: "muted small" }, "点一下就换上，按 Ctrl+Z 换回来")), grid);
     search.addEventListener("keydown", e => { if (e.key === "Escape" && search.value && !e.isComposing) { e.preventDefault(); e.stopPropagation(); search.value = ""; drawList(); } });
+    T = createThings({ grid, local: true, still: true, key: i => i.key || "stand", name: i => i.name, make: cardOf, open: take, ...list_, copyLabel: "复制成我的", can: (what, l) => (what === "copy" ? l.every(i => i.key && !i.old) : mineOnly(l)) });
     figure();
     drawAi();
     window.addEventListener("focus", W.back);
@@ -184,37 +186,44 @@ export function createMotions(R) {
     const groups = [...GROUPS.filter(([g]) => itemsOf(g).length || g === W.group), ...(mineOf().length ? [["mine", "我的动作"]] : []), ["all", "全部"]];
     W.tabs.replaceChildren(...groups.map(([g, t]) => h("button", { type: "button", class: !q && W.group === g ? "on" : "", "data-seg": `mo:${g}`, onclick: () => { W.group = g; W.search.value = ""; drawList(); } }, t, h("i", {}, String(itemsOf(g).length)))));
     forget(W.grid);
-    W.grid.replaceChildren(...(W.error ? [h("div", { class: "callout err mo-wide" }, icon("warn", 14), `动作库读不出来：${W.error}。先只有原来的几个。`)] : []),
-      ...list.map(i => cardOf(i, a)),
-      ...(q && !list.length ? [h("div", { class: "fx-none" }, "没有叫这个的动作。换个名字试试，或者在上面写一句话让 AI 做一个。")] : []),
-      ...(q || W.group === "mine" ? [] : [cardOf(STAND, a)]),
-      ...(!q && W.group !== "mine" && list.length < 3 ? [h("div", { class: "muted small mo-wide mo-few" }, `「${R.K().name}」${GROUP[W.group] ? `的${GROUP[W.group]}` : ""}动作现在还不多。想要别的，在上面写一句话让 AI 做，或者从站着开始自己摆。`)] : []));
+    const more = q || W.group === "mine" ? [] : [STAND];
+    T.show([...list, ...more]);
+    if (W.error) W.grid.prepend(h("div", { class: "callout err mo-wide" }, icon("warn", 14), `动作库读不出来：${W.error}。先只有原来的几个。`));
+    if (q && !list.length) W.grid.append(h("div", { class: "fx-none" }, "没有叫这个的动作。换个名字试试，或者在上面写一句话让 AI 做一个。"));
+    if (!q && W.group !== "mine" && list.length < 3) W.grid.append(h("div", { class: "muted small mo-wide mo-few" }, `「${R.K().name}」${GROUP[W.group] ? `的${GROUP[W.group]}` : ""}动作现在还不多。想要别的，在上面写一句话让 AI 做，或者从站着开始自己摆。`));
     W.grid.scrollTop = 0;
     want();
   }
 
-  function cardOf(i, a) {
-    const now = (a.template || "") === i.key && (i.key || !a.frames || a.frames.length === 1), edited = now && Boolean(a.frames) && i.key, no = misfit(i), his = i.key.startsWith("mine:");
+  function cardOf(i) {
+    const a = S.doc.anims[W.act], now = (a.template || "") === i.key && (i.key || !a.frames || a.frames.length === 1), edited = now && Boolean(a.frames) && i.key, no = misfit(i), his = i.key.startsWith("mine:");
     const sub = now ? (edited ? "现在用的，你改过" : "现在用的") : no || i.sub || i.about || (i.frames ? `${i.frames} 帧` : "原来就有的");
-    const el = h("div", { class: `mo-card${now ? " now" : ""}${no ? " no" : ""}`, role: "button", tabindex: "0", "data-key": i.key, title: [i.about || i.name, no && aboutWeapon(i)].filter(Boolean).join("\n"), onclick: () => take(i), onkeydown: e => { if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); take(i); } } },
+    const el = h("div", { class: `mo-card${now ? " now" : ""}${no ? " no" : ""}`, "data-key": i.key, title: [i.about || i.name, no && aboutWeapon(i), his && "双击名字改名 · 右键更多"].filter(Boolean).join("\n") },
       h("span", { class: "mo-pic" }, movingPicture(i, CARD, bad => { if (bad) { el.classList.add("bad"); el.querySelector(".mo-sub").textContent = "这个人物做不了这个动作"; } })),
-      h("b", {}, i.name), h("span", { class: "mo-sub" }, sub),
-      his ? h("button", { type: "button", class: "mo-del", "data-act": "mo-del", title: "从「我的动作」里删掉", "aria-label": `删掉「${i.name}」`, onclick: e => { e.stopPropagation(); drop(i); } }, icon("trash", 13)) : null);
+      h("b", { class: "name" }, i.name), h("span", { class: "mo-sub" }, sub), i.key && !i.old ? h("span", { class: "dots mo-dots" }) : null);
     return el;
   }
-
-  async function drop(i) {
-    const v = await R.ask(`删掉「${i.name}」？`, ["从「我的动作」里删掉，别的人物也不能再选它。", "已经用着它的动作不会变。"], [{ label: "留着", value: null }, { label: "删掉", value: "go", cls: "danger" }]);
-    if (v !== "go" || !W) return;
-    const r = await ask(`/api/motions/${encodeURIComponent(i.key)}`, { method: "DELETE" });
-    if (!r.ok && !r.gone) { toast(`没删掉：${r.error}`, "err"); return; }
-    for (const [b, l] of lists) lists.set(b, l.filter(x => x.key !== i.key));
-    if (S.motionAi?.key === i.key) S.motionAi.key = null;
-    if (!W) return;
-    if (W.group === "mine" && !mineOf().length) W.group = groupOf(W.act);
-    drawList();
-    drawAi();
-  }
+  const mineOnly = l => l.every(i => i.key.startsWith("mine:"));
+  /** the list again, as it is on the disk */
+  async function again() { await load(S.doc.body).catch(() => null); if (!W) return; if (W.group === "mine" && !mineOf().length) W.group = groupOf(W.act); drawList(); drawAi(); }
+  const must = async (url, o) => { const r = await ask(url, o); if (!r.ok || r.failed?.length) throw new Error(r.error || r.failed[0].error); return r; }, at = i => `/api/motions/${encodeURIComponent(i.key)}`;
+  const list_ = {
+    rename: async (i, name) => { const r = await must(at(i), { method: "PATCH", body: { name } }); await again(); done(`改名叫「${name}」了`, async () => { await must(at(i), { method: "PATCH", body: { name: r.before } }); if (W) await again(); }); return true; },
+    copy: async l => {
+      try {
+        const keys = [];
+        for (const i of l) { const m = i.motion || scripts.get(i.key) || (await must(`${at(i)}?body=${S.doc.body}`)).motion; keys.push((await must("/api/motions", { method: "POST", body: { motion: { ...m, name: `${i.name.replace(/ 副本( \d+)?$/, "")} 副本` } } })).key); }
+        W.group = "mine"; W.search.value = ""; await again();
+        done(l.length > 1 ? `${l.length} 个复制进「我的动作」了` : `「${l[0].name}」复制进「我的动作」了`, async () => { for (const k of keys) await must(`/api/motions/${encodeURIComponent(k)}`, { method: "DELETE" }); if (W) await again(); });
+      } catch (err) { toast(`没复制成：${err.message}`, "err"); }
+    },
+    remove: async l => {
+      const keys = [];
+      try { for (const i of l) { keys.push((await must(at(i), { method: "DELETE" })).bin); if (S.motionAi?.key === i.key) S.motionAi.key = null; } } catch (err) { toast(`没删掉：${err.message}`, "err"); }
+      await again();
+      if (keys.length) done(`删掉了${keys.length > 1 ? ` ${keys.length} 个动作` : `「${l[0].name}」`}。用着它的动作不会变`, async () => { await must("/api/things/restore", { method: "POST", body: { keys } }); if (W) await again(); });
+    }
+  };
 
   /** this one, at once. Frames he changed himself are only replaced after he says so */
   async function take(i) {

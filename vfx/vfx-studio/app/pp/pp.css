@@ -77,3 +77,7 @@
 .pp-bin-row b { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-bin-row .tbtn, .pp-undo .tbtn { flex: none; }
 .pp-danger:not(:disabled) { color: #f08a8a; }
+
+.pp-small { width: min(400px, 92vw); }
+.pp-small input { width: 100%; box-sizing: border-box; }
+#ft-tree:focus { outline: none; }

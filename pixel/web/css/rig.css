@@ -225,8 +225,13 @@ main:has(.rig-editor) {
 /* ─── 动画帧 ─────────────────────────────────────────────────────────────── */
 .rig-strip { flex: none; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .rig-strip-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rig-tabs-box { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.rig-tab { display: inline-flex; align-items: center; flex: none; cursor: pointer; user-select: none; }
+.rig-tab .name-edit { width: 110px; height: 22px; }
+.rig-thumb.picked { border-color: var(--accent); background: var(--accent-soft); }
+.rig-thumb.picked::after { content: "✓"; position: absolute; top: 2px; right: 5px; font-size: 11px; font-weight: 700; color: var(--accent); }
 .rig-tabs { display: flex; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.rig-tabs button {
+.rig-tabs .rig-tab {
   position: relative;
   border: 1px solid var(--border);
   background: var(--bg-subtle);
@@ -239,10 +244,10 @@ main:has(.rig-editor) {
   cursor: pointer;
   white-space: nowrap;
 }
-.rig-tabs button:hover { color: var(--text); border-color: var(--border-strong); }
-.rig-tabs button.on { color: #fff; background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
-.rig-tabs button i { display: none; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
-.rig-tabs button.edited i { display: block; }
+.rig-tabs .rig-tab:hover { color: var(--text); border-color: var(--border-strong); }
+.rig-tabs .rig-tab.on { color: #fff; background: var(--accent-soft); border-color: var(--accent-border); font-weight: 600; }
+.rig-tabs .rig-tab i { display: none; position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
+.rig-tabs .rig-tab.edited i { display: block; }
 .rig-play { width: 70px; flex: none; }
 .rig-inline { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
 .rig-inline input.inp { width: 54px; height: 28px; padding: 2px 6px; }

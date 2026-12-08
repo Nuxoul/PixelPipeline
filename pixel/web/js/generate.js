@@ -4,14 +4,19 @@ import { servicePicker, refDropZone } from "./widgets.js";
 import { createCleanup } from "./cleanup.js";
 import { stylePicker, styleRefsAsDataUrls } from "./styles.js";
 import { icon } from "./icons.js";
+import { createThings, askName, done } from "./things.js";
 import { isCharacterKind, formFor, genPrompt } from "/shared/gen-prompt.js";
 
 const LS = "pp.generateForm.v1";
 const SS = "pp.generateResults.v1";
-// survives page switches, and loading the page again in the same window
-const state = { results: (() => { try { return JSON.parse(sessionStorage.getItem(SS)) || []; } catch { return []; } })(), picked: null };
+const state = { picked: null };
+/** what was asked for, of pictures from before it was written down (data/raw.json) */
+const asked = new Map((() => { try { return JSON.parse(sessionStorage.getItem(SS)) || []; } catch { return []; } })().map(r => [r.file, r.meta]));
+let things = null;
+export function leave() { things?.destroy(); things = null; }
 
 export async function render(el) {
+  leave();
   const presets = await getPresets(true);
   const saved = { ...(JSON.parse(localStorage.getItem(LS) || "{}")), ...(session.generateFrom || {}) };
   delete session.generateFrom;
@@ -116,16 +121,17 @@ export async function render(el) {
     try {
       const st = style.get();
       const styleRefs = await styleRefsAsDataUrls(st);
-      const r = await generateImages({ serviceId: pick.serviceId, model: pick.model, prompt: prompt.value, n: +n.value || 1, size: size.value, refImages: [...styleRefs, ...refs.get()].slice(0, 8),
-        extra: bgSel.value === "transparent" && pick.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {}, signal: ac.signal });
       const meta = { ...formValues(), finalPrompt: prompt.value, style: st ? { id: st.id, scope: st.scope, name: st.name, palette: st.palette } : null, source: { serviceId: pick.serviceId, serviceName: pick.serviceName, model: pick.model, style: st?.name || "" } };
-      state.results.unshift(...r.images.map(im => ({ ...im, meta })));
+      const r = await generateImages({ serviceId: pick.serviceId, model: pick.model, prompt: prompt.value, n: +n.value || 1, size: size.value, refImages: [...styleRefs, ...refs.get()].slice(0, 8), note: meta,
+        extra: bgSel.value === "transparent" && pick.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {}, signal: ac.signal });
       statusBox.className = "gen-progress done";
       progressSpin.classList.add("hidden");
       progressBar.classList.add("hidden");
       statusText.textContent = `出了 ${r.images.length} 张，用了 ${(r.ms / 1000).toFixed(1)} 秒${r.errors?.length ? `；有 ${r.errors.length} 次失败：${r.errors[0]}` : ""}`;
-      drawResults();
-      open(state.results[0]);
+      find.value = "";
+      await load();
+      const first = T.items().find(x => x.file === r.images[0]?.file);
+      if (first) open(first);
     } catch (e) {
       statusBox.classList.add("hidden");
       if (e.name !== "AbortError") toast(`生成失败：${e.message}`, "err");
@@ -136,35 +142,47 @@ export async function render(el) {
     }
   });
 
-  function drawResults() {
-    try { sessionStorage.setItem(SS, JSON.stringify(state.results.slice(0, 60))); } catch { /* full: only the list is lost, the pictures are on the disk */ }
-    resultsCount.textContent = `${state.results.length} 张`;
-    results.innerHTML = "";
-    if (!state.results.length) {
-      results.append(h("div", { class: "empty-state compact", style: { gridColumn: "1 / -1" } },
-        h("div", { class: "empty-state-ico" }, icon("image", 20)),
-        h("div", { class: "empty-state-title" }, "还没有生成的图"),
-        h("div", { class: "empty-state-desc" }, "在左侧填好描述后点「生成像素图」，出的图会按图库排在这里，点选任意一张即可整理成真像素（原图也都存在数据文件夹的 raw 里）。")));
-      return;
-    }
-    for (const r of state.results) {
-      const isPicked = state.picked === r;
-      results.append(h("div", { class: `thumb ${isPicked ? "on" : ""}`, onclick: () => open(r) },
-        h("div", { class: "pic checker" },
-          h("img", { src: r.url }),
-          isPicked ? h("span", { class: "thumb-badge" }, "正在整理") : ""),
-        h("div", { class: "name", title: r.meta.subject || "（无描述）" }, r.meta.subject || "（无描述）"),
-        h("div", { class: "thumb-meta" },
-          h("span", { class: "tag mono" }, `${r.meta.w}×${r.meta.h}`),
-          r.meta.style?.name ? h("span", { class: "tag" }, r.meta.style.name) : "")));
-    }
+  // ── every picture that was ever drawn, the newest first ──
+  const find = h("input", { class: "inp", placeholder: "搜画过的图…", "data-field": "raw-search" }), moreBtn = h("button", { class: "btn sm hidden", "data-act": "raw-more", onclick: () => load(T.items().length + 48) }, "再往前看");
+  const when = t => { const d = new Date(t), p2 = x => String(x).padStart(2, "0"); return `${d.getMonth() + 1}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; }, post = (name, body) => api(`/api/things/${name}`, { method: "POST", body });
+  /** (a picture nobody wrote anything down about: as the form is now) */
+  const metaOf = r => r.meta || asked.get(r.file) || { ...formValues(), subject: r.name || "", finalPrompt: "", style: null, source: null };
+  const T = things = createThings({
+    grid: results, local: true, key: r => r.file, name: r => r.name || asked.get(r.file)?.subject || "没写描述的图",
+    card: r => { const m = r.meta || asked.get(r.file), on = state.picked === r.file; return [h("div", { class: "pic checker" }, h("img", { src: r.url, loading: "lazy", draggable: "false" }), on ? h("span", { class: "thumb-badge gen-now" }, "正在整理") : ""), h("div", { class: "thumb-meta" }, m?.w ? h("span", { class: "tag mono" }, `${m.w}×${m.h}`) : null, h("span", { class: "muted xs" }, when(r.at)))]; },
+    open: r => open(r),
+    rename: async (r, name) => { const was = (await post("raw", { do: "name", file: r.file, name })).before; r.name = name; done(`改名叫「${name}」了`, async () => { await post("raw", { do: "name", file: r.file, name: was }); await load(); }); return true; },
+    remove: async l => {
+      const keys = [], used = new Set();
+      try { for (const r of l) { const x = await post("raw", { do: "remove", file: r.file }); keys.push(x.key); for (const u of x.used) used.add(u); if (state.picked === r.file) { state.picked = null; work.innerHTML = ""; } } } catch (e) { toast(`没删掉：${e.message}`, "err"); }
+      await load();
+      if (keys.length) done(`删掉了 ${keys.length} 张图${used.size ? `。「${[...used].slice(0, 3).join("」「")}」重新切的时候要用它` : ""}`, async () => { const b = await post("restore", { keys }); await load(); if (b.failed.length) throw new Error(b.failed[0].error); });
+    },
+    more: l => [...(l.length === 1 ? [{ label: "整理成像素", icon: "sliders", act: "raw-open", run: () => open(l[0]) }, { label: "照这个再出一张", icon: "sparkle", act: "raw-again", run: () => { const m = metaOf(l[0]); session.generateFrom = m; navigate("#/generate"); } }] : []),
+      { label: l.length > 1 ? `自动整理，${l.length} 张都存进素材库` : "自动整理，存进素材库", icon: "library", act: "raw-keep", run: () => keep(l) }, { label: l.length > 1 ? `下载 ${l.length} 张原图` : "下载原图", icon: "download", act: "raw-save", run: () => { for (const r of l) h("a", { href: r.url, download: r.file }).click(); } }],
+    empty: () => h("div", { class: "empty-state compact", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, icon("image", 20)), h("div", { class: "empty-state-title" }, find.value.trim() ? "没找到" : "还没有生成的图"), h("div", { class: "empty-state-desc" }, find.value.trim() ? "换个词试试。以前的图没有记下描述，搜不到。" : "在左边填好描述，点「生成像素图」，出的图都在这里，以后也找得到。"))
+  });
+  async function load(count = 24) {
+    try { const r = await api(`/api/things/raws?n=${Math.min(200, count)}&q=${encodeURIComponent(find.value.trim())}`); if (things !== T) return; resultsCount.textContent = `${r.total} 张`; T.show(r.items); moreBtn.classList.toggle("hidden", r.items.length >= r.total || r.items.length >= 200); } catch (e) { toast(`画过的图读不出来：${e.message}`, "err"); }
+  }
+  let typing = 0;
+  find.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => load(), 250); });
+  /** several at once, with what the program thinks is right; each can be cleaned up again later */
+  async function keep(l) {
+    const made = [], { pixelize } = await import("/shared/pixelize.js"), { loadRgba, rgbaToDataUrl } = await import("./imageio.js"), { paletteOf } = await import("/shared/character.js");
+    for (const r of l) try {
+      const m = metaOf(r), src = await loadRgba(r.url), p = pixelize(src.rgba, src.w, src.h, { colors: m.colors || 24 });
+      made.push((await api("/api/assets", { method: "POST", body: { name: (r.name || m.subject || "图片").slice(0, 30), tags: [], kind: String(m.kind || "prop").split(":")[0], pivot: m.pivot, prompt: m.subject, finalPrompt: m.finalPrompt, source: m.source, png: rgbaToDataUrl(p.rgba, p.w, p.h), rawFile: r.file, params: { colors: m.colors || 24 }, palette: paletteOf(p.rgba).slice(0, 64) } })).asset);
+    } catch (e) { toast(`有一张没存上：${e.message}`, "err"); }
+    if (made.length) done(`存进素材库了：${made.length} 张`, async () => { await post("remove", { ids: made.map(a => a.id) }); return "放进回收站了"; });
   }
 
   async function open(r) {
-    state.picked = r;
-    drawResults();
+    state.picked = r.file;
+    r = { ...r, meta: metaOf(r) };
+    for (const el of results.children) { el.querySelector(".gen-now")?.remove(); if (el.dataset.id === r.file) el.querySelector(".pic").append(h("span", { class: "thumb-badge gen-now" }, "正在整理")); }
     work.innerHTML = "";
-    const name = h("input", { class: "inp", value: (r.meta.subject || "未命名").slice(0, 30) });
+    const name = h("input", { class: "inp", value: (r.name || r.meta.subject || "未命名").slice(0, 30) });
     const tags = h("input", { class: "inp", placeholder: "空格分开，如 药水 消耗品" });
     const kindObj = presets.kinds.find(k => k.id === String(r.meta.kind || "").split(":")[0]) || {};
     const extraFields = h("div", { class: "stack-sm" },
@@ -269,15 +287,15 @@ export async function render(el) {
           h("h3", {}, "出的图"),
           resultsCount,
           h("span", { class: "grow" }),
-          h("span", { class: "muted small" }, "点击任意一张在下方整理成像素")),
-        results),
+          h("div", { class: "search-wrap gen-find" }, h("span", { class: "search-ico" }, icon("search", 14)), find)),
+        results, h("div", { class: "row center gen-more" }, moreBtn)),
       work)));
 
-  drawResults();
-  if (state.picked) open(state.picked);
+  await load();
+  { const r = state.picked && T.items().find(x => x.file === state.picked); if (r) open(r); else state.picked = null; }
 
   async function saveAsPreset() {
-    const nm = prompt_("预设叫什么？", `${kind().name.replace(/^★ /, "")} ${w.value}×${hh.value}`);
+    const nm = await askName("预设叫什么？", `${kind().name.replace(/^★ /, "")} ${w.value}×${hh.value}`);
     if (!nm) return;
     const k = kind();
     const mine = (await getPresets(true)).myKinds;
@@ -287,7 +305,5 @@ export async function render(el) {
     navigate("#/generate");
   }
 }
-
-const prompt_ = (q, d) => window.prompt(q, d);
 
 export { isCharacterKind };

@@ -38,6 +38,9 @@
 |---|---|
 | `vfx-studio/server.mjs` | `PUT /api/fs/file` 加 `?new=1`：新文件，名字有了就加编号；`DELETE /api/fs/entry` 不再直接删，挪进回收站，回答里带 `bin` |
 | `vfx-studio/app/main.js` | 新建、从模板新建、复制副本、导入、搬旧工程改用 `ppBin.create`；`onDeleteEntry` 改用 `ppBin.remove`（不再弹框）；都标了 `// PixelPipeline` |
+| `vfx-studio/app/main.js` | 浏览器自己的弹框都去掉：起名字用 `ppBin.askName`；删形态、色板、节点库条目改成「撤销」（`ppBin.say`）；删 AI 节点在页面里问（`ppBin.ask`）；关没存完的标签页先存再关 |
+| `vfx-studio/app/tabs.js`、`app/sketch-shape-modal.js` | 去掉 `confirm` |
+| `vfx-studio/server.mjs` | 挪、改名、删除的错误说中文（「那里已经有…」） |
 
 页面读当前特效用的是上游 `main.js` 末尾已有的 `window.__vfxStudio.tabs`，`main.js` 没改。
 

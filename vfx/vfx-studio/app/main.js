@@ -82,7 +82,7 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2200);
 }
 ppAi.onTrouble(showToast); // PixelPipeline
-const ppHooks = { get fsClient() { return fsClient; }, get tabs() { return tabs; }, refreshTree: () => refreshTree(), openFile: p => sidebar.callbacks.onOpenFile(p), toast: showToast }; // PixelPipeline
+const ppHooks = { get fsClient() { return fsClient; }, get tabs() { return tabs; }, refreshTree: () => refreshTree(), openFile: p => sidebar.callbacks.onOpenFile(p), toast: showToast, get sidebar() { return sidebar; } }; // PixelPipeline
 
 // Web Worker for background baking
 let bakeWorker = null;
@@ -558,7 +558,7 @@ const sidebar = new SidebarController({
     },
     async onCreateBlank(folderPath, preset = "curve") {
       const defaultName = preset === "blank" ? "空白特效" : "新建特效";
-      const name = window.prompt("新建特效名称：", defaultName);
+      const name = await ppBin.askName("新特效叫什么？", defaultName); // PixelPipeline: no boxes of the browser
       if (!name || !name.trim()) return;
       const safe = name.trim().replace(/[\\/:*?"<>|]/g, "_");
       const relPath = joinRel(folderPath, `${safe}.vfx.json`);
@@ -573,7 +573,7 @@ const sidebar = new SidebarController({
       }
     },
     async onCreateFromTemplate(folderPath, tpl) {
-      const name = window.prompt(`从模板「${tpl.name}」新建特效：`, tpl.name);
+      const name = await ppBin.askName(`用模板「${tpl.name}」新建，叫什么？`, tpl.name); // PixelPipeline
       if (!name || !name.trim()) return;
       const safe = name.trim().replace(/[\\/:*?"<>|]/g, "_");
       const relPath = joinRel(folderPath, `${safe}.vfx.json`);
@@ -591,7 +591,7 @@ const sidebar = new SidebarController({
       }
     },
     async onCreateFolder(folderPath) {
-      const name = window.prompt("新建目录名称：", "角色技能");
+      const name = await ppBin.askName("新文件夹叫什么？", "角色技能"); // PixelPipeline
       if (!name || !name.trim()) return;
       const safe = name.trim().replace(/[\\/:*?"<>|]/g, "_");
       try {
@@ -623,7 +623,7 @@ const sidebar = new SidebarController({
     },
     async onRenameEntry(item) {
       const oldBase = item.type === "file" ? item.fileName.replace(/\.vfx\.json$/, "") : item.name;
-      const next = window.prompt("重命名为：", oldBase);
+      const next = await ppBin.askName("改名", oldBase); // PixelPipeline
       if (!next || !next.trim() || next.trim() === oldBase) return;
       const safe = next.trim().replace(/[\\/:*?"<>|]/g, "_");
       const parent = item.path.includes("/") ? item.path.split("/").slice(0, -1).join("/") : "";
@@ -695,31 +695,27 @@ const sidebar = new SidebarController({
       genPopover.openEdit(cx, cy, { ...asset, hasBackup: Boolean(mf?.hasBackup) });
     },
     async onDeleteCustomShape(shape) {
-      if (!window.confirm(`确定永久删除自定义形态「${shape.name}」吗？`)) return;
       try {
         customShapes = await fsClient.deleteShape(shape.id);
         sidebar.setData({ customShapes });
-        showToast(`已删除自定义形态「${shape.name}」`);
+        ppBin.say(`删掉了形态「${shape.name}」`, async () => { await fsClient.saveShape(shape); customShapes = await fsClient.fetchShapes(); sidebar.setData({ customShapes }); }); // PixelPipeline: 撤销 instead of a question
       } catch (err) {
         showToast(`删除失败：${err.message}`);
       }
     },
     async onDeleteCustomPalette(pal) {
-      if (!window.confirm(`确定永久删除自定义色板「${pal.name}」吗？`)) return;
-      customPalettes = customPalettes.filter(p => p.id !== pal.id);
-      rebuildRegistry();
-      sidebar.setData({ registry });
-      canvas.rebuildNodes();
-      rebakeActiveFile(false);
+      // PixelPipeline: 撤销 instead of a question
+      const whole = customPalettes.find(p => p.id === pal.id) || pal, at = customPalettes.findIndex(p => p.id === pal.id);
+      const put = async list => { customPalettes = list; rebuildRegistry(); sidebar.setData({ registry }); canvas.rebuildNodes(); rebakeActiveFile(false); await fsClient.saveCatalog({ hidden: [...sidebar.hiddenNodes], customPalettes }); };
       try {
-        await fsClient.saveCatalog({ hidden: [...sidebar.hiddenNodes], customPalettes });
-        showToast(`已删除自定义色板「${pal.name}」`);
+        await put(customPalettes.filter(p => p.id !== pal.id));
+        ppBin.say(`删掉了色板「${pal.name}」`, () => put(customPalettes.some(p => p.id === whole.id) ? customPalettes : customPalettes.toSpliced(Math.max(0, at), 0, whole)));
       } catch (err) {
         showToast(`删除色板失败：${err.message}`);
       }
     },
     async onDeleteGeneratedAsset(kind, id, name) {
-      if (!window.confirm(`确定永久删除 AI 生成节点「${name}」吗？`)) return;
+      if (!(await ppBin.ask(`删掉 AI 节点「${name}」？`, "删掉", "这个删了拿不回来。"))) return; // PixelPipeline
       try {
         generatedManifest = await fsClient.deleteGeneratedAsset(kind, id);
         loadedGenAssets = loadedGenAssets.filter(a => !(a.type === kind && a.id === id));
@@ -733,12 +729,11 @@ const sidebar = new SidebarController({
       }
     },
     async onDeleteCatalogNode(kind, assetId, name) {
-      if (!window.confirm(`确定从节点库删除「${name}」吗？（已有工程不受影响，随时可在底部恢复）`)) return;
       sidebar.hiddenNodes.add(`${kind}:${assetId}`);
       sidebar.renderLibrary();
       try {
         await fsClient.saveCatalog({ hidden: [...sidebar.hiddenNodes], customPalettes });
-        showToast(`已从节点库删除「${name}」`);
+        ppBin.say(`从节点库里拿掉了「${name}」`, async () => { sidebar.hiddenNodes.delete(`${kind}:${assetId}`); sidebar.renderLibrary(); await fsClient.saveCatalog({ hidden: [...sidebar.hiddenNodes], customPalettes }); }); // PixelPipeline: 撤销 instead of a question
       } catch (err) {
         showToast(`保存节点库配置失败：${err.message}`);
       }
@@ -772,7 +767,8 @@ function renderTabBar() {
     `;
     el.addEventListener("click", e => {
       if (e.target.classList.contains("tab-close")) {
-        tabs.closeTab(t.path);
+        if (t.dirty) fsClient.saveNow(t.path, t.store.file, () => refreshTree()); // PixelPipeline: saved instead of asked
+        tabs.closeTab(t.path, true);
         return;
       }
       tabs.switchTab(t.path);
