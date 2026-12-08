@@ -43,6 +43,8 @@ export const STANDARD_PARTS = {
   torso: { parent: null, z: 5 },
   leg_front_upper: { parent: "torso", z: 6 },
   leg_front_lower: { parent: "leg_front_upper", z: 7 },
+  foot_back: { parent: "leg_back_lower", z: 2.9 },   // (only rigs cut from the standing picture have feet of their own: the lower leg ends at the ankle then)
+  foot_front: { parent: "leg_front_lower", z: 3.9 },
   head: { parent: "torso", z: 8 },
   arm_front_upper: { parent: "torso", z: 9 },
   arm_front_lower: { parent: "arm_front_upper", z: 10 }
@@ -50,7 +52,7 @@ export const STANDARD_PARTS = {
 /** a limb → the part hanging at its far end (used for the limb's direction) */
 const NEXT_IN_CHAIN = {
   arm_front_upper: "arm_front_lower", arm_back_upper: "arm_back_lower",
-  leg_front_upper: "leg_front_lower", leg_back_upper: "leg_back_lower"
+  leg_front_upper: "leg_front_lower", leg_back_upper: "leg_back_lower", leg_front_lower: "foot_front", leg_back_lower: "foot_back"
 };
 
 const DEG = Math.PI / 180;
@@ -641,7 +643,7 @@ function roundBase(on, { w, h, round: n }) {
 function placements(rig, pose = {}) {
   const { order, byId, main } = chain(rig);
   const rot = (pose && pose.rot) || {}, shift = (pose && pose.shift) || {}, size = pose && pose.size;
-  const map = new Map();
+  const map = new Map(), soft = rig?.body || (byId.has("foot_front") || byId.has("foot_back") ? "walker" : ""), late = LATE[soft];
   for (const p of order) {
     const pv = pivotOf(p), sh = shift[p.id] || {};
     const par = p.parent ? map.get(p.parent) : null;
@@ -658,11 +660,11 @@ function placements(rig, pose = {}) {
     const P = { x: roundPx(Wx - fx) + fx, y: roundPx(Wy - fy) + fy };
     const form = size && size[p.id] ? sized(p, size[p.id]) : null;
     const pic = form || (pose && pose.bend && pose.bend[p.id] ? bent(p, pose.bend[p.id]) : null);
-    const spr = LATE[rig?.body]?.has(p.id) ? NOTHING : pic ? rotateSprite(pic.rgba, pic.w, pic.h, angle, pic.pivot) : (p.id === "held" ? turnThing : rotateSprite)(p.rgba, p.w, p.h, angle, pv);
+    const spr = late?.has(p.id) ? NOTHING : pic ? rotateSprite(pic.rgba, pic.w, pic.h, angle, pic.pivot) : (p.id === "held" ? turnThing : rotateSprite)(p.rgba, p.w, p.h, angle, pv);
     const tl = placeSprite(spr, P);
     map.set(p.id, { part: p, id: p.id, z: zOf(p), angle, P, spr, x: tl.x, y: tl.y, ...(form ? { form } : {}) });
   }
-  SHAPERS[rig?.body]?.(rig, pose, map);   // kinds that redraw their parts in a pose (a bent band, thin legs)
+  SHAPERS[soft]?.(rig, pose, map);   // people with feet, and kinds that redraw their parts in a pose (a bent band, thin legs)
   const list = [...map.values()].filter(pl => pl.spr.w > 0).map((pl, i) => ({ pl, i }))
     .sort((u, v) => u.pl.z - v.pl.z || u.i - v.i).map(u => u.pl);
   return { list, map, main };
@@ -1019,6 +1021,101 @@ function putPart(rig, pose, id, { x, y, angle }) {
   return out;
 }
 
+// ── legs with a knee and an ankle (people with feet: leg_*_upper > leg_*_lower > foot_*) ──
+// Bones are measured from straight down, + = forward: a thigh at 30 has the knee in front. knee = thigh - shin: 0 = straight, + = bent the way a
+// knee bends. Knees are never given, they come from where hip and ankle are (two bones, one solution: the knee in front).
+
+const SIDES = ["back", "front"], downFrom = (a, b) => Math.atan2(b.x - a.x, b.y - a.y) / DEG;
+
+/** the legs as the figure stands: joints, lengths, the foot round its ankle. null = not both legs have all three parts */
+function walkerOf(rig) {
+  const { byId, has } = chain(rig);
+  if (!SIDES.every(s => has(`leg_${s}_upper`) && has(`leg_${s}_lower`) && has(`foot_${s}`) && byId.get(`leg_${s}_upper`).parent === "torso" && byId.get(`leg_${s}_lower`).parent === `leg_${s}_upper` && byId.get(`foot_${s}`).parent === `leg_${s}_lower`)) return null;
+  const fk = forwardKinematics(rig, {}), out = {};
+  for (const s of SIDES) {
+    const hip = fk[`leg_${s}_upper`], knee = fk[`leg_${s}_lower`], ankle = fk[`foot_${s}`], foot = byId.get(`foot_${s}`), flat = soleOf(foot, 0);
+    out[s] = { side: s, hip, knee, ankle, foot, flat, thigh: Math.max(0.5, Math.hypot(knee.x - hip.x, knee.y - hip.y)), shin: Math.max(0.5, Math.hypot(ankle.x - knee.x, ankle.y - knee.y)), up: downFrom(hip, knee), low: downFrom(knee, ankle), long: Math.max(1, flat.toe - flat.heel + 1) };
+    out[s].reach = out[s].thigh + out[s].shin;
+  }
+  out.L = (out.front.reach + out.back.reach) / 2;                             // hip to ankle, stretched
+  out.mid = (out.front.hip.x + out.back.hip.x) / 2;
+  return out;
+}
+
+/** thigh, shin and knee (degrees) of both legs in a pose, null without feet. For tests and for looking at: → { front: { thigh, shin, knee }, back } */
+export function legAngles(rig, pose = {}) {
+  if (!walkerOf(rig)) return null;
+  const fk = forwardKinematics(rig, pose);
+  return Object.fromEntries(SIDES.map(s => { const thigh = downFrom(fk[`leg_${s}_upper`], fk[`leg_${s}_lower`]), shin = downFrom(fk[`leg_${s}_lower`], fk[`foot_${s}`]); return [s, { thigh, shin, knee: wrapDeg(thigh - shin), pitch: -wrapDeg(fk[`foot_${s}`].angle) }]; }));
+}
+
+/**
+ * Where the ankle is for a foot: dx = whole pixels from where it stands as drawn, up = pixels its lowest point is over its line, pitch = degrees,
+ * + = toe up. On the ground it rolls: toe up over the heel, heel up over the toe, and neither slides.
+ */
+function ankleFor(v, { dx = 0, up = 0, pitch = 0 }) {
+  const s = pitch ? soleOf(v.foot, -pitch) : v.flat;
+  return { x: v.ankle.x + Math.round(dx) + (pitch > 0 ? v.flat.heel - s.heel : pitch < 0 ? v.flat.toe - s.toe : 0), y: v.ankle.y + v.flat.low - s.low - Math.round(up) };
+}
+
+/**
+ * A leg between a hip and an ankle. The knee is as bent as the way between them says, at least `least` and at most `most` degrees: what that
+ * leaves over the hip gives way: towards the foot at most `slack` pixels (the thigh would come out of the belt), away from it more (it goes up under the belt). → { hip, thigh, shin, knee, off: pixels the hip gave way, short: pixels that still lack }
+ */
+function bendLeg(v, hip, ankle, { least = 0, most = 150, slack = 0 } = {}) {
+  const far = k => Math.sqrt(v.thigh ** 2 + v.shin ** 2 + 2 * v.thigh * v.shin * Math.cos(k * DEG)), dx = ankle.x - hip.x, dy = ankle.y - hip.y, is = Math.max(1e-6, Math.hypot(dx, dy)), max = far(Math.max(0, least)), min = far(most);
+  const want = is > max ? max : is < min ? min : is, off = Math.max(slack && -Math.max(slack, 0.3 * v.reach), Math.min(slack, is - want)), h = { x: hip.x + dx / is * off, y: hip.y + dy / is * off }, l = Math.min(is - off, far(0)), way = Math.atan2(ankle.x - h.x, ankle.y - h.y);
+  const b = Math.acos(Math.max(-1, Math.min(1, (v.thigh ** 2 + l * l - v.shin ** 2) / (2 * v.thigh * Math.max(1e-6, l))))), th = way + b, kx = h.x + v.thigh * Math.sin(th), ky = h.y + v.thigh * Math.cos(th), ax = h.x + l * Math.sin(way), ay = h.y + l * Math.cos(way), sh = Math.atan2(ax - kx, ay - ky);
+  return { hip: h, thigh: th / DEG, shin: sh / DEG, knee: wrapDeg((th - sh) / DEG), off: Math.abs(off), short: Math.max(0, is - off - far(0)) };
+}
+
+/** puts a leg into a pose: hip (world), directions of thigh and shin, pitch of the foot */
+function setLeg(rig, pose, v, { hip, thigh, shin, pitch = 0 }) {
+  const s = v.side, { byId } = chain(rig), T = forwardKinematics(rig, { x: pose.x, y: pose.y, rot: { torso: num(pose.rot?.torso) } }).torso, u = byId.get(`leg_${s}_upper`), tpv = pivotOf(byId.get("torso")), at = atOf(u);
+  const a = v.up - thigh, b = v.low - shin, [x, y] = turn(hip.x - T.x, hip.y - T.y, -T.angle), r3 = n => Math.round(n * 1000) / 1000, sx = r3(x - (at.x - tpv.x)), sy = r3(y - (at.y - tpv.y));
+  const { [u.id]: _, [`leg_${s}_lower`]: __, [`foot_${s}`]: ___, ...sh } = pose.shift || {}, { shift: ____, ...out } = pose;
+  // (from the turns as stored, so the foot has exactly the pitch its place was worked out for)
+  const ru = normAngle(a - T.angle), rl = normAngle(b - a);
+  out.rot = { ...pose.rot, [u.id]: ru, [`leg_${s}_lower`]: rl, [`foot_${s}`]: normAngle(-pitch - T.angle - ru - rl) };
+  if (Math.abs(sx) > 0.001 || Math.abs(sy) > 0.001) sh[u.id] = { x: sx, y: sy };
+  if (Object.keys(sh).length) out.shift = sh;
+  return out;
+}
+
+/** the hip of a leg under a body that is turned and moved (the belt goes with the body, the hips stay level) */
+function hipUnder(rig, pose, v) { const fk = forwardKinematics(rig, { x: pose.x, y: pose.y, rot: { torso: num(pose.rot?.torso) } }); return { x: fk[`leg_${v.side}_upper`].x, y: fk[`leg_${v.side}_upper`].y }; }
+
+/**
+ * Both legs for a body at (x, y) from where the pose has it. feet: { front, back: { dx, up, pitch, or: other pitches that are as good, on: or so many pixels further on, want: the bend the
+ * knee should have, most: the bend it may have, least, upright: the shin stands upright } }, hips (side) → { x, y }: how far a hip is moved from its place, slack: how far it gives way.
+ * → legsAt(x, y) → { cost, legs: { front, back } }: the dearer, the more a leg lacks, a knee is bent too far, a hip has to give way
+ */
+function legsUnder(rig, pose, feet, { slack = 0, hips = () => ({ x: 0, y: 0 }) } = {}) {
+  const W = walkerOf(rig), per = 1 / Math.max(1, 0.02 * W.L), sides = SIDES.map(s => { const f = feet[s], h = hipUnder(rig, pose, W[s]), by = hips(s); return { s, f, hx: h.x + by.x, hy: h.y + by.y, ways: [f.pitch || 0, ...(f.or || [])].map(Math.round).flatMap((pitch, i) => [0, ...(f.on || [])].map((on, j) => ({ pitch, i: i + 8 * j, at: ankleFor(W[s], { ...f, dx: (f.dx || 0) + on, pitch }) }))) }; });
+  return (x, y) => {
+    let cost = 0;
+    const legs = {};
+    for (const { s, f, hx, hy, ways } of sides) {
+      let best = null;
+      for (const { pitch, i, at } of ways) {
+        const most = f.most ?? 150, q = bendLeg(W[s], { x: hx + x, y: hy + y }, at, { least: f.least || 0, most, slack }), c = 40 * q.short * per + 1.2 * q.off * per + 2 * Math.max(0, q.knee - most) + (f.want === undefined ? 0 : 0.12 * Math.abs(q.knee - f.want)) + (f.upright ? 0.3 * Math.max(0, Math.abs(q.shin) - 8) : 0) + 0.5 * i;
+        if (!best || c < best.c - 1e-9) best = { c, leg: { ...q, pitch } };
+      }
+      cost += best.c; legs[s] = best.leg;
+    }
+    return { cost, legs };
+  };
+}
+const setLegs = (rig, pose, legs) => { const W = walkerOf(rig); return SIDES.reduce((q, s) => setLeg(rig, q, W[s], legs[s]), pose); };
+
+/** both feet where they belong, the body as near as possible to where the pose has it: it gives way by whole pixels, at most ± free.x / free.y */
+function standOn(rig, pose, feet, { free = { x: 0, y: 0 }, still = 1, ...more } = {}) {
+  const at = legsUnder(rig, pose, feet, more), per = 1 / Math.max(1, 0.02 * walkerOf(rig).L), fx = Math.round(free.x), fy = Math.round(free.y);
+  let best = null;
+  for (let x = -fx; x <= fx; x++) for (let y = -fy; y <= fy; y++) { const q = at(x, y), cost = q.cost + still * (0.3 * Math.abs(x) + 0.5 * Math.abs(y)) * per; if (!best || cost < best.cost - 1e-9) best = { cost, x, y, legs: q.legs }; }
+  return setLegs(rig, { ...pose, x: num(pose.x) + best.x, y: num(pose.y) + best.y }, best.legs);
+}
+
 /** whole pixels for a figure of this size (written for one 64 high) */
 const pxOf = rig => { const k = (num(rig.height) || restInfo(rig).height || 54) / 64; return v => (v ? Math.sign(v) * Math.max(Math.abs(v) < 0.5 ? 0 : 1, Math.round(Math.abs(v) * k)) : 0); };
 /** { part: { x, y } } without the zeros, or null */
@@ -1074,8 +1171,40 @@ const STEP = [
   { x: -1.3, shin: 24, up: 0.05 }, { x: 0.35, shin: 16, up: 0.14 }, { x: 1.8, shin: -12, up: 0.08 }
 ];
 
+/**
+ * The same with an ankle: the path of one foot over the cycle. x: in steps (4 d; 0 = under the body), up: of the leg, pitch: + = toe up; want / most:
+ * how far the knee is and may be bent while it carries him. Heel first, flat and giving a little, straight under the body and behind it, up on the
+ * toes; then it swings, the knee leads, the foot hangs, the toe comes up again.
+ */
+const GAIT = [
+  { x: 0.5, pitch: 16, or: [10, 22], want: 7, most: 22 }, { x: 0.25, want: 16, most: 24 }, { x: 0, want: 7, most: 22 }, { x: -0.25, want: 6, most: 22 }, { x: -0.5, pitch: -22, or: [-14, -30], want: 14, most: 25 },
+  { x: -0.5, up: 0.02, pitch: -34, most: 78 }, { x: -0.08, up: 0.13, pitch: -16, most: 78 }, { x: 0.38, up: 0.08, pitch: 8, most: 60 }
+];
+const LEG = /^(leg|foot)_/, withLegs = (pose, q) => { const only = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => LEG.test(k))), not = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !LEG.test(k))), sh = { ...not(pose.shift), ...only(q.shift) }, { shift: _, ...out } = pose; return { ...out, rot: { ...not(pose.rot), ...only(q.rot) }, ...(Object.keys(sh).length ? { shift: sh } : {}) }; };
+
+function walkPlan(rig, W, lean) {
+  const L = W.L, d = Math.max(2, Math.round(0.235 * L)), all = L + (W.front.flat.low + W.back.flat.low) / 2;
+  const footOf = (s, k) => {
+    const g = GAIT[k % 8], v = W[s], most = Math.asin(Math.min(1, 0.3 * all / v.long)) / DEG, steep = p => Math.max(-most, p || 0);   // (a long foot doesn't stand up as steeply)
+    // (two tracks almost in one: he is seen from the side now, however he stood)
+    return { ...g, dx: Math.round(W.mid + (v.hip.x - W.mid) * 0.08 - v.ankle.x) + Math.round(4 * g.x * d), up: g.up ? Math.max(g.up > 0.1 ? 2 : 1, Math.round(g.up * all)) : 0, pitch: steep(g.pitch), or: (g.or || []).map(steep), on: g.up ? [0.1, 0.2, 0.3].map(v => Math.max(1, Math.round(v * L))) : [] };
+  };
+  // (one leg is often drawn a little longer than the other: its hip is a little higher, or the shorter one couldn't take the same step)
+  const spare = s => W[s].reach - (W[s].ankle.y - W[s].hip.y), even = s => { const v = (spare("front") + spare("back")) / 2 - spare(s), m = Math.max(1, 0.06 * L); return Math.max(-m, Math.min(m, v)); };
+  const stand = { x: 0, y: 0, rot: lean ? { torso: lean } : {} }, at = Array.from({ length: 8 }, (_, i) => legsUnder(rig, stand, { front: footOf("front", i), back: footOf("back", i + 4) }, {
+    slack: Math.max(1, 0.05 * L), hips: s => ({ x: (W.mid - W[s].hip.x) * 0.65 + (s === "front" ? 1 : -1) * 0.05 * L * Math.cos(Math.PI * i / 4), y: even(s) })
+  }));
+  // the body is as high as the legs say, the same on both sides: what is best for the two frames of each phase, and never a jump between phases. It sinks
+  // when the foot comes down flat and rises over the standing leg: about this much (BOB), at least by two pixels, or he glides
+  const amp = Math.max(1, 0.03 * L), BOB = [0, 1, -0.3, -1].map(v => v * amp), one = Math.max(1, 0.02 * L);
+  const most = Math.max(2, Math.round(0.12 * L)), ys = Array.from({ length: 2 * most + 1 }, (_, i) => i - most), cost = [0, 1, 2, 3].map(i => ys.map(y => at[i](0, y).cost + at[i + 4](0, y).cost)), jump = Math.max(1, Math.round(0.05 * L));
+  let best = null;
+  ys.forEach((a, i) => ys.forEach((b, j) => { if (Math.abs(a - b) > jump || (best && cost[0][i] + cost[1][j] >= best.c)) return; ys.forEach((c, k) => { if (Math.abs(b - c) > jump) return; ys.forEach((e, l) => { if (Math.abs(c - e) > jump || Math.abs(e - a) > jump || Math.max(a, b, c, e) - Math.min(a, b, c, e) < 2) return; const v = cost[0][i] + cost[1][j] + cost[2][k] + cost[3][l] + (0.1 * Math.abs(a + b + c + e) + 1.2 * (Math.abs(b - a - BOB[1]) + Math.abs(c - a - BOB[2]) + Math.abs(e - a - BOB[3]))) / one; if (!best || v < best.c - 1e-9) best = { c: v, y: [a, b, c, e] }; }); }); }));
+  return { d, frames: at.map((q, i) => setLegs(rig, { ...stand, y: best.y[i % 4] }, q(0, best.y[i % 4]).legs)) };
+}
+
 function walkCut(rig, opts) {
-  const px = pxOf(rig), { at: ofLeg, H, L } = legsOf(rig), d = ofLeg(0.19, 2), b = ofLeg(0.035, 1), lean = H >= 110 ? 2 : 0;   // (a few degrees only roughen a small picture)
+  const feet = walkerOf(rig), px = pxOf(rig), { at: ofLeg, H, L } = legsOf(rig), plan = feet && walkPlan(rig, feet, H >= 110 ? 2 : 0), d = plan ? plan.d : ofLeg(0.19, 2), b = ofLeg(0.035, 1), lean = H >= 110 ? 2 : 0;   // (a few degrees only roughen a small picture)
   const bob = [0, 1, 0, b > 1 ? -0.5 : -1];                   // contact, down, passing, up (higher, and the leg behind doesn't reach the ground)
   const wave = [1, 1, 0, -1, -1, -1, 0, 1];                   // near leg in front … far leg in front
   const at = (list, i) => list[((i % list.length) + list.length) % list.length];
@@ -1113,7 +1242,7 @@ function walkCut(rig, opts) {
     return best.leg;
   };
   for (let i = 0; i < 8; i++) {
-    const s = wave[i], late = at(wave, i - 1), y = Math.round(b * at(bob, i)), was = Math.round(b * at(bob, i - 1)), turnOf = (t, a) => a * Math.cos(Math.PI * t / 4);
+    const s = wave[i], late = at(wave, i - 1), y = plan ? plan.frames[i].y : Math.round(b * at(bob, i)), was = plan ? at(plan.frames, i - 1).y : Math.round(b * at(bob, i - 1)), turnOf = (t, a) => a * Math.cos(Math.PI * t / 4);
     const shift = shifts({
       // the shoulders turn against the hips, the elbows follow a frame later, the cape bobs a frame later. The head follows the
       // body a little late too, but never further off it than a pixel: the collar would open
@@ -1122,7 +1251,7 @@ function walkCut(rig, opts) {
       // the thigh that comes forward pushes the skirt, then it falls back (moved, not turned: a turn breaks its pattern)
       skirt: { x: px([1, 1, 0, -1][i % 4]), y: was - y }
     });
-    const body = placements(rig, poseFromWorld(rig, { y, world: { torso: lean, head: 0 } })).map.get("torso"), step = [["back", i + 4], ["front", i]].filter(([side]) => legs.includes(side)).map(([side, k]) => [side, legAt(side, k % 8, body)]);
+    const body = placements(rig, poseFromWorld(rig, { y, world: { torso: lean, head: 0 } })).map.get("torso"), step = plan ? [] : [["back", i + 4], ["front", i]].filter(([side]) => legs.includes(side)).map(([side, k]) => [side, legAt(side, k % 8, body)]);
     frames.push(holdWeapon(rig, W, armed ? hold.wp : -45, (lift, wp) => {
       let pose = poseFromWorld(rig, {
         y, shift,
@@ -1133,6 +1262,7 @@ function walkCut(rig, opts) {
         },
         dir: !armed ? {} : hold === LOW ? { arm_front_upper: liftDir(hold.fu + turnOf(i, 10), lift), arm_front_lower: liftDir(hold.fl + turnOf(i - 1, 10), lift) } : carry(lift, 10 * s), weapon: wp
       });
+      if (plan) pose = withLegs(pose, plan.frames[i]);
       for (const [side, leg] of step) pose = putFoot(rig, pose, side, leg);
       return held ? carryHeld(rig, pose, held, held.stands && !(armed && held.side === "front") ? STICK[i] : null, d) : pose;
     }));
@@ -1166,6 +1296,40 @@ function idleCut(rig, opts) {
   return { id: "idle", fps: 5, loop: true, frames };
 }
 
+/**
+ * The legs of a blow (11 frames, the hit is 7 to 9), for people with feet. The lunge is worked out from the bones: the far leg in front with its shin
+ * upright, the knee over the foot and bent by 34; the near one behind, nearly straight and up on its toes, which stay where they are. From that: how far the far foot
+ * steps and where the hips are. u: how much of the way the body has gone, sink: … down, step: … the far foot. leans: the turn of the body, frame by frame.
+ * long: a skirt down to the ground takes a small step. → poses with x, y, the turn of the body and the legs
+ */
+const BLOW = [
+  null, { x: -0.02, y: 0.015 }, { x: -0.07, y: 0.03, far: { step: 0.1, up: 0.04, pitch: 6 } }, { x: -0.09, y: 0.04, far: { step: 0.35, up: 0.08, pitch: 12 } },
+  { u: 0.3, sink: 0.5, far: { step: 0.85, up: 0.04, pitch: 14 }, near: 0.25 }, { u: 0.8, sink: 0.9, far: { step: 1 }, near: 0.6 }, { u: 1, sink: 1, far: { step: 1 }, near: 1 }, { u: 1, sink: 1, far: { step: 1 }, near: 1 }, { u: 0.94, sink: 0.95, far: { step: 1 }, near: 0.9 },
+  { u: 0.4, sink: 0.5, far: { step: 0.5, up: 0.05, pitch: 4 }, near: 0.25 }, { x: 0.02, y: 0.01 }
+];
+function blowLegs(rig, W, leans, long) {
+  const L = W.L, F = W.back, N = W.front, all = L + (F.flat.low + N.flat.low) / 2, knee = long ? 12 : 34, heel = -Math.round(Math.min(long ? 8 : 30, Math.asin(Math.min(1, 0.36 * all / N.long)) / DEG));
+  const toe = ankleFor(N, { pitch: heel }), y = F.ankle.y - F.shin - F.thigh * Math.cos(knee * DEG) - F.hip.y, behind = Math.sqrt(N.thigh ** 2 + N.shin ** 2 + 2 * N.thigh * N.shin * Math.cos(8 * DEG)), x = toe.x + Math.sqrt(Math.max(0, behind ** 2 - (toe.y - N.hip.y - y) ** 2)) - N.hip.x;
+  const far0 = Math.max(0.15 * L, Math.min(1.1 * L, F.hip.x + x + F.thigh * Math.sin(knee * DEG) - F.ankle.x)), small = Math.max(1, Math.round(0.06 * L)), free = { x: Math.max(1, 0.08 * L), y: Math.max(1, 0.1 * L) }, slack = Math.max(1, 0.04 * L);
+  // (the two legs are never drawn quite alike: the step that fits both best, on whole pixels)
+  let step = Math.round(far0), at = { x: Math.round(x), y: Math.round(y) }, least = Infinity;
+  for (let s = -4; s <= 4; s++) {
+    const dx = Math.round(far0) + s * small;
+    if (dx < 0.12 * L || dx > 1.15 * L) continue;
+    const q = legsUnder(rig, { x: 0, y: 0, rot: leans[6] ? { torso: leans[6] } : {} }, { back: { dx, want: knee, most: 38, upright: true }, front: { pitch: heel, want: 8, most: 38 } }, { slack });
+    for (let u = -Math.round(free.x) - 2 * small; u <= free.x + 2 * small; u++) for (let v = -Math.round(free.y); v <= free.y; v++) { const c = q(Math.round(x) + u, Math.round(y) + v).cost + 0.1 * Math.abs(s) + 0.05 * (Math.abs(u) + Math.abs(v)) / small; if (c < least - 1e-9) { least = c; step = dx; at = { x: Math.round(x) + u, y: Math.round(y) + v }; } }
+  }
+  return BLOW.map((k, i) => {
+    const pose = { x: 0, y: 0, rot: leans[i] ? { torso: leans[i] } : {} };
+    if (!k) return pose;
+    const on = k.u === 1 || k.u === 0.94;
+    return standOn(rig, { ...pose, x: k.u !== undefined ? Math.round(k.u * at.x) : k.x < -0.05 ? Math.min(-1, Math.round(k.x * L)) : Math.round(k.x * L), y: Math.round(k.u === undefined ? (long ? 0 : k.y * L) : k.sink * at.y) }, {
+      back: { dx: Math.round((k.far?.step || 0) * step), up: k.far?.up ? Math.max(1, Math.round(k.far.up * all)) : 0, pitch: k.far?.pitch || 0, most: k.far?.up ? 80 : 38, ...(on ? { want: knee, upright: true } : {}) },
+      front: { pitch: (k.near || 0) * heel, most: 38, ...(on ? { want: 8 } : {}) }
+    }, { free: on ? { x: 0, y: 1 } : k.u === undefined ? { x: 0, y: free.y } : free, slack, still: 0.5 });
+  });
+}
+
 /** how far the near shoulder is from the far one, pixels: what it can come forward when the body turns into a blow */
 const wideOf = rig => { const m = placements(rig, {}).map, f = m.get("arm_front_upper"), b = m.get("arm_back_upper"), H = num(rig.height) || 54; return Math.max(0.12 * H, Math.min(0.24 * H, f && b ? b.P.x - f.P.x : 0.18 * H)); };
 
@@ -1196,13 +1360,14 @@ function punchCut(rig) {
   // the stance: the feet most of a leg length apart, however they were drawn; at least a small step
   const step = Math.max(at(0.2), at(robe ? 0.4 : 0.95) - (kf && kn ? Math.max(0, Math.round(kf.P.x - kn.P.x)) : 0));
   const foot = f => ({ dx: Math.round((f?.x || 0) * step), up: f?.up ? at(f.up, 1) : 0, shin: robe ? 0 : f?.shin || 0 });
+  const W = walkerOf(rig), legs = W && blowLegs(rig, W, K.map(k => (robe ? (k.lean || 0) / 2 : k.lean || 0)), robe);
   const frames = K.map((k, i) => {
-    const was = K[Math.max(0, i - 1)], bx = at(k.x || 0), dir = k.fu === undefined ? {} : { arm_front_upper: k.fu, arm_front_lower: k.fl, arm_back_upper: k.bu, arm_back_lower: k.bl };
+    const was = K[Math.max(0, i - 1)], bx = legs ? legs[i].x : at(k.x || 0), dir = k.fu === undefined ? {} : { arm_front_upper: k.fu, arm_front_lower: k.fl, arm_back_upper: k.bu, arm_back_lower: k.bl };
     let pose = poseFromWorld(rig, {
-      x: bx, y: robe ? 0 : at(k.y || 0), shift: shifts({ arm_front_upper: { x: Math.round((k.turn || 0) * wide) } }), bend: robe && bx ? { skirt: { x: -Math.round(0.6 * bx) } } : null,
+      x: bx, y: legs ? legs[i].y : robe ? 0 : at(k.y || 0), shift: shifts({ arm_front_upper: { x: Math.round((k.turn || 0) * wide) } }), bend: robe && bx ? { skirt: { x: -Math.round(0.6 * bx) } } : null,
       world: { torso: robe ? (k.lean || 0) / 2 : k.lean || 0, head: 0, skirt: 0, cape: Math.max(-6, Math.min(16, 40 * ((k.x || 0) - (was.x || 0)))) }, dir
     });
-    pose = putFoot(rig, putFoot(rig, pose, "back", foot(k.far)), "front", foot(k.near));
+    pose = legs ? withLegs(pose, legs[i]) : putFoot(rig, putFoot(rig, pose, "back", foot(k.far)), "front", foot(k.near));
     pose = offGround(rig, pose, robe ? ["cape"] : undefined);
     return notUnder(rig, robe ? robeUp(rig, pose) : pose);
   });
@@ -1242,6 +1407,7 @@ function swingCut(rig, opts) {
   // short legs don't lunge as far
   const { L, H } = legsOf(rig), low = v => px(v * Math.min(1, L / (0.36 * H)));
   const foot = f => ({ dx: low(f?.dx || 0) + Math.round(wide * Math.max(0, f?.dx || 0) / 10), up: low(f?.up || 0), shin: f?.shin || 0 });
+  const F = walkerOf(rig), steps = F && blowLegs(rig, F, K.map(k => k.lean), false);
   const frames = K.map((k, i) => {
     const was = K[Math.max(0, i - 1)];
     const asDrawn = blade && (i === 0 || i === K.length - 1);   // starts and ends the way it stands
@@ -1249,11 +1415,12 @@ function swingCut(rig, opts) {
     const cloth = robe ? { bend: { skirt: { x: -Math.round(px(k.x) * 0.6) } } } : {};   // the hem comes after the body
     const pose = offGround(rig, holdWeapon(rig, W, k.wp, (lift, wp) => {
       let pose = poseFromWorld(rig, {
-        x: low(k.x), y: low(robe ? k.y / 2 : k.y), ...cloth, shift: blade?.side === "back" ? null : shifts({ arm_front_upper: { x: Math.round((k.turn || 0) * wideOf(rig)) } }),
+        x: steps ? steps[i].x : low(k.x), y: steps ? steps[i].y : low(robe ? k.y / 2 : k.y), ...cloth, shift: blade?.side === "back" ? null : shifts({ arm_front_upper: { x: Math.round((k.turn || 0) * wideOf(rig)) } }),
         world: { torso: k.lean, head: 0, skirt: 0, cape: Math.max(-6, Math.min(16, 3 * (k.x - was.x))), ...(stay ? { arm_back_upper: 0, arm_back_lower: 0 } : {}) },
         dir: asDrawn ? {} : { [`arm_${A[0]}_upper`]: liftDir(k.fu, lift), [`arm_${A[0]}_lower`]: liftDir(k.fl, lift), ...(stay ? {} : { [`arm_${A[1]}_upper`]: k.bu, [`arm_${A[1]}_lower`]: k.bl }) },
         weapon: wp, weaponBehind: Boolean(k.behind)
       });
+      if (steps) return withLegs(pose, steps[i]);
       pose = putFoot(rig, pose, "back", foot(k.far));
       return putFoot(rig, pose, "front", foot(k.near));
     }), robe ? ["cape"] : undefined);
@@ -1302,11 +1469,11 @@ function lieDown(rig, pose, legs, more = p => p, nod = 0) {
     if (v !== null) pose = move(pose, id, "torso", clamp(v, up, down));
   }
   for (const [side, above] of legs ? [["front", 0], ["back", 2]] : [["front", 0]]) {
-    const hip = `leg_${side}_upper`, knee = `leg_${side}_lower`;
-    let v = gap(pose, [hip, knee]);
+    const hip = `leg_${side}_upper`, knee = `leg_${side}_lower`, foot = `foot_${side}`;
+    let v = gap(pose, [hip, knee, foot]);
     if (v !== null) pose = move(pose, hip, "torso", clamp(v - px(above), 5, 5));
     v = gap(pose, [knee]);
-    if (v !== null) pose = move(pose, knee, hip, clamp(v - px(above), 2, 2));
+    if (v !== null && !has.has(foot)) pose = move(pose, knee, hip, clamp(v - px(above), 2, 2));
   }
   // the cape lies flat under the body: the turn (and slide towards the head, where the shoulders hide its edge) that leaves
   // the least of it standing up over the body, its edge on the line
@@ -1317,6 +1484,15 @@ function lieDown(rig, pose, legs, more = p => p, nod = 0) {
       let q = { ...pose, rot: { ...pose.rot, cape: normAngle(num(pose.rot && pose.rot.cape) + t) }, shift: { ...pose.shift, cape: { x: num(at.x), y: num(at.y) - px(up) } } };
       q = move(q, "cape", "torso", clamp(Math.min(0, gap(q, ["cape"])), 12, 0));
       if (gap(q, ["cape"]) >= 0) flat.push({ q, out: capeOver(rig, q) + Math.abs(t) / 20 + up / 8 });
+    }
+    // (people with feet: one that still stands up over the body is folded)
+    if (has.has("foot_front") && (!flat.length || Math.min(...flat.map(v => v.out)) > 5)) {
+      const wide = has.byId.get("cape").w;
+      for (const k of [0.3, 0.55, 0.75]) for (let t = -40; t <= 40; t += 10) {
+        let q = { ...pose, bend: { ...pose.bend, cape: { x: 0, fold: Math.round(k * wide) } }, rot: { ...pose.rot, cape: normAngle(num(pose.rot && pose.rot.cape) + t) } };
+        q = move(q, "cape", "torso", clamp(Math.min(0, gap(q, ["cape"])), 12, 0));
+        if (gap(q, ["cape"]) >= 0) flat.push({ q, out: capeOver(rig, q) + Math.abs(t) / 20 + 4 * k });
+      }
     }
     if (flat.length) pose = flat.reduce((a, b) => (b.out < a.out ? b : a)).q;
   }
@@ -1330,6 +1506,40 @@ function capeOver(rig, pose) {
   let n = 0;
   for (const v of list) if (v.id === "cape") for (let x = 0; x < v.spr.w; x++) for (let y = 0; y < v.spr.h; y++) if (solid(v, x, y) && v.y + y < (top.get(v.x + x) ?? Infinity)) n++;
   return n;
+}
+
+/**
+ * The legs of a fall, for people with feet (8 frames). On the feet: where the body is (x, y, of the leg) and the feet (dx, up of the leg, pitch), the knees give
+ * way forward; on the back: where the thigh points (90 = straight forward, more = up) and how far the knee is bent. near / far.
+ */
+const DOWN = [
+  { x: -0.08, y: 0.02, near: { want: 10, most: 40 }, far: { pitch: 8, want: 4, most: 40 } },
+  { x: -0.28, y: 0.06, near: { dx: -0.36, pitch: -12, want: 20, most: 50 }, far: { pitch: 18, want: 6, most: 40 } },
+  { x: -0.42, y: 0.26, near: { dx: -0.3, want: 70, most: 100 }, far: { dx: 0.12, pitch: 22, want: 35, most: 90 } },
+  { x: -0.5, y: 0.62, near: { dx: 0.1, want: 105, most: 130 }, far: { dx: 0.4, up: 0.14, pitch: 34, want: 60, most: 120 } },
+  { near: { thigh: 112, knee: 62 }, far: { thigh: 126, knee: 44 } }, { near: { thigh: 108, knee: 44 }, far: { thigh: 118, knee: 52 } },
+  { near: { thigh: 92, knee: 8 }, far: { thigh: 96, knee: 14 } }, { near: { thigh: 91, knee: 3 }, far: { thigh: 92, knee: 6 } }
+];
+function fallen(rig, W, f, D, build, nod) {
+  const L = W.L, all = L + (W.front.flat.low + W.back.flat.low) / 2;
+  if (D.x !== undefined) {
+    const foot = v => ({ ...v, dx: Math.round((v.dx || 0) * L), up: v.up ? Math.max(1, Math.round(v.up * all)) : 0 });
+    return notUnder(rig, offGround(rig, standOn(rig, { ...build(0), x: Math.round(D.x * L), y: Math.round(D.y * all) }, { front: foot(D.near), back: foot(D.far) }, { free: { x: 0.12 * L, y: 0.1 * L }, slack: Math.max(1, 0.05 * L), still: 0.5 })));
+  }
+  // (a foot hangs at a right angle to the shin, the toes a little forward)
+  const put = (q, s, thigh, knee) => setLeg(rig, q, W[s], { hip: hipUnder(rig, q, W[s]), thigh, shin: thigh - knee, pitch: f.lie > 1 ? 90 : Math.round(thigh - knee - 8) });
+  // a leg that lies: turned as little as brings the heel down to where the thigh lies
+  const flat = {};
+  if (f.lie > 1) for (const s of SIDES) {
+    const { thigh, knee } = s === "front" ? D.near : D.far, q = build(0), end = m => m.y + m.spr.h;
+    let least = Infinity;
+    for (let a = -10; a <= 4; a += 2) { const m = placements(rig, put(q, s, thigh + a, knee)).map, v = Math.abs(end(m.get(`foot_${s}`)) - Math.max(end(m.get(`leg_${s}_upper`)), end(m.get(`leg_${s}_lower`)))) + Math.abs(a) / 8; if (v < least - 1e-9) { least = v; flat[s] = a; } }
+  }
+  const legs = pose => SIDES.reduce((q, s) => { const { thigh, knee } = s === "front" ? D.near : D.far; return put(q, s, thigh + (flat[s] || 0), knee); }, pose);
+  const pose = tuckCape(rig, more => legs(build(more)));
+  if (!f.lie) return pose;
+  const q = lieDown(rig, pose, f.lie > 1, undefined, nod);
+  return f.lie > 1 ? armDown(rig, q) : q;
 }
 
 function deathCut(rig) {
@@ -1356,16 +1566,21 @@ function deathCut(rig) {
       arm_front_upper: f.fu, arm_front_lower: f.fl, arm_back_upper: f.bu + up, arm_back_lower: f.bl + up
     }
   });
-  const lying = (f, tilt, nod) => { const q = lieDown(rig, tuckCape(rig, more => build(f, more, tilt)), f.lie > 1, undefined, nod); return f.lie > 1 ? armDown(rig, q) : q; };
+  const lying = (f, tilt, nod) => { if (walkerOf(rig)) return fallen(rig, walkerOf(rig), f, DOWN[K.indexOf(f)], more => build({ ...f, f: null }, more, tilt), nod); const q = lieDown(rig, tuckCape(rig, more => build(f, more, tilt)), f.lie > 1, undefined, nod); return f.lie > 1 ? armDown(rig, q) : q; };
   // a head much thicker than the body would have to lie far above the neck: the shoulders come up with it and the head is turned up,
   // as little as brings it back to the collar
-  const off = (tilt, nod) => { const s = lying(K[7], tilt, nod).shift?.head; return s ? Math.hypot(s.x, s.y) : 0; };
+  // (how the head lies has nothing to do with legs and cape: people with feet are tried without them, drawing those takes the time)
+  const bare = walkerOf(rig) && { ...rig, slice: true, parts: rig.parts.filter(p => !LEG.test(p.id) && p.id !== "cape" && p.id !== "skirt") };
+  const tried = (f, tilt, nod) => (bare ? lieDown(bare, groundPose(bare, poseFromWorld(bare, { x: px(f.x), world: { torso: f.torso + tilt, head: f.head, arm_front_upper: f.fu, arm_front_lower: f.fl, arm_back_upper: f.bu + tilt, arm_back_lower: f.bl + tilt } })), false, undefined, nod) : lying(f, tilt, nod));
+  const off = (tilt, nod) => { const s = tried(K[7], tilt, nod).shift?.head; return s ? Math.hypot(s.x, s.y) : 0; };
   let tilt = 0, nod = 0;
   if (rest.has("head") && off(0, 0) > px(6)) {
     let best = Infinity;
     for (let a = 0; a <= 20; a += 4) for (let b = 0; b <= 35; b += 5) { const v = off(a, b) / px(1) + a / 8 + b / 12; if (v < best - 1e-9) { best = v; tilt = a; nod = b; } }
   }
   // sinking down on short legs the knee comes so near the hip that the thigh would stick out of the body: the foot goes further forward then
+  const W = walkerOf(rig);
+  if (W) return { id: "death", fps: 10, loop: false, frames: K.map((f, i) => fallen(rig, W, f, DOWN[i], more => build({ ...f, f: null }, more, i < 4 ? 0 : i === 4 ? tilt / 2 : tilt), nod)) };
   const { L, H } = legsOf(rig), reach = (pose, side, at) => {
     const id = `leg_${side}_upper`, off = q => { const v = q.shift?.[id]; return v ? Math.hypot(v.x, v.y) : 0; };
     let best = putFoot(rig, pose, side, at), least = off(best);
@@ -1462,18 +1677,20 @@ function swingHeld(rig, held) {
   const foot = f => ({ dx: px(f?.dx || 0), up: px(f?.up || 0), shin: robe ? 0 : f?.shin || 0 });
   // a staff that stands up is brought down, one that is level is thrust, a small thing is just held out
   const turnOf = held.pole ? t => (Math.abs(Math.sin(held.dir * DEG)) > 0.64 ? t : t / 6) : t => t / 3;
+  const F = walkerOf(rig), steps = F && blowLegs(rig, F, K.map(() => 0), false);
   const frames = K.map((k, i) => {
-    const was = K[Math.max(0, i - 1)], late = (was.x || 0) - (k.x || 0), bx = px(k.x || 0), hx = px(k.hx || 0), hy = px(k.hy || 0);
+    const was = K[Math.max(0, i - 1)], late = (was.x || 0) - (k.x || 0), bx = steps ? steps[i].x : px(k.x || 0), down = steps ? steps[i].y : px(k.y || 0), hx = px(k.hx || 0), hy = px(k.hy || 0);
     let pose = poseFromWorld(rig, {
-      x: bx, y: px(k.y || 0),
+      x: bx, y: down,
       // the head goes first into the blow, the other arm swings against it, the hem comes after
       shift: shifts({ head: { x: Math.sign(bx) * (Math.abs(k.x || 0) > 3 ? 1 : 0) }, [`arm_${other}_upper`]: { x: -px((k.hx || 0) / 5) }, [`arm_${other}_lower`]: { x: -px((k.hx || 0) / 5) } }),
       bend: robe && bx ? { skirt: { x: Math.round(-bx * 0.7) } } : null,
       world: { cape: Math.max(-6, Math.min(16, -3 * late)) }
     });
-    for (const [side, f] of [["back", k.far], ["front", k.near]]) pose = putFoot(rig, pose, side, foot(f));
+    if (steps) pose = withLegs(pose, steps[i]);
+    else for (const [side, f] of [["back", k.far], ["front", k.near]]) pose = putFoot(rig, pose, side, foot(f));
     if (arm && rest.has(arm)) {
-      const a = rest.get(arm).P, to = { x: a.x + bx + hx, y: a.y + px(k.y || 0) + hy, angle: 0 };
+      const a = rest.get(arm).P, to = { x: a.x + bx + hx, y: a.y + down + hy, angle: 0 };
       if (up !== arm && rest.has(up)) pose = { ...pose, shift: { ...pose.shift, [up]: { x: Math.round(hx / 2), y: Math.round(hy / 2) } } };
       pose = putPart(rig, pose, arm, to);
     }
@@ -1737,9 +1954,9 @@ export function death(rig, opts = {}) {
 export const ANIMATION_TEMPLATES = { walk, idle, swing, death };
 /**
  * Goes up when the templates of a rig cut from the standing picture move differently: actions saved from an older version
- * and never changed by hand get the new motion (rig.json: anims.<action>.v / own). Versions 1 and 2 are kept in rig-old.js.
+ * and never changed by hand get the new motion (rig.json: anims.<action>.v / own). Versions 1 to 3 are kept in rig-old.js.
  */
-export const TEMPLATE_VERSION = 3;
+export const TEMPLATE_VERSION = 4;
 
 /** an animation template by id ("walk" / "idle" / "swing" / "death"), or null. opts: { weapon } */
 export function animationFor(rig, id, opts = {}) {
@@ -2315,7 +2532,7 @@ function softParts(rig, pose, map) {
   for (const id of LATE.dragon) { const m = map.get(id); if (m && !drawn.has(id)) { const p = m.part, pic = m.form || (pose && pose.bend && pose.bend[id] ? bent(p, pose.bend[id]) : null); m.spr = pic ? rotateSprite(pic.rgba, pic.w, pic.h, m.angle, pic.pivot) : rotateSprite(p.rgba, p.w, p.h, m.angle, pivotOf(p)); Object.assign(m, placeSprite(m.spr, m.P)); } }
 }
 
-function softChain({ root, ids, as, end }, pose, map, fk, rest, drawn) {
+function softChain({ root, ids, as, end, free }, pose, map, fk, rest, drawn) {
   // (from the trunk on, as far as there is a piece on the piece before it)
   const line = end ? ids.slice().reverse() : ids, have = [];
   for (const id of line) { const m = map.get(id); if (!m || m.part.parent !== (have.at(-1) || root) || m.part.w * m.part.h <= 1) break; have.push(id); }
@@ -2328,7 +2545,7 @@ function softChain({ root, ids, as, end }, pose, map, fk, rest, drawn) {
   const ox = R.P.x - fk[root].x, oy = R.P.y - fk[root].y, asMap = new Map(), at = {}, was = {};
   for (const [id, n] of name) { const m = map.get(id); asMap.set(n, { ...m, id: n, part: { ...m.part, id: n, parent: name.get(m.part.parent) || null } }); at[n] = { x: fk[id].x + ox, y: fk[id].y + oy, angle: fk[id].angle }; was[n] = rest[id]; }
   // (it comes out of the trunk the way it was drawn; bent far it gives way there too, or the bend would be a knot)
-  const base = wrapDeg(fk[root].angle + 0.6 * wrapDeg(fk[have[0]].angle - fk[root].angle)), B = bandRest(null, asMap, run, "body", was), X = Math.round(at[run[0]].x), Y = Math.round(at[run[0]].y), q = B.stations.map(s => stationAt(s, at, X, Y));
+  const base = wrapDeg(fk[root].angle + (free || 0.6) * wrapDeg(fk[have[0]].angle - fk[root].angle)), B = bandRest(null, asMap, run, "body", was), X = Math.round(at[run[0]].x), Y = Math.round(at[run[0]].y), q = B.stations.map(s => stationAt(s, at, X, Y));
   // (another size across the way it goes = thicker or thinner there, as in bandOf)
   const fat = run.map((n, i) => { const p = asMap.get(n).part, v = pose.size && pose.size[ids[as.indexOf(n)]]; return v ? Math.max(0.3, Math.min(3, B.upright[i] ? (p.w + Math.round(num(v.w))) / p.w : (p.h + Math.round(num(v.h))) / p.h)) : 1; }), key = q.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join("|") + `~${base.toFixed(1)}~${fat.map(v => v.toFixed(2)).join()}`;
   let pics = B.drawn.get(key);
@@ -2440,5 +2657,59 @@ function drawFan(F, A, C, by, fx, fy) {
 /** for shared/bodies/dragon-moves.js */
 export const fanTools = { leadOf: fanLead };
 SHAPERS.dragon = softParts;
+
+// ─── legs of people: thigh and shin as one bent limb, the foot as it is ────────
+
+/** (a hip is a ball: the thigh comes out of the body the way it goes) */
+const LEG_CHAINS = ["back", "front"].map(s => ({ root: "torso", ids: [`leg_${s}_lower`, `leg_${s}_upper`], as: ["front2", "front1"], end: `foot_${s}`, free: 1 }));
+function softLegs(rig, pose, map) {
+  const drawn = new Set();
+  if (pose && [pose.rot, pose.shift, pose.size].some(o => o && Object.keys(o).length)) {
+    const fk = forwardKinematics(rig, pose), rest = forwardKinematics(rig, {});
+    for (const c of LEG_CHAINS) softChain(c, pose, map, fk, rest, drawn);
+    for (const s of ["back", "front"]) if (drawn.has(`leg_${s}_lower`)) neatAnkle(map, s);
+  }
+  turnLate(LATE.walker, pose, map, drawn);
+}
+
+const ankleCache = new WeakMap();
+/**
+ * The shin is bent, the foot is drawn as it is: where they meet a slit of a pixel or two may be left open, and single pixels hang beside the limb. The slits (shin on
+ * one side, foot on the other) are closed with the darker of the two, pixels that touch at most one other are left out. Only the pictures of this call are changed.
+ */
+function neatAnkle(map, s) {
+  const m = map.get(`leg_${s}_lower`), u = map.get(`leg_${s}_upper`), f = map.get(`foot_${s}`);
+  if (!m || !f || !u || !m.spr.w || !f.spr.w) return;
+  let kept = ankleCache.get(m.spr.rgba);
+  if (!kept) { kept = new Map(); ankleCache.set(m.spr.rgba, kept); }
+  const key = `${f.x - m.x},${f.y - m.y},${f.angle},${u.x - m.x},${u.y - m.y}`, had = kept.get(key);
+  if (had && had.foot === f.spr.rgba && had.thigh === u.spr.rgba) { m.spr = had.spr; m.x += had.dx; m.y += had.dy; return; }
+  const M = 2, w = m.spr.w + 2 * M, h = m.spr.h + 2 * M, src = keysCached(m.spr.rgba, m.spr.w, m.spr.h), foot = keysCached(f.spr.rgba, f.spr.w, f.spr.h), top = u.spr.w ? keysCached(u.spr.rgba, u.spr.w, u.spr.h) : null, out = new Uint32Array(w * h);
+  for (let y = 0; y < m.spr.h; y++) for (let x = 0; x < m.spr.w; x++) out[(y + M) * w + x + M] = src[y * m.spr.w + x];
+  const on = (k, q, x, y) => { const a = x - M + m.x - q.x, b = y - M + m.y - q.y; return k && a >= 0 && b >= 0 && a < q.spr.w && b < q.spr.h ? k[b * q.spr.w + a] : 0; }, shin = (x, y) => (x >= 0 && y >= 0 && x < w && y < h ? out[y * w + x] : 0), light = c => (c & 255) + ((c >>> 8) & 255) + ((c >>> 16) & 255), fill = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!out[y * w + x] && !on(foot, f, x, y)) {
+    let c = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const [a, b] of [[1, 1], [1, 2], [2, 1]]) { const p = shin(x + dx * a, y + dy * a), q = on(foot, f, x - dx * b, y - dy * b); if (!c && p && q) c = light(p) < light(q) ? p : q; }
+    if (c) fill.push([y * w + x, c]);
+  }
+  for (const [k, c] of fill) out[k] = c;
+  const loose = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (out[y * w + x]) { let n = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if ((a || b) && (shin(x + a, y + b) || on(foot, f, x + a, y + b) || on(top, u, x + a, y + b))) n++; if (n <= 1) loose.push(y * w + x); }
+  for (const k of loose) out[k] = 0;
+  const cr = fill.length || loose.length ? cropKeys(out, w, h) : null, made = cr ? { spr: { ...m.spr, rgba: rgbaOf(cr.keys), w: cr.w, h: cr.h, ox: m.spr.ox - M + cr.x, oy: m.spr.oy - M + cr.y }, dx: cr.x - M, dy: cr.y - M } : { spr: m.spr, dx: 0, dy: 0 };
+  if (kept.size > 20) kept.clear();
+  kept.set(key, { ...made, foot: f.spr.rgba, thigh: u.spr.rgba });
+  m.spr = made.spr; m.x += made.dx; m.y += made.dy;
+}
+/** what placements() left to a shaper (LATE) and the shaper didn't draw is turned the way every other part is */
+function turnLate(ids, pose, map, drawn) {
+  for (const id of ids) {
+    const m = map.get(id);
+    if (!m || drawn.has(id)) continue;
+    const p = m.part, pic = m.form || (pose && pose.bend && pose.bend[id] ? bent(p, pose.bend[id]) : null);
+    m.spr = pic ? rotateSprite(pic.rgba, pic.w, pic.h, m.angle, pic.pivot) : rotateSprite(p.rgba, p.w, p.h, m.angle, pivotOf(p)); Object.assign(m, placeSprite(m.spr, m.P));
+  }
+}
+SHAPERS.walker = softLegs;
 /** parts placements() doesn't turn, because the shaper of that kind draws them (or turns them itself): turning a wing twice takes most of the time */
-const LATE = { __proto__: null, dragon: new Set(["neck", "neck_top", "tail", "tail_mid", "tail_tip", "wing_front_tip", "wing_back_tip"]) };
+const LATE = { __proto__: null, dragon: new Set(["neck", "neck_top", "tail", "tail_mid", "tail_tip", "wing_front_tip", "wing_back_tip"]), walker: new Set(["leg_front_upper", "leg_front_lower", "leg_back_upper", "leg_back_lower"]) };

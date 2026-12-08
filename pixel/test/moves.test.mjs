@@ -1,7 +1,7 @@
 // node pixel/test/moves.test.mjs — how people cut from the standing picture move (shared/rig.js): legs of 20 to 55 % of the height, bare
 // hands, a weapon from the library, big heads; and that the templates of version 2 are still recognised (shared/rig-old.js)
 import { guessJoints, guessLabels, rigFromLabels, ready } from "../shared/slice.js";
-import { renderPose, restInfo, animationFor, posePlacements, canvasForAnimation, handFor, TEMPLATE_VERSION } from "../shared/rig.js";
+import { renderPose, restInfo, animationFor, posePlacements, canvasForAnimation, handFor, legAngles, TEMPLATE_VERSION } from "../shared/rig.js";
 import { oldAnimationFor } from "../shared/rig-old.js";
 import { castFigure } from "./cast-figures.mjs";
 import { chibi, side, gown } from "./slice-figures.mjs";
@@ -13,6 +13,7 @@ const hash = a => { let v = 7; for (const b of a) v = (v * 31 + b) >>> 0; return
 const solid = (m, x, y) => { const i = Math.floor(x) - m.x, j = Math.floor(y) - m.y; return i >= 0 && j >= 0 && i < m.spr.w && j < m.spr.h && m.spr.rgba[(j * m.spr.w + i) * 4 + 3] >= 128; };
 const at = (rig, p) => posePlacements(rig, p).map;
 const V2_SUM = 2422051507;   // the same number came out of animationFor in the rig.js of version 2 (12-08, before the change)
+const V3_SUM = 4018681133;   // … of version 3 (a4ee0fa)
 const ACTS = ["walk", "idle", "swing", "death"];
 const plain = { lower: "none", hat: null, holds: null, shield: false, cape: false, kind: "person", turn: 0.9, back: null, blade: false };
 const person = (seed, H, head, more) => { const g = castFigure(seed, { ...plain, H, head, ...more }); return { name: `头占 ${Math.round(head * 100)}%、高 ${H}`, rig: { ...rigFromLabels(g.f, g.main, g.J).rig, slice: true } }; };
@@ -31,7 +32,8 @@ const legOf = rig => { const m = at(rig, {}), by = restInfo(rig).by + 1; return 
   ] };
   const numbers = v => ACTS.flatMap(k => [undefined, { aim: -45, reach: 30 }].map(weapon => oldAnimationFor(rig, k, { weapon, v }))), sum = v => hash([...JSON.stringify(numbers(v), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
   check(sum(2) === V2_SUM, `第 2 版模板的数字没变（${sum(2)}）`);
-  check(TEMPLATE_VERSION === 3 && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), "没说是第几版就是第 1 版");
+  check(TEMPLATE_VERSION === 4 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
+  check(ACTS.every(k => JSON.stringify(oldAnimationFor(rig, k, { v: 3 })) === JSON.stringify(animationFor(rig, k))), "没有单独的脚的骨骼：动作还是第 3 版的");
   // (a small figure with empty hands breathes as before)
   check(["walk", "swing", "death"].every(k => JSON.stringify(oldAnimationFor(rig, k, { v: 2 }).frames) !== JSON.stringify(animationFor(rig, k).frames)), "走路、攻击、死亡和第 2 版不一样");
 }
@@ -40,7 +42,8 @@ const legOf = rig => { const m = at(rig, {}), by = restInfo(rig).by + 1; return 
 const people = [0.62, 0.5, 0.4, 0.3, 0.18, 0.1].flatMap(h => [person(7, 60, h), person(7, 130, h)]);
 const share = people.map(({ rig }) => legOf(rig) / rig.height);
 check(Math.min(...share) < 0.23 && Math.max(...share) > 0.5, `试的人腿长占身高 ${Math.round(100 * Math.min(...share))}% 到 ${Math.round(100 * Math.max(...share))}%`);
-for (const { name, rig } of [...people, ofCut("大头短腿", chibi.f), ofCut("正侧面", side.f)]) {
+// (their answers have no feet: these are the legs of two parts, as they were. Legs with feet: at the end)
+for (const { name, rig } of people) {
   const L = legOf(rig), by = restInfo(rig).by, w = animationFor(rig, "walk").frames, cv = canvasForAnimation(rig, w), off = [], lift = [], shin = [], ups = [];
   const sole = (pose, s) => { const { spr, x, y, angle } = at(rig, pose).get(`leg_${s}_lower`); let a = spr.w, b = -1; for (let j = Math.max(0, spr.h - 2); j < spr.h; j++) for (let i = 0; i < spr.w; i++) if (spr.rgba[(j * spr.w + i) * 4 + 3] >= 128) { a = Math.min(a, i); b = Math.max(b, i); } return { heel: x + a, toe: x + b, up: by - (y + spr.h - 1), angle }; };
   for (const [s, from] of [["front", 0], ["back", 4]]) {
@@ -88,6 +91,49 @@ for (const head of [0.45, 0.3]) {
   check(off(animationFor(rig, "idle").frames) <= 1 && off(animationFor(rig, "walk").frames) <= 1, `${name}：喘气、走路时头离领子不超过 1 像素`);
   const de = animationFor(rig, "death").frames, by = restInfo(rig).by, gap = id => { const m = at(rig, de.at(-1)).get(id); return by - (m.y + m.spr.h - 1); };
   check(off(de) <= 0.1 * rig.height && ["head", "torso", "leg_front_lower"].every(id => gap(id) >= 0 && gap(id) <= 0.03 * rig.height), `${name}：躺下以后头、身体、腿都着地，头离脖子 ${Math.round(off(de))} 像素`);
+}
+
+// ─── legs with a knee and an ankle ───
+// Never again: a knee that bends backwards. People cut by the program itself, so they have feet of their own.
+{
+  const all = [["大头短腿", chibi.f], ["正侧面", side.f], ...Array.from({ length: 40 }, (_, i) => [`人 ${i + 1}`, castFigure(i + 1, { holds: null, shield: false }).f])].map(([name, f]) => ofCut(name, f)).filter(v => legAngles(v.rig));
+  const bad = { back: [], walk: [], swing: [], slide: [], even: [], under: [], lunge: [], lie: [], calm: [] }, most = { back: 0, walk: 0, swing: 0 };
+  for (const { name, rig } of all) {
+    const H = rig.height, by0 = at(rig, {}), low = (p, s) => { const m = at(rig, p).get(`foot_${s}`), o = by0.get(`foot_${s}`); return o.y + o.spr.h - m.y - m.spr.h; };
+    for (const [id, weapon] of [["walk"], ["idle"], ["swing"], ["walk", { aim: -45, reach: 0.3 * H }], ["swing", { aim: -45, reach: 0.4 * H }], ["death"]]) {
+      const f = animationFor(rig, id, { weapon }).frames, A = f.map(p => legAngles(rig, p));
+      f.forEach((p, i) => {
+        for (const s of ["front", "back"]) {
+          const k = A[i][s].knee, up = low(p, s);
+          most.back = Math.min(most.back, k);
+          if (k < -3) bad.back.push(`${name} ${id} ${i + 1}`);
+          if (up <= 0 && id in { walk: 1, swing: 1 }) { most[id] = Math.max(most[id], k); if (k > (id === "walk" ? 25.5 : 40.5)) bad[id].push(`${name} ${i + 1}`); }
+          if (id !== "death" && up < 0) bad.under.push(`${name} ${id} ${i + 1}`);
+        }
+      });
+      if (id === "idle" && f.some(p => ["front", "back"].some(s => { const m = at(rig, p).get(`foot_${s}`), o = by0.get(`foot_${s}`); return m.x !== o.x || m.y !== o.y || m.angle; }))) bad.calm.push(name);
+      if (id === "walk") {
+        // the standing foot goes back by the same every frame: heel first, flat, up on the toe; both legs lift the same
+        const ends = (p, s) => { const { spr, x } = at(rig, p).get(`foot_${s}`); let a = spr.w, b = -1; for (let j = Math.max(0, spr.h - 2); j < spr.h; j++) for (let i = 0; i < spr.w; i++) if (spr.rgba[(j * spr.w + i) * 4 + 3] >= 128) { a = Math.min(a, i); b = Math.max(b, i); } return [x + a, x + b]; };
+        const way = ["front", "back"].map((s, o) => { const q = f.map((_, i) => ends(f[(i + 4 * o) % 8], s)); return [q[0][0] - q[1][0], q[1][0] - q[2][0], q[2][0] - q[3][0], q[3][1] - q[4][1]]; }), d = way[0][1];
+        if (d < 2 || way.flat().some(v => v !== d)) bad.slide.push(`${name} ${way.join(" / ")}`);
+        if (["front", "back"].map((s, o) => f.map((_, i) => low(f[(i + 4 * o) % 8], s)).join()).reduce((a, b) => a === b) === false || [0, 1, 2, 3].some(i => f[i].y !== f[i + 4].y)) bad.even.push(name);
+      }
+      // the hit: the front knee over the foot, the rear leg nearly straight, its heel up
+      if (id === "swing") { const a = A[6]; if (!(a.back.knee >= 10 && Math.abs(a.back.shin) <= 20 && a.front.knee <= 25 && a.front.pitch <= -8)) bad.lunge.push(`${name} ${[a.back.knee, a.back.shin, a.front.knee, a.front.pitch].map(Math.round)}`); }
+      if (id === "death") { const a = A.at(-1); if (!["front", "back"].every(s => a[s].knee <= 15 && Math.abs(a[s].thigh - 90) < 10) || Math.max(A[2].front.knee, A[3].front.knee) < 45) bad.lie.push(name); }
+    }
+  }
+  const say = l => (l.length ? `：${l.length} 处，${l.slice(0, 4).join("；")}` : "");
+  check(all.length >= 30 && !bad.back.length, `${all.length} 个人、每个动作的每一帧：膝盖从不往后弯（最少 ${Math.round(most.back)}°）${say(bad.back)}`);
+  check(!bad.walk.length, `走路：踩着地的腿最多弯 25°（${Math.round(most.walk)}°）${say(bad.walk)}`);
+  check(!bad.swing.length, `攻击：踩着地的腿最多弯 40°（${Math.round(most.swing)}°）${say(bad.swing)}`);
+  check(!bad.slide.length, `走路：踩地的脚每帧退一样多，不打滑${say(bad.slide)}`);
+  check(!bad.even.length, `走路：两条腿抬得一样高，身体两边颠得一样${say(bad.even)}`);
+  check(!bad.under.length, `脚不陷进地里${say(bad.under)}`);
+  check(!bad.calm.length, `待机：两只脚平放，一点不动${say(bad.calm)}`);
+  check(!bad.lunge.length, `打中那一帧：前腿膝盖在脚上面，后腿差不多伸直、脚跟抬起${say(bad.lunge)}`);
+  check(!bad.lie.length, `倒下：膝盖往前软下去，躺平以后腿差不多是直的${say(bad.lie)}`);
 }
 
 console.log(fails ? `${fails} 项没过` : `全部通过（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`);

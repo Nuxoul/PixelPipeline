@@ -11,7 +11,7 @@ await S.ready(); await S.ready();
 check(awake() && !S.cutNote() && S.cutVersion() === S.CUT_VERSION, "要切的时候加载，没有提示");
 const { WEIGHTS, BODY } = await import("../shared/seer-weights.js"), g = castFigure(7001), a = S.guessLabels(g.f), again = S.guessLabels({ ...g.f, rgba: g.f.rgba.slice() });
 check(a.every((v, i) => v === again[i]) && Object.keys(S.guessJoints(g.f)).length === S.SLICE_JOINTS.length && SEER_JOINTS.every(id => S.SLICE_JOINTS.some(j => j.id === id)), "同一张图每次都分得一样，关节点齐全");
-check(pack(flat(WEIGHTS)).includes(WEIGHTS) && BODY.type === "human" && bodyTypeOf({}) === "human" && String(BODY.parts) === String(S.SLICE_PARTS.map(p => p.id)), "解开再打包还是那份数据，写着是给人用的；没写体型的骨骼就是人");
+check(pack(flat(WEIGHTS)).includes(WEIGHTS) && BODY.type === "human" && bodyTypeOf({}) === "human" && String(BODY.parts) === String(S.SLICE_PARTS.slice(0, 13).map(p => p.id)), "解开再打包还是那份数据，写着是给人用的；没写体型的骨骼就是人");
 
 // what happens to somebody whose file is gone, cut short, or full of rubbish (each in its own process)
 for (const [name, text] of [["没有文件", null], ["文件缺了一半", `export const BODY = ${JSON.stringify(BODY)}; export const WEIGHTS = ${JSON.stringify(WEIGHTS.slice(0, 1000))};`], ["不是数据", `export const BODY = ${JSON.stringify(BODY)}; export const WEIGHTS = "***";`], ["给别的体型练的", `export const BODY = { type: "spider", parts: [], joints: [] }; export const WEIGHTS = ${JSON.stringify(WEIGHTS)};`], ["语法坏了", "export const WEIGHTS = "]]) {

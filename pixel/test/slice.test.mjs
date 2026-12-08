@@ -1,4 +1,5 @@
 // node pixel/test/slice.test.mjs — standing picture → rig without AI (shared/slice.js), on made-up figures whose parts are known
+import { castFigure } from "./cast-figures.mjs";
 import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf, ready } from "../shared/slice.js";
 import { PART_IDS } from "../shared/parts.js";
 import { frameFromRegion } from "../shared/character.js";
@@ -43,15 +44,17 @@ function strays(lab, w, h) {
 }
 
 // ─── names ───
-check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS.length === 13 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西（存着的编号不变），每个有中文名、颜色、先后");
-check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 14, "颜色不重样；14 个关节点");
+check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS[13].id === "foot_back" && SLICE_PARTS[14].id === "foot_front" && SLICE_PARTS.length === 15 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西、两只脚（存着的编号不变），每个有中文名、颜色、先后");
+check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 16, "颜色不重样；16 个关节点");
 
 // ─── the guess ───
+/** the figures are drawn without an ankle: a foot counts as the lower leg */
+const noFeet = lab => lab.map(v => (v && v === L.foot_front ? L.leg_front_lower : v && v === L.foot_back ? L.leg_back_lower : v));
 for (const [name, g, want, least] of [
   ["大头短腿、两腿分开", chibi, { neck: [29, 25], shoulder_front: [21, 29], elbow_front: [19, 35], hand_front: [19, 44], knee_front: [23, 55], knee_back: [36, 55], shoulder_back: [37, 28], hand_back: [40, 43] }, 0.85],
   ["正侧面、只看得见一条腿", side, { neck: [20, 23], shoulder_front: [18.5, 28], elbow_front: [19, 34], hand_front: [19.5, 42], knee_front: [20, 53], knee_back: [20, 53] }, 0.85]
 ]) {
-  const { f, truth, x0, y0 } = g, J = guessJoints(f), lab = guessLabels(f, J), H = f.h;
+  const { f, truth, x0, y0 } = g, J = guessJoints(f), full = guessLabels(f, J), lab = noFeet(full), H = f.h;
   const off = Object.entries(want).map(([k, [x, y]]) => [k, J[k] ? Math.hypot(J[k].x - (x - x0), J[k].y - (y - y0)) / H : 9]).filter(e => e[1] > 0.09);
   check(!off.length, `${name}：关节点都在该在的地方${off.length ? "，偏了：" + off.map(e => `${e[0]} ${Math.round(e[1] * 100)}%`).join("、") : ""}`);
   let same = 0, all = 0, lost = 0;
@@ -67,12 +70,16 @@ for (const [name, g, want, least] of [
   check(strays(lab, f.w, f.h) === 0, `${name}：没有孤零零的单个像素`);
 }
 
+/** what a leg stands on: its foot, or the lower leg of a figure without feet */
+const footId = (rig, side) => (rig.parts.some(p => p.id === `foot_${side}`) ? `foot_${side}` : `leg_${side}_lower`);
 /** how the templates move: what makes a walk slide, a blow flip over, breathing hop */
 function motion(name, rig, H, up = 2) {
   const by = restInfo(rig).by, n = (a, b) => Math.round((b - a) * 100) / 100;
+  // (steps and lunges go by the legs, hip to ground, not by the height: a short-legged figure doesn't have to lunge as far)
+  const thigh = posePlacements(rig, {}).map.get("leg_front_upper"), leg = thigh ? by + 1 - thigh.P.y : H;
   /** the sole of a lower leg: first and last column of its two lowest rows, pixels above the line */
   const sole = (pose, side) => {
-    const { spr, x, y } = posePlacements(rig, pose).map.get(`leg_${side}_lower`);
+    const { spr, x, y } = posePlacements(rig, pose).map.get(footId(rig, side));
     let a = spr.w, b = -1;
     for (let j = Math.max(0, spr.h - 2); j < spr.h; j++) for (let i = 0; i < spr.w; i++) if (spr.rgba[(j * spr.w + i) * 4 + 3] >= 128) { a = Math.min(a, i); b = Math.max(b, i); }
     return { heel: x + a, toe: x + b, up: by - (y + spr.h - 1) };
@@ -85,7 +92,7 @@ function motion(name, rig, H, up = 2) {
   }
   const d = gait.front.back[1];
   check(d >= 0.04 * H && Object.values(gait).every(g => g.back.every(v => v === d)), `${name}：走路踩地的脚每帧都往后退一样多，两只脚都不打滑（${gait.front.back.join(" ")} / ${gait.back.back.join(" ")}）`);
-  check(gait.front.up.join() === gait.back.up.join() && Math.max(...gait.front.up) >= 0.04 * H && gait.front.up.slice(0, 5).every(v => v === 0), `${name}：两条腿抬得一样高（${gait.front.up.join(" ")}）`);
+  check(gait.front.up.join() === gait.back.up.join() && Math.max(...gait.front.up) >= Math.min(0.04 * H, 0.1 * leg) && gait.front.up.slice(0, 5).every(v => v === 0), `${name}：两条腿抬得一样高（${gait.front.up.join(" ")}）`);
   const head = w.map(p => posePlacements(rig, p).map.get("head").P.y);
   check(Math.max(...head) - Math.min(...head) >= 2 && head.every((v, i) => Math.abs(v - head[(i + 1) % 8]) <= Math.ceil(H / 60)), `${name}：走路头一点一点地上下，没有跳（${head.join(" ")}）`);
 
@@ -93,7 +100,7 @@ function motion(name, rig, H, up = 2) {
   const turns = dirs.slice(1).map((a, i) => Math.abs(((a - dirs[i]) % 360 + 540) % 360 - 180));
   check(sw.length >= 8 && sw.length <= 12 && Math.max(...turns) <= 90 && turns.filter(t => t > 45).length <= 1, `${name}：挥砍的剑一路转过去，没有一帧翻半圈（${dirs.join(" ")}）`);
   const bodyX = sw.map(p => p.x), hit = bodyX.indexOf(Math.max(...bodyX));
-  check(Math.min(...bodyX.slice(0, hit)) < 0 && bodyX[hit] >= 0.1 * H && dirs[hit] === 45 && dirs[hit + 1] === 45 && Math.abs(bodyX.at(-1)) <= 2, `${name}：挥砍先往后坐、再冲出去、砍中停一下、回到原处（身体 ${bodyX.join(" ")}）`);
+  check(Math.min(...bodyX.slice(0, hit)) < 0 && bodyX[hit] >= Math.min(0.1 * H, 0.3 * leg) && dirs[hit] === 45 && dirs[hit + 1] === 45 && Math.abs(bodyX.at(-1)) <= 2, `${name}：挥砍先往后坐、再冲出去、砍中停一下、回到原处（身体 ${bodyX.join(" ")}）`);
   const near = sw.map(p => sole(p, "front")), far = sw.map(p => sole(p, "back"));
   check(near.every(s => s.toe === near[0].toe && s.up === 0) && far[hit].heel - far[0].heel >= 0.1 * H && far.some(s => s.up > 0), `${name}：后脚不滑，前脚抬起来往前跨一步（${far[hit].heel - far[0].heel} 像素）`);
   const guard = animationFor(rig, "idle", { weapon }).frames[0], h0 = handFor(rig, guard, { snap: true, aim: -45 });
@@ -111,7 +118,7 @@ function motion(name, rig, H, up = 2) {
 
   // lying: the whole length rests on the ground, not one arm or the cape that holds the rest up
   const rests = bakeAnimation(rig, de).frames.slice(-2).map(({ all: q }) => { let n = 0, on = 0; for (let x = 0; x < q.w; x++) for (let y = q.h - 1; y >= 0; y--) if (q.rgba[(y * q.w + x) * 4 + 3] >= 128) { n++; if (q.by - y <= 3) on++; break; } return on / n; });
-  const high = de.frames.slice(-2).map(p => { const m = posePlacements(rig, p).map, by = restInfo(rig).by; return Math.max(...["torso", "head", "leg_front_lower"].map(k => m.get(k)).filter(v => v && v.spr.w).map(v => by - (v.y + v.spr.h - 1))); });
+  const high = de.frames.slice(-2).map(p => { const m = posePlacements(rig, p).map, by = restInfo(rig).by; return Math.max(...["torso", "head", footId(rig, "front")].map(k => m.get(k)).filter(v => v && v.spr.w).map(v => by - (v.y + v.spr.h - 1))); });
   check(rests.every(v => v >= 0.7) && high.every(v => v <= up), `${name}：躺下以后整个人贴着地（${rests.map(v => Math.round(v * 100) + "%").join(" ")}，头 / 身体 / 近侧腿最多离地 ${Math.max(...high)} 像素）`);
 
   // the legs are never pulled out of the hips
@@ -119,6 +126,37 @@ function motion(name, rig, H, up = 2) {
   check(pull <= 0.16 * H, `${name}：腿在胯那里最多挪 ${n(0, pull)} 像素（身高 ${H}）`);
   // what was saved before the templates changed is still recognised (shared/rig-old.js)
   check(["walk", "idle", "swing", "death"].every(k => { const a = oldAnimationFor(rig, k, { weapon }); return a.frames.length === { walk: 8, idle: 4, swing: 6, death: 6 }[k] && JSON.stringify(a.frames) !== JSON.stringify(animationFor(rig, k, { weapon }).frames); }), `${name}：老模板还在，认得出以前存的动作`);
+}
+
+// ─── three parts to a leg ───
+{
+  const deg = (a, b) => Math.atan2(b.x - a.x, b.y - a.y) * 180 / Math.PI, people = [["大头短腿", chibi.f], ["正侧面", side.f], ...Array.from({ length: 30 }, (_, k) => [`${52000 + k} 号`, castFigure(52000 + k, { kind: "person", lower: ["none", "skirt", "tabard", "tunic"][k % 4], H: [38, 48, 64, 110][(k >> 2) % 4] }).f])], bad = [], tops = [];
+  for (const [name, f] of people) {
+    const J = guessJoints(f), lab = guessLabels(f, J), { rig, report } = rigFromLabels(f, lab, J), by = Object.fromEntries(rig.parts.map(p => [p.id, p]));
+    if (!J.hip_front) { if (by.foot_front || by.foot_back) bad.push(`${name}：长袍不该有脚`); continue; }
+    if (report.match !== 1 || restDiff(rig, f)) bad.push(`${name}：站着不是原图`);
+    for (const s of ["front", "back"]) {
+      const a = J[`hip_${s}`], k = J[`knee_${s}`], e = J[`ankle_${s}`];
+      if (!a || !k || !e || ![`leg_${s}_upper`, `leg_${s}_lower`, `foot_${s}`].every(id => by[id])) { bad.push(`${name}：${s} 缺一段`); continue; }
+      if (by[`foot_${s}`].parent !== `leg_${s}_lower` || by[`leg_${s}_lower`].parent !== `leg_${s}_upper`) bad.push(`${name}：${s} 挂错了`);
+      if (deg(a, k) - deg(k, e) < -3) bad.push(`${name}：${s} 膝盖站着就往后弯 ${Math.round(deg(a, k) - deg(k, e))} 度`);
+      if (Math.abs((k.y - a.y) / (e.y - a.y) - 0.5) > 0.16) bad.push(`${name}：${s} 膝盖不在胯和脚踝中间（${((k.y - a.y) / (e.y - a.y)).toFixed(2)}）`);
+      // the thigh is there down to the knee, whatever hides it: nearly every point of the bone is drawn (where the picture has anything at all: elsewhere standing would show it)
+      const th = by[`leg_${s}_upper`]; let on = 0, of = 0; for (let t = 0; t <= 10; t++) { const dx = (k.x - a.x) * t / 11, dy = (k.y - a.y) * t / 11, x = Math.floor(th.pivot.x + dx), y = Math.floor(th.pivot.y + dy); if (color(f.rgba, Math.floor(a.y + dy) * f.w + Math.floor(a.x + dx)) < 0) continue; of++; if (x >= 0 && y >= 0 && x < th.w && y < th.h && th.rgba[(y * th.w + x) * 4 + 3] >= 128) on++; } tops.push(of ? on / of : 1);
+    }
+  }
+  check(!bad.length, `${people.length} 个人：每条腿都是大腿、小腿、脚，膝盖在中间、不往后弯，站着 = 原图${bad.length ? `\n     ${bad.slice(0, 10).join("\n     ")}` : ""}`);
+  check(Math.min(...tops) >= 0.6 && tops.filter(v => v < 0.9).length <= 0.05 * tops.length, `大腿一直到膝盖都有，裙子、前襟挡住的也补上了（最少的 ${Math.round(100 * Math.min(...tops))}%）`);
+
+  // a cut from before there were feet: no feet, and the same whatever the page adds to the joints
+  const f = chibi.f, J = guessJoints(f), full = guessLabels(f, J), was = noFeet(full), { ankle_front, ankle_back, ...Jold } = J, a = rigFromLabels(f, was, Jold).rig, b = rigFromLabels(f, was, J).rig, sum = r => JSON.stringify(r.parts.map(p => [p.id, p.w, p.h, p.pivot, p.at, hash(p.rgba)]));
+  check(!a.parts.some(p => /^foot_/.test(p.id)) && sum(a) === sum(b) && restDiff(a, f) === 0, "以前切的（没有脚）：还是没有脚，两条腿都在，补不补脚踝都一样");
+  // feet painted on one leg only: nothing gets lost
+  const one = rigFromLabels(f, full.map(v => (v === L.foot_back ? L.leg_back_lower : v)), Jold).rig;
+  check(restDiff(one, f) === 0 && ["leg_front_upper", "leg_front_lower", "foot_front", "leg_back_upper", "leg_back_lower"].every(id => one.parts.some(p => p.id === id)), "只给一条腿涂了脚：哪条腿都没丢，站着还是原图");
+  // an ankle moved by hand: the line between shin and foot goes with it, nothing else changes
+  const up = { ...J, ankle_front: { x: J.ankle_front.x, y: J.ankle_front.y - 3 } }, l = guessLabels(f, up), n = (q, id) => q.filter(v => v === L[id]).length, leg = v => /^(leg|foot)_front/.test(SLICE_PARTS[v - 1]?.id || ""), others = l.every((v, i) => v === full[i] || (leg(v) && leg(full[i]))) && Math.abs(n(l, "leg_front_upper") - n(full, "leg_front_upper")) <= 3;
+  check(n(l, "foot_front") > n(full, "foot_front") && others, `拖脚踝：脚和小腿的分界跟着走，别的不变（脚 ${n(full, "foot_front")} → ${n(l, "foot_front")} 像素）`);
 }
 
 // ─── the rig ───
@@ -140,10 +178,10 @@ for (const [name, f] of [["大头短腿", chibi.f], ["正侧面", side.f], ["没
   // the actions: feet on the line, joints covered, the head whole
   const by = restInfo(rig).by, sole = (pose, id) => { const m = posePlacements(rig, pose).map.get(id); return m.y + m.spr.h - 1; };
   const walk = animationFor(rig, "walk");
-  const rows = walk.frames.map(p => ["leg_front_lower", "leg_back_lower"].map(id => sole(p, id) - by));
+  const rows = walk.frames.map(p => ["front", "back"].map(s => sole(p, footId(rig, s)) - by));
   check(walk.frames.length === 8 && rows.every(r => Math.max(...r) === 0), `${name}：走路每一帧都有一只脚踩在线上，没有脚陷进地里（${rows.map(r => r.join("/")).join(" ")}）`);
   check(walk.frames.every(p => Math.abs(p.y) <= 2), `${name}：走路身体颠不超过 2 像素`);
-  const feet = walk.frames.map(p => { const m = posePlacements(rig, p).map; return m.get("leg_front_lower").P.x - m.get("leg_back_lower").P.x; });
+  const feet = walk.frames.map(p => { const m = posePlacements(rig, p).map; return m.get(footId(rig, "front")).P.x - m.get(footId(rig, "back")).P.x; });
   check(Math.max(...feet) > 0.06 * f.h && Math.min(...feet) < -0.06 * f.h, `${name}：两条腿轮流在前（差 ${Math.max(...feet)} / ${Math.min(...feet)} 像素）`);
   for (const id of ["walk", "idle", "swing", "death"]) {
     const an = animationFor(rig, id, id === "death" ? {} : { weapon: { aim: -45, reach: f.h * 0.5 } }), cv = canvasForAnimation(rig, an.frames, 2);
@@ -180,7 +218,7 @@ check(/描边/.test(rigFromLabels(flat, guessLabels(flat, guessJoints(flat)), gu
 
 // ─── hands, bracers, kilts: the same soldier in many clothes ───
 const ink = (f, i) => f.rgba[i * 4] === 34 && f.rgba[i * 4 + 1] === 26 && f.rgba[i * 4 + 2] === 32;
-const share = (g, lab, id) => { let a = 0, b = 0; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L[id] && !ink(g.f, i)) { b++; if (lab[i] === L[id]) a++; } return b ? a / b : 1; };
+const share = (g, all, id) => { const lab = noFeet(all); let a = 0, b = 0; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L[id] && !ink(g.f, i)) { b++; if (lab[i] === L[id]) a++; } return b ? a / b : 1; };
 for (const [name, g] of soldiers) {
   const { f } = g, J = guessJoints(f), t = performance.now(), lab = guessLabels(f, J), ms = performance.now() - t, w = checkCut(f, lab, J);
   const parts = ["arm_front_lower", "arm_back_lower", "skirt", "cape", "torso", "leg_front_lower", "leg_back_lower"].map(id => [id, share(g, lab, id)]).filter(e => e[1] < 0.9);

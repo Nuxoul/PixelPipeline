@@ -470,6 +470,8 @@ function sliceStand(ctx, id, dir, b, kind) {
   if (!stand) throw fail(400, NO_STAND);
   if (Math.max(stand.w, stand.h) > MAX_PART) throw fail(400, `站立图是 ${stand.w}×${stand.h}，最大 ${MAX_PART}×${MAX_PART}`);
   const joints = cleanJoints(kind, b.joints, stand), given = labelsFrom(kind, b.labels, stand);
+  // a cut saved before the kind had that part (people's feet): it comes without the joint and without a pixel of the part, and stays like that
+  if (given && b.joints) for (const { id: j, part } of kind.joints) if (part && b.joints[j] === undefined && !given.includes(kind.label[part])) joints[j] = null;
   const labels = given ? kind.cleanLabels(stand, given, joints) : kind.guessLabels(stand, joints);
   const { rig, report } = kind.rigFromLabels(stand, labels, joints);
   if (!rig) throw fail(422, report.warnings[0] || "站立图切不开");

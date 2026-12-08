@@ -293,9 +293,21 @@ try {
     const prev = () => json(hero, "char/rig/rig.prev.json");
     check(prev().sheet.raw === was && prev().parts.every(p => has(hero, p.file)), "原来的骨骼留在 rig.prev.json");
     // corrected by hand and saved again
-    check(r.body.slice.v === 4 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
+    check(r.body.slice.v === 5 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
     r = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] });
     check(r.body.slice.own === false, "原样存一遍：还是没动过");
+    // a cut from before there were feet, saved by version 4: it comes back as it was, so the page can still offer the new one
+    {
+      const rj = json(hero, "char/rig/rig.json"), file = path.join(libDir(hero), "char/rig/rig.json"), png = path.join(libDir(hero), "char/rig/labels.png"), keep = [fs.readFileSync(file), fs.readFileSync(png)], auto = r.body.slice.joints;
+      const old = lab.map(x => (x === 14 ? 5 : x === 15 ? 8 : x)), { ankle_front, ankle_back, ...joints } = auto, px = new Uint8ClampedArray(n * 4);
+      for (let i = 0; i < n; i++) { px[i * 4] = old[i]; px[i * 4 + 3] = 255; }
+      fs.writeFileSync(png, encodePng(f.w, f.h, px)); fs.writeFileSync(file, JSON.stringify({ ...rj, slice: { ...rj.slice, joints, v: 4, own: false } }));
+      const was4 = (await view()).slice, again = await call("POST", `${rigApi}/slice`, { joints: was4.joints, labels: was4.labels });
+      check(lab.some(x => x === 14 || x === 15) && was4.v === 4 && again.status === 200 && again.body.slice.v === 4 && again.body.slice.own === false && !again.body.slice.joints.ankle_front && !again.body.rig.parts.some(p => /^foot_/.test(p.id)) && again.body.slice.labels === was4.labels, "没有脚的旧划分原样存一遍：还是第 4 版、没动过、没有脚");
+      fs.writeFileSync(file, keep[0]); fs.writeFileSync(png, keep[1]);
+      r = await call("POST", `${rigApi}/slice`, { joints: auto, labels: [...lab] });
+      check(r.body.slice.v === 5 && r.body.rig.parts.some(p => p.id === "foot_front" && has(hero, p.file)) && Boolean(r.body.slice.joints.ankle_front), "新切的：脚和脚踝都存下来");
+    }
     const mine = [...lab].map(x => (x === 4 || x === 5 ? x + 3 : x)), at = mine.indexOf(6), j = { ...r.body.slice.joints, hip_back: null, knee_back: null, hand_front: { x: 10.5, y: 20.5 } };
     mine[at] = 9;
     r = await call("POST", `${rigApi}/slice`, { joints: j, labels: mine });

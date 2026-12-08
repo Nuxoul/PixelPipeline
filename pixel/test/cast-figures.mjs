@@ -238,6 +238,8 @@ export function castFigure(seed, want = {}) {
 }
 
 export function castScore(g, lab) {
+  // (these people are drawn without an ankle: a foot counts as the lower leg)
+  lab = lab.map(v => (v && v === L.foot_front ? L.leg_front_lower : v && v === L.foot_back ? L.leg_back_lower : v));
   const bad = new Map();
   let all = 0, good = 0;
   for (let i = 0; i < lab.length; i++) { if (!g.main[i]) continue; all++; if ((g.ok[i] >>> lab[i]) & 1 || (lab[i] === L.cape && g.main[i] === L.head && (g.loose[i] || (g.what.hair === "long" && ((i / g.f.w) | 0) > g.bones.neck.y - 0.1 * g.f.h)))) good++; else { const k = `${SLICE_PARTS[g.main[i] - 1].id} → ${SLICE_PARTS[lab[i] - 1]?.id}`; bad.set(k, (bad.get(k) || 0) + 1); } }

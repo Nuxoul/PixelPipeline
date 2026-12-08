@@ -18,7 +18,8 @@ const bottom = v => v.y + v.spr.h - 1;
 
 // ─── the cut ───
 for (const [name, g, robe, holds, least] of [["长袍法师", mage, true, true, 0.95], ["拖地长裙", gown, true, false, 0.95], ["拿长矛的", guard, false, true, 0.95], ["拿剑的", fencer, false, true, 0.95], ["大头短腿", chibi, false, false, 0.85], ["正侧面", side, false, false, 0.85]]) {
-  const c = cut(g.f), ids = c.rig.parts.map(p => p.id), n = c.lab.filter((v, i) => g.truth[i] && v === g.truth[i]).length / g.truth.filter(v => v).length;
+  // (the answers know no feet and have the knee where the clothes show it: each leg counts as one. Where knee and ankle are: slice.test.mjs)
+  const c = cut(g.f), ids = c.rig.parts.map(p => p.id), plain = v => ([L.foot_front, L.leg_front_upper].includes(v) ? L.leg_front_lower : [L.foot_back, L.leg_back_upper].includes(v) ? L.leg_back_lower : v), n = c.lab.filter((v, i) => g.truth[i] && plain(v) === plain(g.truth[i])).length / g.truth.filter(v => v).length;
   check(n >= least && restDiff(c) === 0, `${name}：${Math.round(n * 100)}% 的像素分对了，站着 = 站立图`);
   check(isCut(c.rig) && isRobe(c.rig) === robe && Boolean(c.J.held) === holds && ids.includes("held") === holds, `${name}：${robe ? "是袍子" : "不是袍子"}，${holds ? "手里有东西" : "手里没东西"}`);
   check(robe === !ids.some(id => /^leg_.*_upper$/.test(id)) && !(robe && c.report.warnings.length), `${name}：${robe ? "没有编出来的大腿，也不啰嗦" : "有大腿"}`);
