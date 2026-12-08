@@ -5,44 +5,19 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { createRegistry } from "../assets/registry.js";
-import { renderClip } from "../core/pipeline.js";
-import { bakeClipAudio } from "../audio/clip-audio.js";
 import { SR as AUDIO_SR } from "../audio/dsp_core.js";
 import { encodePngRgba, encodeWavPcm16 } from "../core/media-encode.js";
 import { compileFile } from "../../app/graph-state.js";
 import { buildEngineExport } from "./engine-export.js";
+import { studioRegistry, renderAny } from "../../ai/pp-sandbox/studio.mjs";
 
 function isInside(parent, child) {
   const rel = path.relative(parent, child);
   return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-// @section registry | 和 Studio 一样：内置资产 + 自定义色板 + AI 生成的资产
-export async function loadStudioRegistry(projectsDir) {
-  let customPalettes = [];
-  try {
-    const cat = JSON.parse(fs.readFileSync(path.join(projectsDir, ".catalog.json"), "utf8"));
-    if (Array.isArray(cat?.customPalettes)) customPalettes = cat.customPalettes;
-  } catch { /* no catalog yet */ }
-  const extra = [];
-  const genRoot = path.join(projectsDir, ".generated");
-  let manifest = { assets: [] };
-  try { manifest = JSON.parse(fs.readFileSync(path.join(genRoot, "manifest.json"), "utf8")); } catch { /* none */ }
-  for (const item of manifest.assets || []) {
-    if (!item?.kind || !item?.id) continue;
-    const modPath = path.join(genRoot, item.kind, `${item.id}.js`);
-    if (!isInside(genRoot, modPath) || !fs.existsSync(modPath)) continue;
-    try {
-      const mod = await import(`${pathToFileURL(modPath).href}?v=${Math.round(fs.statSync(modPath).mtimeMs)}`);
-      if (mod?.default && typeof mod.default === "object") {
-        extra.push({ ...mod.default, type: mod.default.type || item.kind, id: mod.default.id || item.id });
-      }
-    } catch { /* skip broken generated asset */ }
-  }
-  return createRegistry(customPalettes, extra);
-}
+// @section registry | 和 Studio 一样：内置资产 + 自定义色板 + AI 生成的资产（只有数据，代码在保护进程里跑，见 ai/pp-sandbox/）
+export const loadStudioRegistry = projectsDir => studioRegistry(projectsDir);
 
 // @section audio | 去掉开头空帧时音效一起往前挪（采样率和 clip-audio 一样），切口淡入 5ms 防爆音
 export function encodeTrimmedWav(audio, startSec) {
@@ -58,15 +33,11 @@ export function encodeTrimmedWav(audio, startSec) {
  * @section run | 渲染 + 导出 + 写盘
  * @returns {{ ok, outDir, files: string[], summary }}
  */
-export function runEngineExport({ file, registry, options = {}, outDir }) {
+export async function runEngineExport({ file, registry, options = {}, outDir }) {
   if (!file || typeof file !== "object") throw new Error("缺少特效数据");
   const project = compileFile(file, registry);
   if (!project.layers?.length) throw new Error("特效里没有可渲染的图层");
-  const render = renderClip(project, registry);
-  let audio = null;
-  if (options.audio !== false) {
-    try { audio = bakeClipAudio(render, project, registry); } catch { audio = null; }
-  }
+  const { render, audio } = await renderAny(project, registry, { audio: options.audio !== false });
   const result = buildEngineExport({ render, project, file, hasAudio: Boolean(audio), options });
 
   const root = path.resolve(outDir);

@@ -1,0 +1,18 @@
+/* PixelPipeline: 工作台有更新 (app/pp/restart.js). Lies over the canvas, so nothing moves when it comes or goes */
+.life { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 9000; max-width: min(760px, 90vw); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border: 1px solid rgba(240, 178, 74, 0.5); border-radius: 9px; background: #2a2417; color: #f3ead8; font-size: 12.5px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.life.hidden { display: none; }
+.life > span:not(.spinner) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.life .tbtn { flex: none; }
+.life .tbtn.primary { background: #f0b24a; color: #1c1508; border-color: transparent; font-weight: 600; }
+.life .tbtn.ghost { background: none; border-color: transparent; }
+.life.go, .life.wait { border-color: rgba(99, 144, 255, 0.55); background: #182138; color: #e4ebff; padding-right: 14px; }
+.life.gone, .life.bad { border-color: rgba(242, 109, 109, 0.55); background: #321a1d; color: #ffe1e1; padding-right: 14px; }
+.life.small { padding: 2px; }
+.life-spin { flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: #9db8ff; animation: life-turn 0.8s linear infinite; }
+@keyframes life-turn { to { transform: rotate(360deg); } }
+.life-ask { position: fixed; inset: 0; z-index: 9100; display: flex; align-items: center; justify-content: center; background: rgba(6, 8, 12, 0.6); }
+.life-ask-box { width: min(420px, 90vw); padding: 18px 20px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.14); background: #171b26; color: #e6e8ee; font-size: 13px; line-height: 1.7; display: flex; flex-direction: column; gap: 10px; }
+.life-ask-box b { font-size: 14.5px; }
+.life-ask-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.life-ask-foot .primary { background: #6390ff; color: #fff; border-color: transparent; }
+.life-ask-foot .danger { background: #a13c3c; color: #fff; border-color: transparent; }

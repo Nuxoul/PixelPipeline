@@ -19,6 +19,7 @@ import { SketchShapeModal } from "./sketch-shape-modal.js";
 import { StagePanel } from "./stage-panel.js";
 import { GenPopover } from "./gen-popover.js";
 import { AiConfigModal, formatAiButtonBadge } from "./ai-config-modal.js";
+import * as ppAi from "./pp/ai-draw.js"; // PixelPipeline: AI-made assets are drawn by the server, their code never runs in the page
 import * as ppRigStage from "./pp/rig-stage.js"; // PixelPipeline: the skeleton editor's character in the preview
 
 const LEGACY_STORAGE_KEY = "vfx_studio_v62_node_projects";
@@ -34,24 +35,8 @@ function rebuildRegistry() {
   return registry;
 }
 
-async function hotLoadGeneratedEntry(entry) {
-  if (!entry?.url) return null;
-  try {
-    const mod = await import(entry.url);
-    if (mod?.default?.id) {
-      return {
-        ...mod.default,
-        type: entry.kind,
-        aiGenerated: true,
-        sketchData: entry.sketchData || null,
-        hasBackup: Boolean(entry.hasBackup)
-      };
-    }
-  } catch (err) {
-    console.warn("[main] Failed to hot-load generated module:", entry.url, err);
-  }
-  return null;
-}
+// PixelPipeline: only what the asset is (name, length, settings); it used to import the module
+const hotLoadGeneratedEntry = async entry => (entry ? (await ppAi.describe([entry]))[0] : null);
 
 let playing = false;
 let muted = false;
@@ -95,6 +80,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2200);
 }
+ppAi.onTrouble(showToast); // PixelPipeline
 
 // Web Worker for background baking
 let bakeWorker = null;
@@ -135,8 +121,24 @@ function bakeRuntimeKey(key, compiled, opts = {}) {
     ? { ...compiled, layers: compiled.layers.map(l => ({ ...l, paletteId: "mono", elementId: null })) }
     : compiled;
   const bakeAudio = key === "__file_stage__";
+  // PixelPipeline: answers come from two places now (worker, server): an older one never replaces a newer one
+  const ppNo = existing.ppAsked = (existing.ppAsked || 0) + 1, ppNewer = () => { if (ppNo < (existing.ppShown || 0)) return false; existing.ppShown = ppNo; return true; };
+
+  // PixelPipeline: with an AI-made asset in it the server draws it
+  if (ppAi.usesAi(compiled, registry)) {
+    ppAi.clip(key, { project: renderProject, heard: compiled, audio: bakeAudio }).then(r => {
+      if (!r || !ppNewer()) return;
+      existing.render = r.render;
+      if (r.baked) existing.baked = r.baked;
+      existing.version++;
+      existing.frameCache.clear();
+      if (opts.onDone) opts.onDone(existing);
+    });
+    return;
+  }
 
   const applySync = () => {
+    if (!ppNewer()) return; // PixelPipeline
     const render = renderClip(renderProject, registry);
     const baked = bakeAudio ? bakeClipAudio(render, compiled, registry) : null;
     existing.render = render;
@@ -151,6 +153,7 @@ function bakeRuntimeKey(key, compiled, opts = {}) {
     pendingWorkerJobs.set(jobId, {
       fallback: applySync,
       apply(render, baked) {
+        if (!ppNewer()) return; // PixelPipeline
         existing.render = render;
         if (baked) existing.baked = baked;
         existing.version++;
@@ -164,7 +167,6 @@ function bakeRuntimeKey(key, compiled, opts = {}) {
       project: compiled,
       renderProject,
       customPalettes,
-      generatedModules: generatedManifest,
       bakeAudio
     });
   } else {
@@ -310,6 +312,7 @@ async function applyGeneratedResult(res, worldPos = null) {
   // JS ESM plugin hot-load path (body / texture / trait / element)
   const entry = res.entry;
   const asset = await hotLoadGeneratedEntry(entry);
+  ppAi.forgetPictures(); // PixelPipeline
   if (!asset) {
     throw new Error("生成的 ESM 模块热加载失败");
   }
@@ -389,7 +392,7 @@ const sketchModal = new SketchShapeModal({
   fsClient,
   onOpenAiSettings: () => aiConfigModal.open(),
   onGeneratedBody: async res => applyGeneratedResult(res, null),
-  onAuditionBody(bodyId, frameCount = 24, fps = 24) {
+  async onAuditionBody(bodyId, frameCount = 24, fps = 24) {
     try {
       const proj = {
         id: "sk_audition",
@@ -406,8 +409,10 @@ const sketchModal = new SketchShapeModal({
           traits: []
         }]
       };
-      const render = renderClip(proj, registry);
-      const baked = bakeClipAudio(render, proj, registry);
+      // PixelPipeline: an AI-made one is drawn and heard by the server
+      const ai = ppAi.usesAi(proj, registry), drawn = ai ? await ppAi.clip("__audition__", { project: proj, audio: true }) : null;
+      if (ai && !drawn) return;
+      const baked = ai ? drawn.baked : bakeClipAudio(renderClip(proj, registry), proj, registry);
       if (baked?.wetL?.length) {
         playStereoBuffer(baked.wetL, baked.wetR);
       } else {
@@ -483,9 +488,10 @@ const modal = new CurveEditorModal(null, {
       if (rt?.render) {
         const compiled = compileFile(tab.store.file, registry);
         const f = clamp(rt.frame, 0, rt.render.frameCount - 1);
-        rt.render.frames[f] = renderClipFrame(compiled, registry, f, { whitebox });
-        rt.version++;
-        rt.frameCache.clear();
+        // PixelPipeline: with an AI-made asset in it the picture comes a few ms later, from the server
+        const shown = rt.render, put = fr => { if (!fr || rt.render !== shown || fr.front.length !== shown.width * shown.height * 4) return; shown.frames[f] = fr; rt.version++; rt.frameCache.clear(); };
+        if (ppAi.usesAi(compiled, registry)) ppAi.frame("__file_stage__", { project: compiled, frame: f, whitebox }).then(put);
+        else put(renderClipFrame(compiled, registry, f, { whitebox }));
       }
     } else {
       rebakeActiveFile(true);
@@ -1115,7 +1121,7 @@ async function boot() {
   customPalettes = catalog.customPalettes || [];
   customShapes = shapes || [];
   generatedManifest = genList || [];
-  loadedGenAssets = (await Promise.all(generatedManifest.map(hotLoadGeneratedEntry))).filter(Boolean);
+  loadedGenAssets = (await ppAi.describe(generatedManifest)).filter(Boolean); // PixelPipeline
   rebuildRegistry();
   sidebar.setData({ entries, templates, hiddenNodes: catalog.hidden || [], customShapes, registry });
   // PixelPipeline: opened from the skeleton editor → that effect instead of the first one

@@ -64,7 +64,7 @@ export function readMotion(dataDir, key, body = null) {
 }
 const jsonDirs = () => { try { return fs.readdirSync(PRESETS).filter(isKind); } catch { return []; } };
 
-function listMotions(dataDir, body, full) {
+export function listMotions(dataDir, body, full) {
   const item = (key, s, more = {}) => ({ key, body: s.body, name: s.name, kind: s.kind, about: s.about || "", needs: s.needs || null, frames: s.frames, fps: s.fps, loop: Boolean(s.loop), hit: s.hit || [], ...more, ...(full ? { motion: s } : {}) });
   const rank = i => KINDS.indexOf(i.kind), out = [];
   for (const b of body ? [body] : jsonDirs()) for (const f of jsonIn(path.join(PRESETS, b))) { const file = path.join(PRESETS, b, f), s = load(file); if (s?.body === b) out.push([cache.get(file).order, item(`preset:${s.id}`, s)]); }
@@ -75,7 +75,7 @@ function listMotions(dataDir, body, full) {
 }
 
 /** his own: the same script again gives the same key, another one with the same name or id gets a new one */
-function saveMotion(dataDir, src) {
+export function saveMotion(dataDir, src) {
   if (!src || typeof src !== "object" || Array.isArray(src)) throw fail(400, "没有动作");
   if (!isKind(src.body)) throw fail(400, "不知道这个动作是给哪种体型的");
   const { motion, problems } = M.cleanMotion(src, kindOf(src));
@@ -130,7 +130,8 @@ export function figureFacts(rig, { weapon = null } = {}) {
   const u = M.motionUnits(rig), { L, A } = u, fk = R.forwardKinematics(rig, {}), rest = R.restInfo(rig), hipY = rest.by + 1 - L, trunk = fk.head ? Math.max(0, hipY - fk.head.y) / L : 0.7, above = Math.max(0, u.height / L - 1), head = Math.max(0, above - trunk), lines = [];
   lines.push(`${Math.round(u.height)} pixels high. L is ${r2(L / u.height)} of its height (a grown-up: 0.5)`);
   lines.push(`Above the hips: ${r2(trunk)} L to the neck, then a head of ${r2(head)} L${head / (1 + above) > 0.28 ? ": a big head on a short body, so show things with the whole body too (hips, lean), not with the arms alone" : ""}`);
-  lines.push(`Flips: upside down (turn 180 or -180) its head touches the ground at hips y ${r2(Math.max(0, above - 1))}, so be at y ${r2(Math.max(0.5, above - 0.85))} or a little more there`);
+  const top = r2(Math.max(0.5, above - 0.85)), half = r2(top * 0.6);
+  lines.push(`A flip on this figure, all in one place (backward; forward = turn and x the other way round): 1. crouch, hips y -0.3. 2. push off: hips y 0.05, stretched, feet "rest". 3. in the air, EVERY keyframe with "air": true, ease "linear", legs pulled up (foot [0.15, 0.5]): turn -90 at hips y ${half}, turn -180 at y ${top} (lower and the head is in the ground), turn -270 at y ${half}. 4. landing: turn -360, no "air", hips y -0.3, feet "rest". 5. come up, or go on with a kick or strike from there: first land, then kick (a leg that is still pulled up can't be seen kicking)`);
   if (u.nearArm) lines.push(`Its arms are ${r2(A / L)} L long, the shoulders are ${r2(1 + (fk.arm_front_upper ? Math.max(0, hipY - fk.arm_front_upper.y) / L : trunk * 0.9))} L above the ground`);
   const high = Object.entries(handsHigh(rig, u) || {}).sort((a, b) => b[1].up - a[1].up), [best, other] = high;
   if (best) lines.push(`Its hands don't get over its head. For waving, cheering, pointing up or casting use the ${best[0].toUpperCase()} arm, in front of the face: up to about [${best[1].at.join(", ")}] the hand is seen well, so wave between that and [${best[1].at[0] - 60}, ${best[1].at[1]}]. Higher or with a more bent elbow ${best[0] === "far" ? "it is hidden behind the head" : "it covers the face"}${other ? `. The ${other[0]} hand is seen only up to [${other[1].at.join(", ")}]${other[0] === "near" ? ", above that it covers the face" : ""}` : ""}. (Winding up with a weapon may go behind the head: the weapon is seen)`);

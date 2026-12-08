@@ -9,6 +9,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createStore } from "./lib/store.mjs";
+import { createLife } from "./lib/restart.mjs";
+import { letIn } from "./lib/own-page.mjs";
+import { handlePageSettings } from "./lib/page-settings.mjs";
 import { listModels, generateImages, AI_FORMATS } from "./lib/ai.mjs";
 import { encodePng, decodePng, dataUrlToBuffer, sniffImage } from "./lib/png.mjs";
 import { buildSpriteExport, safeFileName, SPRITE_TARGETS } from "./shared/sprite-export.js";
@@ -22,6 +25,7 @@ const PORT = Number(process.env.PORT || 4280);
 const VFX_URL = process.env.PP_VFX_URL || "http://127.0.0.1:4180/app/";
 const MAX_BODY = 64 * 1024 * 1024;
 const store = createStore(DATA_DIR);
+const life = createLife({ side: "pixel", root: path.join(DIR, "..") });
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".mjs": "application/javascript; charset=utf-8",
@@ -299,12 +303,14 @@ async function exportAtlas(assetIds, options) {
 
 // ─── api ───────────────────────────────────────────────────────────────────────
 
-const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, DATA_DIR, vfxUrl: VFX_URL };
+const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, exportAsset, DATA_DIR, vfxUrl: VFX_URL };
 
 async function handleApi(req, res, url) {
   const p = url.pathname, m = req.method || "GET";
 
-  if (p === "/api/info") return sendJson(res, 200, { ok: true, vfxUrl: VFX_URL, dataDir: DATA_DIR, formats: AI_FORMATS, targets: SPRITE_TARGETS });
+  if (p === "/api/info") return sendJson(res, 200, { ok: true, app: "pixelpipeline", root: path.join(DIR, ".."), mcp: [path.join(DIR, "..", "mcp", "server.mjs")].find(f => fs.existsSync(f)) || null, vfxUrl: VFX_URL, dataDir: DATA_DIR, formats: AI_FORMATS, targets: SPRITE_TARGETS, life: life.info() });
+  if (p === "/api/restart") return life.restart(req, res);
+  if (p === "/api/page-settings") return handlePageSettings(req, res, path.join(DATA_DIR, "page-settings.json"), url.searchParams.has("take"));
   if (p === "/api/presets" && m === "GET") return sendJson(res, 200, { ok: true, ...loadPresets() });
   if (p === "/api/presets/mine" && m === "PUT") {
     const b = await readJsonBody(req);
@@ -398,6 +404,8 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (p === "/api/changes" && m === "GET") return (await import("./lib/changes.mjs")).handleChangesApi(req, res, url, ctx);
+  if (p.startsWith("/api/mcp/") && await (await import("./lib/mcp-routes.mjs")).handleMcpApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/character/") && await handleCharacterApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/rig/") && await (await import("./lib/rig-routes.mjs")).handleRigApi(req, res, url, ctx)) return;
   if (/^\/api\/motions(\/|$)/.test(p) && await (await import("./lib/motion-routes.mjs")).handleMotionApi(req, res, url, ctx)) return;
@@ -410,12 +418,14 @@ async function handleApi(req, res, url) {
 
 export function createServer() {
   return http.createServer((req, res) => {
-    const url = new URL(req.url || "/", "http://127.0.0.1");
-    let p;
-    try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
+    let url, p;
+    try { url = new URL(req.url || "/", "http://127.0.0.1"); p = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
+    // only this page and programs on this computer, for every address. (The VFX page reads one thing here: the stage picture)
+    if (!letIn(req, res, p, p === "/api/fx/stage" && req.method === "GET" ? new URL(VFX_URL).origin : null)) return;
+    if (!life.enter(req, res, p)) return;   // it is being restarted: the page sends it again afterwards
     if (p.startsWith("/api/")) {
       handleApi(req, res, url).catch(err => {
-        if (!res.headersSent) sendJson(res, err.status || 400, { ok: false, error: err.message || String(err) });
+        if (!res.headersSent) sendJson(res, err.status || 400, { ok: false, ...(err.more || {}), error: err.message || String(err) });
       });
       return;
     }

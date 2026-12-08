@@ -355,12 +355,21 @@ function spot(C, B, fk, s, what) {
   return g ? { x: hip.x + 0.92 * v.thigh * Math.sin(g.thigh * DEG), y: hip.y + 0.92 * v.thigh * Math.cos(g.thigh * DEG) } : v?.knee && v.hip ? { x: v.knee.x + B.x, y: v.knee.y } : { x: hip.x + 0.1 * C.L, y: hip.y + 0.35 * C.L };
 }
 
-/** a raised arm is seen: one whose hand would end in front of the face or the hat (big heads, short arms) is held further forward, as far as it takes */
+/**
+ * A hand doesn't cover the face (big heads, short arms), and a raised one is seen: a raised arm is held further forward, as far as it takes to bring the hand past the
+ * head or, if it is too short for that, below the chin; a bent one brings the fist in front of the face or under the chin, whichever is nearer.
+ */
 function clear(C, B, fk, A, S, arm, placed) {
-  if (placed || arm[0] <= 100 || arm[0] >= 185 || arm[1] > 60 || !fk.head || B.f.free) return arm;
-  const c = Math.cos(B.head * DEG), n = Math.sin(B.head * DEG), pts = hullOf(C.byId.get("head")).map(([x, y]) => [fk.head.x + c * x - n * y, fk.head.y + n * x + c * y]), front = Math.max(...pts.map(v => v[0])), top = Math.min(...pts.map(v => v[1]));
-  for (let a = arm[0]; a >= 100; a -= 2) { const H = handAt(A, S, [a, arm[1]]); if (H.x >= front - 0.02 * C.H || H.y <= top) return [a, arm[1]]; }
-  return [Math.min(arm[0], 112), arm[1]];
+  if (placed || !fk.head || B.f.free) return arm;
+  const c = Math.cos(B.head * DEG), n = Math.sin(B.head * DEG), pts = hullOf(C.byId.get("head")).map(([x, y]) => [fk.head.x + c * x - n * y, fk.head.y + n * x + c * y]), xs = pts.map(v => v[0]), ys = pts.map(v => v[1]), front = Math.max(...xs), top = Math.min(...ys), chin = Math.max(...ys), mid = (front + Math.min(...xs)) / 2, fist = 0.04 * C.H;
+  if (arm[0] > 100 && arm[0] < 185 && arm[1] <= 60) {
+    for (let a = arm[0]; a >= 72; a -= 2) { const H = handAt(A, S, [a, arm[1]]); if (H.x >= front - 0.02 * C.H || H.y <= top || H.y >= chin + 0.6 * fist) return [a, arm[1]]; }
+    return [72, arm[1]];
+  }
+  const H = handAt(A, S, arm), over = arm[0] < 185 && H.x > mid && H.x < front + 0.3 * fist && H.y > top + 0.4 * (chin - top) && H.y < chin + 0.6 * fist;
+  if (!over) return arm;
+  const ways = [{ x: front + 0.4 * fist, y: H.y }, { x: H.x, y: chin + 0.7 * fist }, { x: front, y: chin }].map(P => { const q = reachTo(A, S, P), G = handAt(A, S, q); return { q, off: Math.hypot(G.x - P.x, G.y - P.y), way: Math.hypot(P.x - H.x, P.y - H.y) }; }).filter(v => v.off < 1.5).sort((p, q) => p.way - q.way);
+  return ways.length ? ways[0].q : arm;
 }
 
 function humanFrames(rig, m, opts) {

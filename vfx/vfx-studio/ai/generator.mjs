@@ -9,10 +9,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
-import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { indexModuleSections, formatOutline, extractFocusedContext, parseAndApplyPatches } from "./code-indexer.mjs";
 import { normalizeOpenAiApi, normalizeResponsesUrl, responsesHint, chatPayloadToResponses, adaptResponsesParams, responsesToChatShape } from "./pp-responses.mjs"; // PixelPipeline: 接口类型 Responses
+import { checkModule, whyNot } from "./pp-sandbox/client.mjs"; // PixelPipeline: AI-written code runs in a process of its own
+import { otherImports } from "./pp-sandbox/rules.mjs"; // PixelPipeline
 
 const IS_WIN = process.platform === "win32";
 const AI_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -25,7 +26,16 @@ const CONFIG_PATH = process.env.VFX_AI_CONFIG || path.join(PROJECTS_DIR, ".ai-co
 const SDK_CORE_DIR = path.join(STUDIO_DIR, "sdk", "core");
 const SUBSKILLS_DIR = path.resolve(STUDIO_DIR, "../.agents/skills/craft-pixel-vfx-composable/subskills");
 
-const ALLOWED_IMPORTS = new Set(["math.js", "bezier.js", "timeline.js", "ribbon.js", "index-surface.js"]);
+/**
+ * PixelPipeline: a module is saved under the name that it gives itself, and that comes from the AI: "../../../app/main" would have been written over the page's own script.
+ * A plain name, and for a new one not the name of something he already has. → what is wrong with it, for the AI
+ */
+const PLAIN_NAME = /^[a-z0-9_-]{1,80}$/i;
+export function nameProblem(kind, id, wanted, isEdit) {
+  if (id === wanted) return null;
+  if (typeof id !== "string" || !PLAIN_NAME.test(id) || isEdit || fs.existsSync(path.join(GENERATED_DIR, kind, `${id}.js`))) return `The asset's id must be exactly "${wanted}"`;
+  return null;
+}
 
 const FORBIDDEN_PATTERNS = [
   [/\beval\s*\(/, "eval() is forbidden"],
@@ -218,6 +228,7 @@ function writeGeneratedManifest(manifest) {
 }
 
 export function deleteGeneratedAsset(kind, id) {
+  if (!PLAIN_NAME.test(kind) || !PLAIN_NAME.test(id)) throw new Error("名字不对"); // PixelPipeline
   const manifest = readGeneratedManifest();
   manifest.assets = manifest.assets.filter(a => !(a.kind === kind && a.id === id));
   writeGeneratedManifest(manifest);
@@ -244,16 +255,10 @@ export function staticSafetyCheck(code) {
   for (const [rx, msg] of FORBIDDEN_PATTERNS) {
     if (rx.test(code)) issues.push(msg);
   }
-  // Validate every import specifier
-  const impRx = /\bimport\s+[^;]*?\s+from\s+["']([^"']+)["']/g;
-  let m;
-  while ((m = impRx.exec(code)) !== null) {
-    const spec = m[1];
-    const base = path.posix.basename(spec);
-    const validPrefix = spec.startsWith("/sdk/core/") || spec.startsWith("../../sdk/core/") || spec.startsWith("../../core/");
-    if (!validPrefix || !ALLOWED_IMPORTS.has(base)) {
-      issues.push(`Disallowed import "${spec}". Only /sdk/core/{math,bezier,timeline,ribbon,index-surface}.js are permitted.`);
-    }
+  // PixelPipeline: not a search for wrong imports any more: every import must be one of the allowed lines, whatever it looks like. (This is for the AI to read;
+  // what a module can really reach is decided in ai/pp-sandbox/)
+  for (const line of otherImports(code)) {
+    issues.push(`Disallowed import "${line}". Only lines like: import { clamp } from "/sdk/core/math.js"; with /sdk/core/{math,bezier,timeline,ribbon,index-surface}.js are permitted.`);
   }
   if (!/\bexport\s+default\b/.test(code)) {
     issues.push("Code must contain `export default { ... }`");
@@ -304,31 +309,8 @@ function linkAbortController(parentSignal, timeoutMs) {
   };
 }
 
-export function runSandboxTest(code, kind, timeoutMs = 2500, customAudio = false, signal = null) {
-  if (signal?.aborted) return Promise.resolve({ ok: false, cancelled: true, error: "已取消生成" });
-  return new Promise(resolve => {
-    const worker = new Worker(path.join(AI_DIR, "sandbox-worker.mjs"), {
-      workerData: { code, kind, sdkCoreDir: SDK_CORE_DIR, customAudio }
-    });
-    let settled = false;
-    const finish = result => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener?.("abort", onAbort);
-      worker.terminate();
-      resolve(result);
-    };
-    const onAbort = () => finish({ ok: false, cancelled: true, error: "已取消生成" });
-    signal?.addEventListener?.("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
-      finish({ ok: false, error: `Sandbox execution timed out after ${timeoutMs}ms (possible infinite loop)` });
-    }, timeoutMs);
-
-    worker.on("message", msg => finish(msg));
-    worker.on("error", err => finish({ ok: false, error: err?.message || String(err) }));
-  });
-}
+// PixelPipeline: the module is tried in the helper process (ai/pp-sandbox/), never in this one
+export const runSandboxTest = (code, kind, timeoutMs = 2500, customAudio = false, signal = null) => checkModule(code, kind, { customAudio, ms: timeoutMs, signal });
 
 function readSubskill(name) {
   const p = path.join(SUBSKILLS_DIR, name, "SKILL.md");
@@ -2991,6 +2973,8 @@ export async function generateVfxAsset({
       : null
   );
   if (signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成", resumeDraft: buildResumeDraft() };
+  // PixelPipeline: what an AI writes can't be run on this computer (Node too old): said before it is asked, not after three paid attempts
+  if (["body", "texture", "trait", "element"].includes(resolvedKind)) { const why = await whyNot(); if (why) throw new Error(why); }
   const tStart = Date.now();
   let llmMs = 0;
   let sandboxMs = 0;
@@ -3115,6 +3099,8 @@ export async function generateVfxAsset({
     emit({ stage: "sandbox", attempt });
     const tSb = Date.now();
     const sandbox = await runSandboxTest(normalized, resolvedKind, 2500, customAudio, signal);
+    const ppName = sandbox.ok ? nameProblem(resolvedKind, sandbox.meta.id || uniqueId, uniqueId, isEdit) : null; // PixelPipeline
+    if (ppName) { sandbox.ok = false; sandbox.error = ppName; }
     sandboxMs += Date.now() - tSb;
     if (sandbox.cancelled || signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成", resumeDraft: buildResumeDraft() };
     if (!sandbox.ok) {

@@ -9,12 +9,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { validateVfxFile, dropRemovedMcParts } from "./sdk/core/vfx-file.js";
 import { findFfmpegExecutable } from "./sdk/cli/doctor.mjs";
 import { PIPELINE_MODES } from "./sdk/core/categories.js";
-import { createRegistry } from "./sdk/assets/registry.js";
 import { handlePixelPipelineApi } from "./pp-routes.mjs"; // PixelPipeline
+import { studioRegistry } from "./ai/pp-sandbox/studio.mjs"; // PixelPipeline
+import { letIn } from "./pp-own-page.mjs"; // PixelPipeline
+// PixelPipeline: restarting from the page (pixel/lib/restart.mjs, shared with the pixel workbench; without that folder this server runs as it always did)
+const ppLife = await import("../../pixel/lib/restart.mjs").then(m => m.createLife({ side: "vfx", root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..") }), () => null);
 import {
   readAiConfig,
   saveAiConfig,
@@ -60,38 +63,8 @@ function ensureProjectsDir() {
   fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 }
 
-function readCustomPalettesFromDisk() {
-  const catPath = path.join(PROJECTS_DIR, ".catalog.json");
-  if (!fs.existsSync(catPath)) return [];
-  try {
-    const parsed = JSON.parse(fs.readFileSync(catPath, "utf8"));
-    return Array.isArray(parsed?.customPalettes) ? parsed.customPalettes : [];
-  } catch {
-    return [];
-  }
-}
-
-async function buildServerRegistry() {
-  const customPalettes = readCustomPalettesFromDisk();
-  const extraAssets = [];
-  const manifest = readGeneratedManifest();
-  const genRoot = path.join(PROJECTS_DIR, ".generated");
-  for (const item of manifest.assets || []) {
-    if (!item?.kind || !item?.id) continue;
-    const modPath = path.join(genRoot, item.kind, `${item.id}.js`);
-    if (!isSubPath(genRoot, modPath) || !fs.existsSync(modPath)) continue;
-    try {
-      const mtime = fs.statSync(modPath).mtimeMs;
-      const mod = await import(`${pathToFileURL(modPath).href}?v=${Math.round(mtime)}`);
-      if (mod?.default && typeof mod.default === "object") {
-        extraAssets.push({ ...mod.default, type: mod.default.type || item.kind, id: mod.default.id || item.id });
-      }
-    } catch {
-      // Skip broken generated asset cleanly instead of failing export
-    }
-  }
-  return createRegistry(customPalettes, extraAssets);
-}
+// PixelPipeline: no AI-written module is imported into this process (ai/pp-sandbox/): the registry has their data, the helper process draws them
+const buildServerRegistry = () => studioRegistry(PROJECTS_DIR);
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -558,8 +531,11 @@ async function handleApi(req, res, urlObj) {
       const id = urlObj.searchParams.get("id") || "";
       const src = getGeneratedModuleSource(kind, id);
       if (!src) return sendJson(res, 404, { ok: false, error: "Generated module not found" });
+      // PixelPipeline: to read, not to run: no browser takes this as a script (it is drawn in the helper process, ai/pp-sandbox/)
       res.writeHead(200, {
-        "Content-Type": "application/javascript; charset=utf-8",
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
         "Cache-Control": "no-store"
       });
       res.end(src);
@@ -711,12 +687,32 @@ async function handleApi(req, res, urlObj) {
   }
 }
 
+/**
+ * PixelPipeline: the page runs the scripts of app/, sdk/ and pp-shared/ and no others: none out of a text (names that an AI gave its things are written into the page),
+ * none from data: or blob:, none from projects/ or /api/. It talks to this server and to the pixel workbench on this computer.
+ */
+const ppPolicy = host => { const me = `http://${host}`, code = ["app", "sdk", "pp-shared"].map(d => `${me}/${d}/`).join(" "); return `default-src 'self'; script-src ${code}; worker-src ${code}; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'`; };
+
+/** PixelPipeline: by the name that is on the disk (Windows also knows .ai-config.json as AI-CON~1.JSO) */
+const ppHidden = full => path.relative(fs.realpathSync.native(DIR), fs.realpathSync.native(full)).split(/[\\/]/).some(part => part.startsWith(".") && part !== "..");
+
 export function createStudioServer() {
   ensureProjectsDir();
   const server = http.createServer((req, res) => {
-    const urlObj = new URL(req.url || "/", `http://${req.headers.host || `127.0.0.1:${PORT}`}`);
-    const reqPath = decodeURIComponent(urlObj.pathname);
+    // PixelPipeline: only this page and programs on this computer, for every address; what can't be read isn't answered (it used to end the server)
+    let urlObj, reqPath;
+    try { urlObj = new URL(req.url || "/", "http://127.0.0.1"); reqPath = decodeURIComponent(urlObj.pathname); } catch { res.writeHead(400); res.end(); return; }
+    if (!letIn(req, res, reqPath)) return;
 
+    // PixelPipeline: started when, is there newer code, start again
+    if (ppLife) {
+      if (!ppLife.enter(req, res, reqPath)) return;
+      if (reqPath === "/api/pp/info") return sendJson(res, 200, { ok: true, app: "pixelpipeline", life: ppLife.info() });
+      if (reqPath === "/api/pp/restart") return ppLife.restart(req, res);
+      if (reqPath === "/api/pp/page-settings") return void import("../../pixel/lib/page-settings.mjs").then(m => m.handlePageSettings(req, res, path.join(PROJECTS_DIR, ".page-settings.json"), urlObj.searchParams.has("take"))).catch(err => sendJson(res, 500, { ok: false, error: err.message }));
+      const shared = /^\/pp-shared\/(life\.js|first\.js|take\.html|icon-vfx\.png)$/.exec(reqPath), sharedFile = shared && path.resolve(DIR, "../../pixel/shared", shared[1]);
+      if (shared && fs.existsSync(sharedFile)) { res.writeHead(200, { "Content-Type": MIME[path.extname(sharedFile)] || "application/octet-stream", "Cache-Control": "no-store" }); return void fs.createReadStream(sharedFile).pipe(res); }
+    }
     if (reqPath.startsWith("/api/")) {
       handleApi(req, res, urlObj);
       return;
@@ -730,13 +726,16 @@ export function createStudioServer() {
     let rel = reqPath.replace(/^\/+/, "");
     if (rel.endsWith("/")) rel += "index.html";
     const full = path.resolve(DIR, rel);
-    if (!isSubPath(DIR, full) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    // PixelPipeline: nothing hidden (projects/.ai-config.json has the key in it, projects/.generated the AI's code)
+    if (!isSubPath(DIR, full) || !fs.existsSync(full) || fs.statSync(full).isDirectory() || ppHidden(full)) {
       res.writeHead(404);
       res.end("Not found");
       return;
     }
     res.writeHead(200, {
       "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream",
+      "Content-Security-Policy": ppPolicy(req.headers.host), // PixelPipeline
+      "X-Content-Type-Options": "nosniff",
       "Cache-Control": "no-store"
     });
     fs.createReadStream(full).pipe(res);

@@ -2667,9 +2667,52 @@ function softLegs(rig, pose, map) {
   if (pose && [pose.rot, pose.shift, pose.size].some(o => o && Object.keys(o).length)) {
     const fk = forwardKinematics(rig, pose), rest = forwardKinematics(rig, {});
     for (const c of LEG_CHAINS) softChain(c, pose, map, fk, rest, drawn);
-    for (const s of ["back", "front"]) if (drawn.has(`leg_${s}_lower`)) neatAnkle(map, s);
+    for (const s of ["back", "front"]) { if (drawn.has(`leg_${s}_upper`)) neatHip(map, s); if (drawn.has(`leg_${s}_lower`)) neatAnkle(map, s); }
   }
   turnLate(LATE.walker, pose, map, drawn);
+}
+
+const hipCache = new WeakMap();
+/**
+ * The top of a thigh is wider than the thigh and was drawn to lie under the belt. When he bends it comes out behind the body: its corner is rounded off and gets the outline
+ * that the end of a band doesn't have. Only the picture of this call is changed.
+ */
+function neatHip(map, s) {
+  const u = map.get(`leg_${s}_upper`), l = map.get(`leg_${s}_lower`);
+  if (!u || !l || !u.spr.w || !l.spr.w) return;
+  let kept = hipCache.get(u.spr.rgba);
+  if (!kept) { kept = new Map(); hipCache.set(u.spr.rgba, kept); }
+  const key = `${u.P.x - u.x},${u.P.y - u.y},${l.x - u.x},${l.y - u.y}`, had = kept.get(key);
+  if (had && had.shin === l.spr.rgba) { u.spr = had.spr; return; }
+  const { w, h } = u.spr, src = keysCached(u.spr.rgba, w, h), shin = keysCached(l.spr.rgba, l.spr.w, l.spr.h), hx = u.P.x - u.x, hy = u.P.y - u.y, kx = l.P.x - u.P.x, ky = l.P.y - u.P.y, long = Math.hypot(kx, ky) || 1, ax = kx / long, ay = ky / long;
+  const thigh = (x, y) => x >= 0 && y >= 0 && x < w && y < h && src[y * w + x] !== 0, below = (x, y) => { const a = x + u.x - l.x, b = y + u.y - l.y; return a >= 0 && b >= 0 && a < l.spr.w && b < l.spr.h && shin[b * l.spr.w + a] !== 0; };
+  // how far the top goes up over the joint; what belongs to it: from there down to a little below the joint
+  let R = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (src[y * w + x]) R = Math.max(R, -((x + 0.5 - hx) * ax + (y + 0.5 - hy) * ay));
+  const top = (x, y) => (x + 0.5 - hx) * ax + (y + 0.5 - hy) * ay < 0.5 * Math.min(R, long), r = Math.round(0.45 * R);
+  const out = Uint32Array.from(src);
+  if (R > 2 && r >= 1) {
+    // a disc of radius r gets everywhere but into a corner (row by row: how many pixels of a row are there up to x)
+    const M = 2 * r + 1, W = w + 2 * M, H = h + 2 * M, sum = new Uint16Array((W + 1) * H), half = [], in1 = new Uint8Array(w * h), near = 0.5 * Math.min(R, long) + r + 1;
+    for (let b = -r; b <= r; b++) half.push(Math.floor(Math.sqrt(Math.max(0, r * r + 0.5 * r - b * b))));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) sum[y * (W + 1) + x + 1] = sum[y * (W + 1) + x] + (thigh(x - M, y - M) || below(x - M, y - M) ? 1 : 0);
+    for (let y = r; y < H - r; y++) for (let x = r; x < W - r; x++) {
+      if ((x - M + 0.5 - hx) * ax + (y - M + 0.5 - hy) * ay >= near) continue;
+      let full = true;
+      for (let b = -r; b <= r && full; b++) { const n = half[b + r], i = (y + b) * (W + 1) + x; if (sum[i + n + 1] - sum[i - n] !== 2 * n + 1) full = false; }
+      if (full) for (let b = -r; b <= r; b++) { const Y = y + b - M, n = half[b + r]; if (Y >= 0 && Y < h) in1.fill(1, Y * w + clampTo(x - M - n, 0, w), Y * w + clampTo(x - M + n + 1, 0, w)); }
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (src[y * w + x] && top(x, y) && !in1[y * w + x]) out[y * w + x] = 0;
+    // the outline round it: as thick and of the colour it has in the standing picture
+    const e = edgeOf(u.part.rgba, u.part.w, u.part.h), pic = keysCached(u.part.rgba, u.part.w, u.part.h), many = new Map();
+    for (let k = 0; k < pic.length; k++) if (pic[k] && e.d[k] === 1) many.set(pic[k], (many.get(pic[k]) || 0) + 1);
+    const ink = [...many].reduce((a, b) => (b[1] > a[1] ? b : a), [0, 0])[0], deep = new Uint8Array(w * h), on = (x, y) => (x >= 0 && y >= 0 && x < w && y < h && out[y * w + x] !== 0) || below(x, y);
+    if (e.wide && ink) for (let d = 1; d <= e.wide; d++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (out[y * w + x] && !deep[y * w + x] && top(x, y) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => (d === 1 ? !on(x + a, y + b) : on(x + a, y + b) && x + a >= 0 && y + b >= 0 && x + a < w && y + b < h && deep[(y + b) * w + x + a] === d - 1))) deep[y * w + x] = d;
+    for (let k = 0; k < w * h; k++) if (deep[k]) out[k] = ink;
+  }
+  const spr = { ...u.spr, rgba: rgbaOf(out) };
+  if (kept.size > 20) kept.clear();
+  kept.set(key, { spr, shin: l.spr.rgba });
+  u.spr = spr;
 }
 
 const ankleCache = new WeakMap();

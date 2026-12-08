@@ -1,5 +1,6 @@
 /**
- * VFX Studio Background Baker Web Worker (V9 — Supports Dynamic ESM AI Asset Hot-Loading)
+ * VFX Studio Background Baker Web Worker
+ * PixelPipeline: built-in assets only. It used to import AI-written modules too; those are drawn by the server's helper process now (pp/ai-draw.js)
  * Runs deterministic pixel clip rendering + 3-tier DSP audio synthesis off the main thread,
  * keeps a persistent per-layer LRU cache, and transfers RGBA + PCM buffers zero-copy.
  */
@@ -8,42 +9,16 @@ import { renderClip } from "../sdk/core/pipeline.js";
 import { bakeClipAudio } from "../sdk/audio/clip-audio.js";
 
 const layerCache = new Map();
-const loadedModules = new Map(); // url -> asset
 let cachedPalKey = "";
-let cachedGenKey = "";
 let registry = createRegistry([]);
 
-async function syncGeneratedModules(list = []) {
-  const loaded = [];
-  for (const item of list) {
-    if (!item?.url) continue;
-    let asset = loadedModules.get(item.url);
-    if (!asset) {
-      try {
-        const mod = await import(item.url);
-        if (mod?.default?.id) {
-          asset = { ...mod.default, type: item.kind, aiGenerated: true };
-          loadedModules.set(item.url, asset);
-        }
-      } catch (err) {
-        console.warn("[bake-worker] Failed to hot-load generated module:", item.url, err);
-      }
-    }
-    if (asset) loaded.push(asset);
-  }
-  return loaded;
-}
-
 self.onmessage = async e => {
-  const { jobId, nodeId, project, renderProject, customPalettes, generatedModules, bakeAudio } = e.data;
+  const { jobId, nodeId, project, renderProject, customPalettes, bakeAudio } = e.data;
   try {
     const palKey = JSON.stringify(customPalettes || []);
-    const genKey = JSON.stringify((generatedModules || []).map(g => g.url));
-    if (palKey !== cachedPalKey || genKey !== cachedGenKey) {
+    if (palKey !== cachedPalKey) {
       cachedPalKey = palKey;
-      cachedGenKey = genKey;
-      const extra = await syncGeneratedModules(generatedModules || []);
-      registry = createRegistry(customPalettes || [], extra);
+      registry = createRegistry(customPalettes || []);
       layerCache.clear();
     }
 

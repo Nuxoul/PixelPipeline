@@ -57,7 +57,8 @@ export async function render(el, { query } = {}) {
           h("div", { class: "data-path mono" }, info.dataDir),
           h("div", { class: "muted small" }, "密钥、生成的原图、素材库、导出都在这个文件夹，不进 git。"),
           h("div", {}, h("button", { class: "btn sm", onclick: () => api("/api/open-folder", { method: "POST", body: { relDir: "library" } }).catch(e => toast(e.message, "err")) }, icon("folder", 13), "打开素材库文件夹")))),
-      editor));
+      editor),
+    await otherAisCard());
 
   function drawList(activeId) {
     svcCountTag.textContent = String(services.length);
@@ -234,3 +235,31 @@ async function presetsCard() {
 }
 
 export { esc };
+
+// ─── 让别的 AI 来用 (mcp/server.mjs) ───────────────────────────────────────────
+
+/** how Claude Code, Codex and others are told about the workbench: texts to copy, with the real place on this computer */
+async function otherAisCard() {
+  if (!info.mcp) return null;
+  const file = info.mcp, q = /[\s()&]/.test(file) ? `"${file}"` : file, chars = (await api("/api/assets").catch(() => ({ assets: [] }))).assets.filter(a => a.kind === "character");
+  const who = chars[0]?.name || "鸣人";
+  const copyBox = (id, title, where, text) => {
+    const pre = h("pre", { class: "mcp-text mono", tabindex: "0" }, text);
+    const b = h("button", { class: "btn sm", type: "button", "data-act": `mcp-copy-${id}` }, icon("copy", 13), "复制");
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(text); } catch { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); if (!document.execCommand("copy")) { toast("没复制上，选中那段按 Ctrl+C", "err"); return; } }
+      b.replaceChildren(icon("check", 13), "复制好了");
+      setTimeout(() => b.replaceChildren(icon("copy", 13), "复制"), 2000);
+    });
+    return h("div", { class: "mcp-one", "data-mcp": id }, h("div", { class: "row center nowrap" }, h("b", { class: "grow" }, title), b), h("div", { class: "muted small" }, where), pre);
+  };
+  return h("div", { class: "card stack", id: "other-ais" },
+    h("h3", {}, "让别的 AI 来用"),
+    h("div", { class: "text-2" }, "Claude Code、Codex、Cursor 这些 AI 可以直接操作这个工作台：看人物、做动作、加特效、烘动画、导出。装一次就行，用哪个就复制哪一段。"),
+    h("div", { class: "mcp-grid" },
+      copyBox("claude", "Claude Code", "打开命令行窗口，粘贴，回车", `claude mcp add --scope user pixel-workbench -- node ${q}`),
+      copyBox("codex", "Codex", "打开命令行窗口，粘贴，回车", `codex mcp add pixel-workbench -- node ${q}`),
+      copyBox("other", "Cursor 和其他", "粘贴到它的 MCP 设置里（Cursor：设置 → MCP → 新增）", JSON.stringify({ mcpServers: { "pixel-workbench": { command: "node", args: [file] } } }, null, 2))),
+    h("div", { class: "callout" }, icon("sparkle", 15), h("div", {}, "装好以后重新打开那个 AI，就可以这样说：", h("b", {}, `「给${who}做一个后空翻踢腿」`))),
+    h("div", { class: "muted small" }, "它改了什么，这里马上会提示，能撤回；你没保存的改动不会被盖掉。它不能出图（不花你的钱），看不到密钥，也不能删东西。"));
+}

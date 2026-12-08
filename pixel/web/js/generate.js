@@ -6,7 +6,9 @@ import { stylePicker, styleRefsAsDataUrls } from "./styles.js";
 import { icon } from "./icons.js";
 
 const LS = "pp.generateForm.v1";
-const state = { results: [], picked: null }; // survives page switches until reload
+const SS = "pp.generateResults.v1";
+// survives page switches, and loading the page again in the same window
+const state = { results: (() => { try { return JSON.parse(sessionStorage.getItem(SS)) || []; } catch { return []; } })(), picked: null };
 
 export async function render(el) {
   const presets = await getPresets(true);
@@ -151,6 +153,7 @@ export async function render(el) {
   });
 
   function drawResults() {
+    try { sessionStorage.setItem(SS, JSON.stringify(state.results.slice(0, 60))); } catch { /* full: only the list is lost, the pictures are on the disk */ }
     resultsCount.textContent = `${state.results.length} 张`;
     results.innerHTML = "";
     if (!state.results.length) {

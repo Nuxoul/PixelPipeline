@@ -130,7 +130,7 @@ export class PaletteModal {
     const ctx = c.getContext("2d");
     const reg = this.getRegistry();
     const tex = reg.get("texture", "crescent_blade");
-    if (!tex) return;
+    if (!tex || tex.aiGenerated) return; // PixelPipeline: an AI-made one under this name can't be drawn in the page
     const rgb = this.colors.map(hexToRgb);
     const rgba = renderTexturePreview(tex, c.width, c.height, rgb);
     ctx.putImageData(new ImageData(rgba, c.width, c.height), 0, 0);

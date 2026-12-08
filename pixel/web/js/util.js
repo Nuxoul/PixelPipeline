@@ -25,11 +25,14 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+/** this page's name, in everything it saves (changes.js) */
+export const CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
+
 /** fetch JSON API; throws Error(message) when ok:false */
 export async function api(path, { method = "GET", body, signal } = {}) {
   const r = await fetch(path, {
     method, signal,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...(method !== "GET" ? { "X-PP-Client": CLIENT } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined
   });
   let data;

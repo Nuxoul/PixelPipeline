@@ -1,15 +1,8 @@
 /**
- * Isolated Node Worker Thread sandbox for validating AI-generated Pixel VFX ESM plugins.
- * Imports the candidate module from a base64 data URI, runs 3 real render frames on IndexSurface,
- * and verifies zero runtime errors, valid pixel output, and valid contract fields.
+ * Checks of an AI-generated Pixel VFX module: runs real render frames on IndexSurface and verifies zero runtime errors, valid pixel output, and valid contract fields.
+ * PixelPipeline: this was a worker thread that imported the module itself. A thread has everything its process has, so the checks are a plain function now: the module is
+ * loaded and checked in the helper process (ai/pp-sandbox/), and only there. No imports here: this file is loaded into the same empty world as the module.
  */
-import { parentPort, workerData } from "node:worker_threads";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-// PixelPipeline: the module can also be imported (tests / out/vfxfix/look-check.mjs) for the look
-// checks below; the sandbox itself only runs inside a Worker that got workerData.
-const { code, kind, sdkCoreDir, customAudio = false } = workerData || {};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PixelPipeline: look checks — does the effect read well next to a game character?
@@ -108,23 +101,8 @@ export function lookIssues(m, limits = LOOK_LIMITS, what = "body draw()") {
   return out;
 }
 
-function rewriteImportsForSandbox(src) {
-  const baseUrl = pathToFileURL(sdkCoreDir + path.sep).href;
-  return src.replace(
-    /(from\s+["'])(?:\/sdk\/core\/|\.\.\/\.\.\/sdk\/core\/|\.\.\/\.\.\/core\/)([a-zA-Z0-9_-]+\.js)(["'])/g,
-    (_, pre, file, post) => `${pre}${baseUrl}${file}${post}`
-  );
-}
-
-async function run() {
-  const { IndexSurface } = await import(pathToFileURL(path.join(sdkCoreDir, "index-surface.js")).href);
-  const { mulberry32 } = await import(pathToFileURL(path.join(sdkCoreDir, "math.js")).href);
-
-  const rewritten = rewriteImportsForSandbox(code);
-  const dataUrl = `data:text/javascript;base64,${Buffer.from(rewritten, "utf8").toString("base64")}`;
-  const mod = await import(dataUrl);
-  const asset = mod.default;
-
+/** asset: the default export of the module; → meta, or it throws an Error that says what is wrong (English, for the AI) */
+export function checkAsset(asset, { kind, customAudio = false, IndexSurface, mulberry32 }) {
   if (!asset || typeof asset !== "object") {
     throw new Error("Module must `export default { ... }` an asset object");
   }
@@ -310,30 +288,20 @@ async function run() {
     }
   }
 
-  parentPort.postMessage({
-    ok: true,
-    meta: {
-      id: asset.id,
-      type: kind,
-      name: asset.name,
-      description: asset.description || "",
-      archetype: asset.archetype || undefined,
-      durationSec: asset.durationSec || undefined,
-      stage: asset.stage || undefined,
-      audioKit: asset.audioKit || undefined,
-      audio: asset.audio || undefined,
-      params: asset.params || undefined,
-      hasCustomAudio: typeof asset.audioFx === "function",
-      audioPeak: Number(audioPeak.toFixed(3)),
-      maxPixels,
-      look: lookStats
-    }
-  });
-}
-
-if (parentPort && workerData) { // PixelPipeline: only run as the sandbox Worker (importable for tests)
-  run().catch(err => {
-    const msg = err?.name && err?.message ? `${err.name}: ${err.message}` : String(err?.message || err);
-    parentPort.postMessage({ ok: false, error: msg });
-  });
+  return {
+    id: asset.id,
+    type: kind,
+    name: asset.name,
+    description: asset.description || "",
+    archetype: asset.archetype || undefined,
+    durationSec: asset.durationSec || undefined,
+    stage: asset.stage || undefined,
+    audioKit: asset.audioKit || undefined,
+    audio: asset.audio || undefined,
+    params: asset.params || undefined,
+    hasCustomAudio: typeof asset.audioFx === "function",
+    audioPeak: Number(audioPeak.toFixed(3)),
+    maxPixels,
+    look: lookStats
+  };
 }

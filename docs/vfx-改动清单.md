@@ -15,6 +15,8 @@
 | `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话（包括「这个站只让编程客户端用」→ 走本机 CLI）；站点只收 /responses 时出一个「换成 Responses 再测一次」按钮。靠 DOM id 挂上去 |
 | `vfx-studio/ai/pp-responses.mjs` | OpenAI 兼容通道的「接口类型 = Responses」：把 generator 拼好的 Chat Completions 请求改成 `POST /responses`（系统提示 → `instructions`，消息 → `input`，`max_tokens` → `max_output_tokens`，带 `store:false`），回来的 SSE / JSON 再改回 Chat Completions 的样子，所以上游的流式保活、思考接力、截断续写、400 参数自动调整原样能用；站点 400 时的几种自动调整（不收 max_output_tokens / reasoning / store / instructions） |
 | `vfx-studio/ai/pp-motion.mjs` | 让 AI 做骨骼动作：提示词、从回答里找出 JSON、时间和长度上限、取消。用的就是「AI 通道配置」里那个通道（`generator.mjs` 的 `invokeModel` / `readAiConfig`），只给 `pp-routes.mjs` 用。见下面「让 AI 做骨骼动作」 |
+| `vfx-studio/ai/pp-motion-guide.mjs` | 动作脚本怎么写（给 AI 看的话）：工作台自己的 AI（`pp-motion.mjs`）和 MCP 的 `motion_guide` 用同一份 |
+| `vfx-studio/ai/pp-effect-form.mjs` | 特效的短写法：`.vfx.json` ↔ 一层一层的列表，和它的说明书。给 MCP 用，只有数据，没有代码 |
 | `vfx-studio/app/pp/pp.css` | 窗口样式 |
 | `vfx-studio/app/pp/rig-stage.js`、`rig-stage.css` | 从骨骼编辑器打开时，预览里站的是那个人物、放那个动作，特效的位置和时间就是关键帧上的；一条小栏可以换回普通小人。存了、改名、挪地方会告诉骨骼编辑器；切走窗口时没存完的马上存。见下面「和骨骼编辑器配合」 |
 | `vfx-studio/sdk/export/pp-clip.js` | 一个特效 → 一条横条图加锚点、命中帧、怎么飞（页面和服务端都能用） |
@@ -112,3 +114,50 @@
 - 报错里的密钥都去掉再给出去。一次回答最多 240 秒、6 万字，同时最多两个。
 - 网址带 `pp-ai=1` 就打开 AI 通道配置（`app/pp/rig-stage.js`），骨骼编辑器里「去配 AI」用。
 - 测试不碰真的 AI：`VFX_AI_CONFIG` 换配置文件，**还要换 `HOME`（Windows 是 `USERPROFILE`）和 `PATH`**，不然没有配置时会用电脑上装着的 claude / codex / gemini。
+
+## 让别的 AI 来用（MCP，2026-12-08）
+
+约定见 `MCP-接口约定.md`。上游文件没有改。`pp-routes.mjs` 多了 `/api/pp/mcp/`：`guide`、`effect`（读）、`try`（画出来不存）、`save`（新文件，或者改他的、要和读到时一样）、`undo`；活在 `sdk/export/pp-effects.mjs` 里。撤回用的旧文件在 `projects/.mcp-undo/`（最近 20 次）。
+写特效模块代码的工具没有给 MCP：原因和现在的情况写在约定第 1 节。
+
+## AI 写的特效代码关起来跑（2026-12-08）
+
+以前 AI 写的模块会在特效服务、导出和他的页面里直接 `import`，能读写他的文件、能用工作台的所有接口。现在只在一个保护进程里跑，别的地方都不跑。没有用到 AI 素材的特效和以前完全一样，不经过它。
+
+**`vfx-studio/ai/pp-sandbox/`（新，都是我们的）**
+
+| 文件 | 干什么 |
+|---|---|
+| `helper.mjs` | 保护进程。每组模块一个空的世界（`vm`，里面只有语言本身），渲染器启动时从 `sdk/` 读进去，没有第二份。模块只能 `import` 五个 `sdk/core` 文件 |
+| `inside.js` | 和模块在同一个世界里的那部分：渲染、声音、自检、记着现在是谁在画 |
+| `lock.mjs` | 锁住进程本身：没有 `process`、内置模块、网络、再 `import`；启动时先查这台电脑的 Node 做不做得到 |
+| `client.mjs` | 服务这边：启动、时间（预览 3 秒、导出 30 秒）、内存（900 MB）、回来的东西全部重新检查。卡住的说出是哪一个；两次没画完的，改过之前不再画 |
+| `studio.mjs` | 素材表（AI 的只有数据，没有代码）、`renderAny`：全是内置的就在这里画，有 AI 的交给保护进程 |
+| `routes.mjs` | 页面用的 `GET /api/pp/ai-assets`、`POST /api/pp/ai-draw` |
+| `rules.mjs` | 允许的 `import` 写法，给 AI 的提示和保护进程用同一份 |
+
+Node 24 没有「不许上网」的开关，网络是靠空的世界和 `lock.mjs` 挡的；读写文件、开程序、开线程另外有 Node 自己的权限模式挡。Node 太旧做不到时，AI 写的代码一律不跑，页面上说装 Node 24。
+
+| 上游文件（都标了 `PixelPipeline`） | 改了什么 |
+|---|---|
+| `ai/sandbox-worker.mjs` | 从线程改成一个函数 `checkAsset`，没有 `import`；检查的内容没变 |
+| `ai/generator.mjs` | `runSandboxTest` 交给保护进程；`import` 从「找不许的」改成「只认允许的写法」；新素材的名字只能是普通名字，也不能是他已有的（以前模块自己起名 `../../../app/…` 就会写到工作台的程序上）；这台电脑跑不了 AI 代码时，问 AI 之前就说 |
+| `server.mjs` | 不再 `import` 模块；每个请求先过 `pp-own-page.mjs`；点开头的文件不给（`projects/.ai-config.json` 里有密钥，以前谁都能取）；模块原文只当文字给；页面加 Content-Security-Policy；网址写坏了不再让服务停掉 |
+| `app/main.js`、`app/bake-worker.js`、`app/graph-canvas.js`、`app/sketch-shape-modal.js`、`app/palette-modal.js` | 不再 `import` 模块；用到 AI 素材时向服务要画面（`app/pp/ai-draw.js`），拖动时只要最新的一帧 |
+
+我们的：`sdk/export/node-export.mjs`（`runEngineExport` 现在是 async）、`sdk/export/pp-effects.mjs`、`sdk/cli/engine-export.mjs`、`pp-routes.mjs`、`app/pp/ai-uses.js`。顺带修好：引擎导出以前会悄悄漏掉 AI 素材。
+
+**谁能用两个工作台的接口**：`pixel/lib/own-page.mjs` 和 `vfx-studio/pp-own-page.mjs`（两份一样，测试会比）。只有自己的页面和本机的程序；别的网页、`null`、别的 Host 一律 403，所有地址都查。唯一的例外：特效页面读像素工作台的 `GET /api/fx/stage`。
+
+测试：`pixel/test/fx-sandbox.test.mjs`（每种逃法一行）、`pixel/test/own-page.test.mjs`。
+
+## 重启、独立窗口（2026-12-08）
+
+约定在 `docs/MCP-接口约定.md` 第 3 节。旁边没有 `pixel/` 文件夹时这些都不起作用，特效工作台和原来一样。
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/server.mjs`（上游，2 处，标了 `// PixelPipeline:`） | 引入 `../../pixel/lib/restart.mjs`（没有就算了）；收到请求先过它，另外答 `/api/pp/info`、`/api/pp/restart`、`/api/pp/page-settings` 和 `/pp-shared/` 下的 4 个共用文件 |
+| `vfx-studio/app/index.html`（上游，1 行） | 图标；第一次打开时从原来的浏览器拿小设置（`/pp-shared/first.js`） |
+| `vfx-studio/app/pp/restart.js`、`restart.css`（我们的，新） | 「工作台有更新」那一条；重启前把没存完的存掉，刷新后原来的标签都在 |
+| `vfx-studio/app/pp/rig-stage.js`（我们的） | `start()` 里调上面两样 |

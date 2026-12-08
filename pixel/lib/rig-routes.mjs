@@ -8,6 +8,7 @@
  *   POST /api/rig/<id>/slice    body { joints?, labels?: [numbers] | base64, body? } → the rig cut from the standing picture
  *                               (what is missing is guessed), no request; anims, weapon kept → { ...GET, report }.
  *                               Joints and labels are in the standing picture cropped to its content (loadStand).
+ *                               (PUT, slice, sheet, recut: base = the rev of the GET it is based on; somebody else saved since → 409 { changed, by, text, rev })
  *                               body: the kind of body (shared/bodies.js); not given = the rig's, without a rig the one it looks
  *                               like. Another kind than before: the old rig → rig.prev.json, anims and weapon start again.
  *   POST /api/rig/<id>/sheet    body { serviceId, model } → ONE real image request (AI parts sheet, parts.js), raw saved
@@ -57,6 +58,8 @@ import { cleanFx, moveFx, bakeFx, mirrorFx } from "../shared/fx.js";
 import { clipsFor, dropCopies } from "./fx-routes.mjs";
 import { isMotionKey, readMotion } from "./motion-routes.mjs";
 import { motionFrames } from "../shared/motion.js";
+import { noteChange, whoMade } from "./changes.mjs";
+import { createHash } from "node:crypto";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TEAM_PRESETS = path.join(HERE, "..", "presets", "presets.json");
@@ -105,6 +108,24 @@ const PREV_JSON = "char/rig/rig.prev.json";
 const LABELS_PNG = "char/rig/labels.png";
 const partRel = pid => `char/rig/part_${pid}.png`;
 const readRig = dir => readJson(path.join(dir, RIG_JSON), null);
+
+/** what the skeleton is like now, as a short number: its file (without the time it was saved) and its pictures. null = there is none */
+export function revOf(dir) {
+  const rig = readRig(dir);
+  if (!rig) return null;
+  const h = createHash("sha1").update(JSON.stringify({ ...rig, updatedAt: 0 }));
+  for (const f of [LABELS_PNG, ...(rig.parts || []).map(p => partRel(p.id))]) { h.update(f); try { h.update(fs.readFileSync(path.join(dir, f))); } catch { /* not there */ } }
+  return h.digest("hex").slice(0, 16);
+}
+
+/** base: the rev somebody saw before he changed it (not given = he doesn't care). Somebody else was faster → 409 { changed, by, text, rev } */
+export function sameAsSeen(id, dir, base) {
+  if (base === undefined) return;
+  const rev = revOf(dir);
+  if (base === rev) return;
+  const c = whoMade(id, rev);
+  throw Object.assign(fail(409, c?.by === "mcp" ? `AI 刚改过这个人物${c.text ? `：${c.text}` : ""}` : "这个人物刚在别的窗口里改过"), { more: { changed: true, by: c?.by || null, text: c?.text || "", rev } });
+}
 
 /** rig.json → parts with their pixels (rig.js / parts.js form); parts whose file is missing are left out */
 export function loadRigPictures(dir, rig) {
@@ -199,7 +220,7 @@ function rigView(ctx, id) {
     stand = { url: fileUrl(id, "char/dir_right.png", dir), ...size, ...(Number.isFinite(m.cx) ? { cx: m.cx, base: m.base } : {}) };
   }
   return {
-    ok: true,
+    ok: true, rev: revOf(dir),
     rig: rig && { ...rig, parts: (rig.parts || []).map(p => ({ ...p, url: fileUrl(id, partRel(p.id), dir) })) },
     stand,
     actions: actionsOf(store, asset, work),
@@ -534,6 +555,50 @@ function readyToBake(ctx, dir, b = {}) {
   return { rigJson, rig, kind, weapon, aim: weapon ? weapon.aim : -45 };
 }
 
+/** what a character can do, as the pages show it: [{ id, name, template }] */
+export const actionsFor = (ctx, id) => actionsOf(ctx.store, ctx.store.readAsset(id), readJson(path.join(ctx.store.assetDir(id), "char", "work.json"), {}));
+/** the poses of one of its actions as they are baked: { poses, fps, loop }, poses null = none yet. ready: figureOf */
+export const posesFor = (ctx, ready, act) => posesOf(ctx, ready, act);
+
+/** poses drawn the way they are baked, with the weapon: { frames: [rgba], w, h, cx, base } */
+export function drawPoses({ rig, weapon, aim }, poses) {
+  const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0, cv = R.canvasForAnimation(rig, poses, 1 + reach);
+  if (cv.w * poses.length > MAX_STRIP || cv.h > MAX_FRAME_H) throw fail(400, "这个动作的画面太大了");
+  return {
+    w: cv.w, h: cv.h, cx: cv.cx, base: cv.base, frames: poses.map(pose => {
+      const r = R.renderPose(rig, pose, { canvas: cv, snap: true, aim }), out = new Uint8ClampedArray(cv.w * cv.h * 4);
+      const lay = src => { for (let p = 0; p < src.length; p += 4) if (src[p + 3]) for (let k = 0; k < 4; k++) out[p + k] = src[p + k]; };
+      lay(r.back.rgba);
+      if (weapon && r.hand) R.drawSprite(out, cv.w, cv.h, weapon.rgba, weapon.w, weapon.h, weaponMatrix(handToFrame(r.hand, cv), weapon.grip, weapon.aim));
+      lay(r.front.rgba);
+      return out;
+    })
+  };
+}
+
+/** did he change the frames of this action himself? (files from before that was written down: when they aren't what the template gives) */
+export function editedByHand(ready, act) {
+  const an = ready.rigJson.anims?.[act];
+  if (!an?.frames?.length || an.own === false) return false;
+  if (an.own === true) return true;
+  try { const t = TEMPLATES.has(an.template) && ready.kind.animationFor(ready.rig, an.template, { weapon: ready.weapon || undefined }); return !t || JSON.stringify(t.frames.map(cleanPose)) !== JSON.stringify(an.frames.map(cleanPose)); } catch { return true; }
+}
+
+/**
+ * One action of the saved skeleton, changed by somebody else than the page (MCP). change(the action as it is | null) → the new one, null = none. Everything
+ * else in the file stays. base as in sameAsSeen → { rev, lost }
+ */
+export function changeAction(ctx, id, act, change, { base } = {}) {
+  const dir = ctx.store.assetDir(id), old = readRig(dir);
+  if (!old) throw fail(400, loadStand(dir) ? "还没有骨骼，先在骨骼编辑器里把站立图切成部件" : NO_STAND);
+  sameAsSeen(id, dir, base);
+  const next = change(old.anims?.[act] || null), { [act]: _, ...rest } = old.anims || {}, { anims, lost } = fitFx(next ? cleanAnims({ [act]: next }) : {}, old.parts || [], kindOf(old));
+  // (in its old place in the file)
+  const all = old.anims?.[act] && anims[act] ? Object.fromEntries(Object.entries(old.anims).map(([k, v]) => [k, k === act ? anims[act] : v])) : { ...rest, ...anims };
+  writeJson(path.join(dir, RIG_JSON), { ...old, anims: all, updatedAt: new Date().toISOString() });
+  return { rev: revOf(dir), lost };
+}
+
 /** a character as it is saved, for motion-routes.mjs: { rig (with pictures), kind, weapon } */
 export async function figureOf(ctx, id) {
   const dir = ctx.store.assetDir(id), r = readRig(dir);
@@ -622,23 +687,32 @@ async function bake(ctx, id, dir, b) {
   return { ok: true, cells, skipped, ...(notes.length ? { warnings: notes } : {}) };
 }
 
+/** for MCP: bake these actions (the same as POST …/bake) */
+export const bakeActions = (ctx, id, actions) => bake(ctx, id, ctx.store.assetDir(id), { actions });
+
+/** the baked cell of an action: "none", "drawn" (made otherwise, by AI or by hand), "old" (the skeleton gives something else now) or "good" */
+export async function bakedState(ctx, id, ready, act) {
+  const dir = ctx.store.assetDir(id), cell = readJson(path.join(dir, "char", "work.json"), {}).cells?.[`${act}|right`];
+  if (!cell?.file || !fs.existsSync(path.join(dir, cell.file))) return "none";
+  if (cell.mode !== "rig") return "drawn";
+  const { poses, fps, loop } = posesOf(ctx, ready, act), { rig, aim, rigJson } = ready;
+  if (!poses || cell.count !== poses.length || cell.fps !== fps || (cell.loop !== false) !== loop) return "old";
+  const still = R.renderPose(rig, {}, { margin: 0 }).all, shift = C.bodyCenterX(still.rgba, still.w, still.h) - still.ax, b = bakeOne(rig, poses, { aim, shift });
+  if (!b) return "old";
+  const st = C.stripFromFrames(b.frames.map(f => f.all), b.cv), list = rigJson.anims?.[act]?.fx || [];
+  if (!encodePng(st.w, st.h, st.rgba).equals(fs.readFileSync(path.join(dir, cell.file)))) return "old";
+  const clips = list.length ? (await clipsFor(ctx, dir, list.map(f => f.effect), [], { save: false })).clips : null, fx = clips ? bakeFx(rig, { fps, loop, frames: poses }, list, clips, { snap: true, aim, shift }) : [];
+  return JSON.stringify(fx) === JSON.stringify(cell.fx || []) && (!b.hands || JSON.stringify(b.hands) === JSON.stringify(cell.hands)) ? "good" : "old";
+}
+
 /** GET /api/fx/stage: one saved action the way it is baked, with its weapon, for the preview of the VFX workbench */
 export async function stageOf(ctx, id, actId) {
   const { store } = ctx, dir = store.assetDir(id), act = cleanId(actId), asset = store.readAsset(id);
   { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); }
-  const ready = readyToBake(ctx, dir), { rig, rigJson, weapon, aim } = ready, { poses, fps, loop } = posesOf(ctx, ready, act);
+  const ready = readyToBake(ctx, dir), { rig, rigJson, aim } = ready, { poses, fps, loop } = posesOf(ctx, ready, act);
   if (!poses) throw fail(404, "这个动作还没有画面");
-  const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0, cv = R.canvasForAnimation(rig, poses, 1 + reach);
-  if (cv.w * poses.length > MAX_STRIP || cv.h > MAX_FRAME_H) throw fail(400, "这个动作的画面太大了");
-  const strip = new Uint8ClampedArray(cv.w * poses.length * cv.h * 4), W = cv.w * poses.length;
-  poses.forEach((pose, i) => {
-    const r = R.renderPose(rig, pose, { canvas: cv, snap: true, aim }), out = new Uint8ClampedArray(cv.w * cv.h * 4);
-    const lay = src => { for (let p = 0; p < src.length; p += 4) if (src[p + 3]) for (let k = 0; k < 4; k++) out[p + k] = src[p + k]; };
-    lay(r.back.rgba);
-    if (weapon && r.hand) R.drawSprite(out, cv.w, cv.h, weapon.rgba, weapon.w, weapon.h, weaponMatrix(handToFrame(r.hand, cv), weapon.grip, weapon.aim));
-    lay(r.front.rgba);
-    for (let y = 0; y < cv.h; y++) strip.set(out.subarray(y * cv.w * 4, (y + 1) * cv.w * 4), (y * W + i * cv.w) * 4);
-  });
+  const cv = drawPoses(ready, poses), W = cv.w * poses.length, strip = new Uint8ClampedArray(W * cv.h * 4);
+  cv.frames.forEach((out, i) => { for (let y = 0; y < cv.h; y++) strip.set(out.subarray(y * cv.w * 4, (y + 1) * cv.w * 4), (y * W + i * cv.w) * 4); });
   const list = rigJson.anims?.[act]?.fx || [], effects = list.length ? await clipsFor(ctx, dir, list.map(f => f.effect), [], { save: false }) : null;
   return {
     ok: true, id, name: asset.name, act, actionName: actionsOf(store, asset, readJson(path.join(dir, "char", "work.json"), {})).find(a => a.id === act)?.name || act,
@@ -662,9 +736,13 @@ export async function handleRigApi(req, res, url, ctx) {
 
   if (!sub && method === "GET") { sendJson(res, 200, rigView(ctx, id)); return true; }
 
+  const saved = () => noteChange({ by: "page", client: String(req.headers["x-pp-client"] || "").slice(0, 40) || null, id, name: asset.name, what: "rig", rev: revOf(dir) });
+
   if (!sub && method === "PUT") {
     const b = (await readJsonBody(req)) || {};
+    sameAsSeen(id, dir, b.base);
     const { lost } = saveRigFromBody(ctx, dir, b, readRig(dir));
+    saved();
     sendJson(res, 200, { ...rigView(ctx, id), ...(lost.length ? { fxLost: lost } : {}) });
     return true;
   }
@@ -672,7 +750,10 @@ export async function handleRigApi(req, res, url, ctx) {
   if (sub === "slice" && method === "POST") {
     const b = (await readJsonBody(req)) || {}, kind = kindFor(dir, b);
     await kind.ready();
-    sendJson(res, 200, sliceStand(ctx, id, dir, b, kind));
+    sameAsSeen(id, dir, b.base);
+    const r = sliceStand(ctx, id, dir, b, kind);
+    saved();
+    sendJson(res, 200, r);
     return true;
   }
 
@@ -680,6 +761,7 @@ export async function handleRigApi(req, res, url, ctx) {
     const b = (await readJsonBody(req)) || {};
     if (!loadStand(dir)) throw fail(400, NO_STAND);
     onlyPeople(dir);
+    sameAsSeen(id, dir, b.base);
     let raw = typeof b.raw === "string" && b.raw ? b.raw : lastSheet(dir)?.raw;
     if (b.png) {
       const png = ctx.pngFromDataUrl(b.png);
@@ -688,6 +770,7 @@ export async function handleRigApi(req, res, url, ctx) {
     }
     if (!raw) throw fail(400, "没有 AI 部件图可切（先生成一张）");
     const r = recut(ctx, id, dir, raw);
+    if (r.status === 200 && !r.body.rejected) saved();
     sendJson(res, r.status, r.body);
     return true;
   }
@@ -699,6 +782,7 @@ export async function handleRigApi(req, res, url, ctx) {
     onlyPeople(dir);
     const service = store.readServices().find(s => s.id === b.serviceId);
     if (!service) throw fail(400, "先在「设置」里加一个 AI 服务");
+    sameAsSeen(id, dir, b.base);
     const model = b.model || service.models?.[0];
     const prompt = P.partsPrompt({ view: C.DIRECTIONS.right.prompt, height: stand.by + 1, bg: C.BACKGROUNDS.transparent, joints: lastSheet(dir)?.report?.joints || null });
     const ref = P.refPicture(stand);
@@ -713,7 +797,10 @@ export async function handleRigApi(req, res, url, ctx) {
     const img = r.images?.[0];
     if (!img) throw fail(502, `AI 没给图${r.errors?.length ? "：" + r.errors.join("；") : ""}`);
     const raw = store.saveRaw(img.buf, img.ext);
+    // (the picture is paid for: when somebody else was faster it can still be cut, with recut and its name)
+    try { sameAsSeen(id, dir, b.base); } catch (err) { err.more = { ...err.more, raw }; throw err; }
     const out = recut(ctx, id, dir, raw);
+    if (out.status === 200 && !out.body.rejected) saved();
     sendJson(res, out.status, { ...out.body, ms: Date.now() - t0, ...(r.note ? { note: r.note } : {}) });
     return true;
   }

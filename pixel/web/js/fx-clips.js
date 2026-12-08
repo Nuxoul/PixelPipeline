@@ -284,4 +284,6 @@ export async function openBench(win, key, stage) {
   return true;
 }
 /** the workbench's window: the one that is open, or an empty new one */
-export const blankWindow = () => (bench && !bench.closed ? bench : window.open("", "pp-vfx"));
+export const blankWindow = () => (bench && !bench.closed ? bench : window.open("", "pp-vfx", benchLook()));
+/** in the app's own window (no address bar) the other workbench gets one like it, not a browser window with tabs */
+export const benchLook = () => (matchMedia("(display-mode: standalone)").matches ? `popup,width=${Math.min(1500, screen.availWidth)},height=${Math.min(940, screen.availHeight)}` : "");

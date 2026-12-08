@@ -8,19 +8,25 @@
  *   GET  /api/pp/clip?key=       → { ok, key, v, … }      one effect as a strip of cells
  *   GET  /api/pp/sound?key=      → wav (404 = it makes no sound)
  *   POST /api/pp/effects/new     { from: key | null, name? } → { ok, item }   a copy he can change, never over an existing file
+ * For other AIs, through the MCP server (docs/MCP-接口约定.md; ai/pp-effect-form.mjs: they write a short form, data only, no code):
+ *   GET  /api/pp/mcp/guide       → { ok, text }           GET /api/pp/mcp/effect?key= → { ok, key, name, own, rev, form }
+ *   POST /api/pp/mcp/try         { form, change? }        → the clip, problems, hints; nothing is saved
+ *   POST /api/pp/mcp/save        { form, change?, replace?: { key, rev } } → { ok, item, rev, undo }
+ *   GET / POST /api/pp/mcp/undo  the last change / take back { undo }
  * Skeleton motions by AI, for the pixel workbench too (docs/动作库-接口约定.md; ai/pp-motion.mjs). It uses the AI channel set up in this workbench; keys stay here:
  *   GET  /api/pp/ai/motion       → { ok, ready, channel, model, label, why }
  *   POST /api/pp/ai/motion       { text, kind, body, facts, examples, from, before, tries, parts } → lines of JSON: { type: "progress", stage, chars },
  *                                { type: "ping" }, at last { type: "result", ok, json, problem, text, model } or { type: "result", ok: false, status, error }.
  *                                Hanging up stops the model
  */
+import { handleAiAssets } from "./ai/pp-sandbox/routes.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { runEngineExport } from "./sdk/export/node-export.mjs";
 import { safeBaseName, ENGINE_TARGETS } from "./sdk/export/engine-export.js";
 import { readAiConfig } from "./ai/generator.mjs";
-import { listEffects, effectClip, effectSound, newEffect } from "./sdk/export/pp-effects.mjs";
+import { listEffects, effectClip, effectSound, newEffect, guide, effectForm, tryForm, saveForm, lastUndo, undoForm } from "./sdk/export/pp-effects.mjs";
 import { motionAiStatus, askMotion } from "./ai/pp-motion.mjs";
 
 // @section models | 拉模型列表（OpenAI: GET {base}/models；Anthropic: GET {base}/v1/models）
@@ -105,6 +111,7 @@ function isInside(parent, child) {
 }
 
 export async function handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir, buildServerRegistry }) {
+  if (await handleAiAssets({ req, res, pathname, method, readJsonBody, sendJson, projectsDir })) return true;
   if (pathname === "/api/pp/export/engine" && method === "POST") {
     const body = await readJsonBody(req);
     const file = body?.file;
@@ -128,7 +135,7 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
     }
     try {
       const registry = await buildServerRegistry();
-      const r = runEngineExport({ file, registry, options, outDir });
+      const r = await runEngineExport({ file, registry, options, outDir });
       sendJson(res, 200, {
         ok: true,
         outDir: r.outDir,
@@ -169,6 +176,22 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
 
   if (pathname === "/api/pp/ai/motion" && (method === "GET" || method === "POST")) {
     try { await motionRoute({ req, res, method, readJsonBody, sendJson }); } catch (err) { if (!res.headersSent) sendJson(res, err.status || 500, { ok: false, error: err.message || String(err) }); else res.end(); }
+    return true;
+  }
+
+  if (pathname.startsWith("/api/pp/mcp/")) {
+    const key = new URL(req.url, "http://127.0.0.1").searchParams.get("key") || "", what = `${method} ${pathname.slice("/api/pp/mcp/".length)}`;
+    try {
+      if (!ownOrigin(req)) throw Object.assign(new Error("别的网页不能用"), { status: 403 });
+      if (method === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] || "")) throw Object.assign(new Error("要用 JSON"), { status: 415 });
+      const b = method === "POST" ? (await readJsonBody(req, 512 * 1024)) || {} : null;
+      const out = what === "GET guide" ? await guide(projectsDir) : what === "GET effect" ? effectForm(key, projectsDir) : what === "POST try" ? await tryForm(b, projectsDir) : what === "POST save" ? await saveForm(b, projectsDir) : what === "GET undo" ? { last: lastUndo(projectsDir) } : what === "POST undo" ? undoForm(b, projectsDir) : null;
+      if (!out) return false;
+      sendJson(res, 200, { ok: true, ...out });
+    } catch (err) {
+      if (!err.status) console.error(err);
+      sendJson(res, err.status || 500, { ok: false, ...(err.more || {}), error: err.message || String(err) });
+    }
     return true;
   }
 

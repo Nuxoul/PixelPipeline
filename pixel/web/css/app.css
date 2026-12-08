@@ -1575,3 +1575,24 @@ canvas.px, img.px {
 
 /* atlas dialog: one preview box per page (several pages when they did not fit) */
 .atlas-page { min-height: 120px; }
+
+/* 「工作台有更新」：放在顶栏里，出来和消失都不挪动页面 */
+.life { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 36px; padding: 0 5px 0 12px; border: 1px solid var(--warn-border); border-radius: var(--radius); background: var(--warn-soft); color: var(--text); font-size: var(--fs-sm); }
+.life.hidden { display: none; }
+.life > span:not(.ico, .spinner) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.life > .btn, .life > .ico, .life > .spinner { flex: none; }
+.life.go, .life.wait { border-color: var(--accent-border); background: var(--accent-soft); padding-right: 12px; }
+.life.wait { padding-right: 5px; }
+.life.gone, .life.bad { border-color: var(--err-border); background: var(--err-soft); }
+.life.gone { padding-right: 12px; }
+.life.small { padding: 0; border-color: transparent; background: none; }
+.life.small .btn { color: var(--warn); }
+
+/* 设置页：让别的 AI 来用 */
+.mcp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; align-items: start; }
+.mcp-one { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); }
+.mcp-text { margin: 0; padding: 9px 10px; border-radius: 6px; background: var(--well); color: var(--text-2); font-size: var(--fs-sm); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+
+/* 骨骼编辑器：别人也改了这个人物 */
+.rig-clash.hidden { display: none; }
+.toast .btn { flex: none; margin-left: 4px; }

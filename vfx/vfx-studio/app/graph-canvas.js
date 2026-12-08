@@ -4,6 +4,7 @@
  * Stage node has been moved to the dedicated Right-Side Game Preview Panel.
  */
 import { renderTexturePreview } from "../sdk/core/preview.js";
+import { texturePicture } from "./pp/ai-draw.js"; // PixelPipeline
 import { clamp } from "../sdk/core/math.js";
 import { PIXEL_NODE_TYPES } from "../sdk/core/categories.js";
 import { makeDefaultMotion } from "../sdk/core/vfx-file.js";
@@ -21,13 +22,26 @@ const texPreviewCache = new Map();
 function getTexPreview(tex, monoRgb) {
   if (texPreviewCache.has(tex.id)) return texPreviewCache.get(tex.id);
   const w = 84, h = 34;
-  const rgba = renderTexturePreview(tex, w, h, monoRgb);
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  c.getContext("2d").putImageData(new ImageData(rgba, w, h), 0, 0);
-  const url = c.toDataURL("image/png");
-  texPreviewCache.set(tex.id, url);
-  return url;
+  const toUrl = rgba => {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    c.getContext("2d").putImageData(new ImageData(rgba, w, h), 0, 0);
+    const url = c.toDataURL("image/png");
+    texPreviewCache.set(tex.id, url);
+    return url;
+  };
+  // PixelPipeline: an AI-made one is drawn by the server; an empty picture stands there until it comes
+  if (tex.aiGenerated) {
+    const empty = toUrl(new Uint8ClampedArray(w * h * 4)) + "#" + encodeURIComponent(tex.id);
+    texPreviewCache.set(tex.id, empty);
+    texturePicture(tex, w, h, monoRgb).then(rgba => {
+      if (!rgba) { texPreviewCache.delete(tex.id); return; }
+      const url = toUrl(rgba);
+      for (const img of document.querySelectorAll("img.ac-preview")) if (img.getAttribute("src") === empty) img.src = url;
+    });
+    return empty;
+  }
+  return toUrl(renderTexturePreview(tex, w, h, monoRgb));
 }
 
 export function alphaBlend(dst, src, mul = 1) {

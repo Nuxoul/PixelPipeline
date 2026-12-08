@@ -93,7 +93,7 @@ for (const f of files) {
     const file = JSON.parse(fs.readFileSync(f, "utf8"));
     const dest = files.length > 1 ? path.join(outDir, path.basename(f).replace(/\.vfx\.json$|\.json$/, "")) : outDir;
     const exportName = String(flags.name && files.length === 1 ? flags.name : path.basename(f).replace(/\.vfx\.json$|\.json$/, ""));
-    const r = runEngineExport({ file, registry, options: { ...options, exportName }, outDir: dest });
+    const r = await runEngineExport({ file, registry, options: { ...options, exportName }, outDir: dest });
     report.push({ file: path.basename(f), outDir: r.outDir, files: r.files.length, summary: r.summary });
   } catch (e) {
     failed++;

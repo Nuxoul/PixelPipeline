@@ -21,6 +21,7 @@ import {
   summarizeCurveGeometry
 } from "../sdk/core/custom-shape.js";
 import { renderClipFrame } from "../sdk/core/pipeline.js";
+import { usesAi, frameNow } from "./pp/ai-draw.js"; // PixelPipeline
 import { AiTracePanel } from "./ai-trace-panel.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -1113,7 +1114,10 @@ export class SketchShapeModal {
       clip: { frameCount: this.frameCount, fps: this.fps },
       layers: [layer]
     };
-    const { front, back } = renderClipFrame(proj, this.getRegistry(), this.curFrame);
+    // PixelPipeline: with an AI-made asset in it the server draws it; until the picture is there the last one stays
+    const ppReg = this.getRegistry(), ppPic = usesAi(proj, ppReg) ? frameNow("sketch", proj, this.curFrame, () => this._renderCanvas()) : renderClipFrame(proj, ppReg, this.curFrame);
+    if (!ppPic) return;
+    const { front, back } = ppPic;
     const out = new Uint8ClampedArray(128 * 128 * 4);
     out.set(back);
     for (let i = 0; i < out.length; i += 4) {

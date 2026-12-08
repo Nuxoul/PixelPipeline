@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>像素工作台</title>
+  <style>body { margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center; background: #0d0f14; color: #edf0f7; font: 15px/1.8 "Segoe UI", "Microsoft YaHei", sans-serif; } div { text-align: center; } small { color: #80899e; }</style>
+</head>
+<body>
+  <!-- opened once by the app (tools/app) in the browser he used until now: sends the small settings of this page, then goes on to the other workbench's -->
+  <div><b id="t">正在把页面上的设置带到新窗口…</b><br /><small>素材、特效这些都在文件夹里，本来就不会丢</small></div>
+  <script>
+    (async () => {
+      const vfx = location.pathname.startsWith("/pp-shared/"), items = {}, next = new URLSearchParams(location.search).get("next");
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith("pp.")) items[k] = localStorage.getItem(k); }
+      try { await fetch(`${vfx ? "/api/pp" : "/api"}/page-settings?take=1`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) }); } catch { /* then without */ }
+      if (next && /^http:\/\/127\.0\.0\.1:\d+\/pp-shared\/take\.html$/.test(next)) { location.replace(next); return; }
+      document.getElementById("t").textContent = "带过去了，这个标签可以关掉";
+      window.close();
+    })();
+  </script>
+</body>
+</html>

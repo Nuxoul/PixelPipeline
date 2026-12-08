@@ -98,6 +98,36 @@ export function moveFx(list, change, count) {
   return (list || []).map(f => ({ ...f, frame: to(f.frame) }));
 }
 
+/**
+ * Another motion for the action. was / now: { count, hit: [frames, from 1] }. What hit then hits now, the rest keeps its place between start, hit and end.
+ * Nobody knows where the old one hits: the effects that are set to hit do.
+ */
+export function motionFx(list, was, now) {
+  if (!list?.length || !(was.count > 0) || !(now.count > 0)) return list || [];
+  const old = was.hit?.length ? was.hit.map(n => n - 1) : [...new Set(list.filter(f => f.align === "hit").map(f => f.frame))].sort((a, b) => a - b), to = (now.hit || []).map(n => n - 1), n = Math.min(old.length, to.length);
+  const at = [[0, 0], ...old.slice(0, n).map((f, i) => [f, to[i]]), [was.count - 1, now.count - 1]];
+  const move = f => {
+    const same = at.slice(1, 1 + n).find(([a]) => a === f);
+    if (same) return same[1];
+    const i = Math.max(1, at.findIndex(([a]) => a >= f)), [a, A] = at[i - 1], [b, B] = at[i];
+    return b > a ? A + (f - a) * (B - A) / (b - a) : B;
+  };
+  return list.map(f => ({ ...f, frame: Math.max(0, Math.min(now.count - 1, Math.round(move(Math.min(f.frame, was.count - 1))))) }));
+}
+
+/**
+ * A keyframe that looks right without setting anything: the effect's own anchor says where from, its category when (the same as in the skeleton editor).
+ * item: as in the list of the VFX workbench { key, name, anchor, category, mode }; armed: a weapon of the library in the hand; dying: he is the one who gets hit
+ */
+export function fxDefaults(rig, item, frame, { armed = false, dying = false } = {}) {
+  const high = rig.height || 54, kind = item.anchor, hand = handPlace(rig, { armed });
+  return {
+    frame, effect: item.key, name: item.name, at: kind === "ground" ? "ground" : kind === "caster" || kind === "caster_to_target" ? hand : "body",
+    dx: kind === "target" && !dying ? Math.round(high * 0.55) : 0, dy: 0, angle: 0, turn: false, follow: kind === "body" || item.mode === "loop", align: item.category === "attack" ? "hit" : "start",
+    scale: Math.max(1, Math.min(4, Math.round(high / 54 - 0.35))), sound: true
+  };
+}
+
 export const mouthOf = rig => mouthIn((rig?.parts || []).map(p => p.id));
 
 /**

@@ -13,6 +13,7 @@ import * as C from "/shared/character.js";
 import * as HD from "/shared/hands.js";
 import * as FX from "/shared/fx.js";
 import * as V from "./fx-clips.js";
+import { follow } from "./changes.js";
 
 const LS = "pp.character.v1";
 const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow", FX_LS = "pp.character.fx";
@@ -23,6 +24,7 @@ const HANDS_V = 3;
 let S = null;          // state of the open character
 let W = null;          // weapon preview: { id, asset, rgba, w, h, canvas, show }
 let ticker = 0;        // preview animation timer
+let unfollow = null;   // what others change (changes.js)
 let fxOn = localStorage.getItem(FX_LS) !== "0", fxStop = null;   // effects in the previews
 
 export function leave() {
@@ -30,6 +32,8 @@ export function leave() {
   ticker = 0;
   fxStop?.();
   fxStop = null;
+  unfollow?.();
+  unfollow = null;
   if (S) { S.stop = true; S.aborts.forEach(a => a.abort()); flushSave(); }
   S = null;
 }
@@ -196,16 +200,20 @@ async function loadState(id) {
   for (const [d, m] of Object.entries(work.directions || {})) {
     s.dirs[d] = { ...m, frame: m.url ? (await stripToFrames(m.url, { count: 1, cx: m.cx, base: m.base }))[0] : null };
   }
-  for (const [k, m] of Object.entries(work.cells || {})) {
-    s.cells[k] = { ...m, frames: m.url ? await stripToFrames(m.url, m) : [] };
-    // a baked cell: behind the weapon / in front of it
-    if (isRig(s.cells[k]) && m.layerUrls?.back && m.layerUrls?.front) s.cells[k].layerFrames = { back: await stripToFrames(m.layerUrls.back, m), front: await stripToFrames(m.layerUrls.front, m) };
-    if (s.cells[k].status === "running") s.cells[k].status = s.cells[k].frames.length ? "done" : "idle";
-    if (m.handsV !== HANDS_V) s.cells[k].hands = [];
-    // work saved before 挂点 existed (or with old hands): first guesses
-    fitHands(s.cells[k], dirOfKey(k), s.actions.find(x => x.id === String(k).split("|")[0]), s);
-  }
+  for (const [k, m] of Object.entries(work.cells || {})) s.cells[k] = await cellFrom(k, m, s);
   return s;
+}
+
+/** a cell of work.json with its pictures */
+async function cellFrom(k, m, s) {
+  const c = { ...m, frames: m.url ? await stripToFrames(m.url, m) : [] };
+  // a baked cell: behind the weapon / in front of it
+  if (isRig(c) && m.layerUrls?.back && m.layerUrls?.front) c.layerFrames = { back: await stripToFrames(m.layerUrls.back, m), front: await stripToFrames(m.layerUrls.front, m) };
+  if (c.status === "running") c.status = c.frames.length ? "done" : "idle";
+  if (m.handsV !== HANDS_V) c.hands = [];
+  // work saved before 挂点 existed (or with old hands): first guesses
+  fitHands(c, dirOfKey(k), s.actions.find(x => x.id === String(k).split("|")[0]), s);
+  return c;
 }
 
 // ─── hands (挂点): one per frame, see shared/hands.js ──────────────────────────
@@ -358,6 +366,24 @@ function watchFx() {
   fxStop = () => { stop(); window.removeEventListener("focus", fxRefresh); };
 }
 
+/**
+ * An AI (or the skeleton editor in another window) has baked into this page's cells: those cells are read again, at once. The page saves all its cells by itself
+ * a moment after any change, and would put its older ones over them. Everything else stays as it is here.
+ */
+function watchOthers() {
+  const s = S;
+  unfollow = follow(async c => {
+    if (S !== s || !(c.reset || c.id === s.id)) return;
+    const { work } = await api(`/api/character/${s.id}/work`).catch(() => ({}));
+    if (S !== s || !work) return;
+    for (const [k, m] of Object.entries(work.cells || {})) if (m.mode === "rig" && m.url) { const cell = await cellFrom(k, m, s); if (S !== s) return; s.cells[k] = cell; }
+    // (taken back: the cell that was baked is gone)
+    if (c.what === "undo") for (const k of Object.keys(s.cells)) if (isRig(s.cells[k]) && !work.cells?.[k]) delete s.cells[k];
+    drawAll();
+    if (c.by === "mcp" && ["bake", "undo"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
+  });
+}
+
 /** a small cross at canvas pixel (x, y), optionally with a line to `to` */
 function drawMark(canvas, x, y, { size = 6, to = null, color = "#ffd84a", width = 2 } = {}) {
   const g = canvas.getContext("2d");
@@ -441,6 +467,13 @@ function scheduleSave() {
   if (!S) return;
   clearTimeout(S.saveTimer);
   S.saveTimer = setTimeout(() => saveWork().catch(err => toast(`自动保存失败：${err.message}`, "err")), 700);
+}
+
+/** for restart.js, before it loads the page again */
+export function unsaved() {
+  if (!S) return null;
+  if (S.busy || S.aborts.size || [...Object.values(S.dirs), ...Object.values(S.cells)].some(v => v?.status === "running")) return { what: "正在生成" };
+  return S.saveTimer ? { what: "还在自动保存", quiet: true, save: async () => { clearTimeout(S.saveTimer); try { await saveWork(); return true; } catch { return false; } } } : null;
 }
 
 function flushSave() {
@@ -919,6 +952,7 @@ async function renderCharacter(el, id) {
     h("div", { class: "char-grid-scroll" }, gridEl)));
 
   watchFx();
+  watchOthers();
   drawAll();
   startTicker();
 }

@@ -17,7 +17,7 @@
  * anims.<action>.template: one of the kind's own ("walk" …), or a script of the motion library ("preset:…", "mine:…"): rig-motions.js (MOT here).
  * anims.<action>.fx: effects fired from its frames (only when there are some). Everything about them is in rig-fx.js (FXT here).
  */
-import { h, api, toast, navigate, modal, getPresets } from "./util.js";
+import { h, api, toast, navigate, modal, getPresets, CLIENT } from "./util.js";
 import { loadRgba, rgbaToCanvas, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
 import { icon } from "./icons.js";
@@ -28,6 +28,7 @@ import { PART_SPEC } from "/shared/parts.js";
 import { KINDS, kindOf, guessKind } from "/shared/bodies.js";
 import { createFx } from "./rig-fx.js";
 import { createMotions, isScript } from "./rig-motions.js";
+import { createFollow } from "./rig-follow.js";
 
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -55,7 +56,7 @@ const sideColor = id => (/_front/.test(id) ? COLORS.near : /_back/.test(id) ? CO
 
 export async function render(el, { arg, query = {} }) {
   leave();
-  return arg ? renderRig(el, arg, query.act) : renderPick(el);
+  return arg ? renderRig(el, arg, query) : renderPick(el);
 }
 
 export function leave() {
@@ -69,6 +70,7 @@ function closeEditor() {
   if (!U) return;
   FXT.close();
   MOT.close();
+  FOL.close();
   document.removeEventListener("keydown", onKey);
   window.removeEventListener("beforeunload", onBeforeUnload);
   U.ro.disconnect();
@@ -94,6 +96,18 @@ export function mayLeave(go) {
   return false;
 }
 
+/** for restart.js, before it loads the page again: what would be lost */
+export function unsaved() {
+  if (!S) return null;
+  if (S.busy || S.saving) return { what: "骨骼页正在处理" };
+  if (S.live || S.drag) return { what: "你正在画" };
+  if (S.doc && dirty()) return { what: "骨骼有改动还没保存", save };
+  const ai = S.motionAi;
+  return ai?.state === "work" ? { what: "AI 正在做动作" } : ai?.state === "done" && !ai.key ? { what: "AI 做好的动作还没存" } : null;
+}
+/** the same action, frame and tool again */
+export const bookmark = () => (S?.doc ? `#/rig/${S.id}?act=${encodeURIComponent(S.act)}&mode=${S.mode}&frame=${S.frame}` : null);
+
 function onBeforeUnload(e) {
   if (!S || (!dirty() && !S.busy)) return;
   e.preventDefault();
@@ -112,9 +126,9 @@ function ask(title, lines, buttons) {
   });
 }
 
-/** POST that also gives the body of a failed request (a paid picture that could not be cut still has its file name) */
-async function post(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+/** POST (or PUT) that also gives the body of a failed request (a paid picture that could not be cut still has its file name) */
+async function post(path, body, method = "POST") {
+  const r = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-PP-Client": CLIENT }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
   return r.ok && data.ok !== false ? data : { ...data, ok: false, error: data.error || `HTTP ${r.status}` };
 }
@@ -160,13 +174,13 @@ async function renderPick(el) {
 
 // ─── open one ──────────────────────────────────────────────────────────────────
 
-async function renderRig(el, id, act) {
+async function renderRig(el, id, { act, mode, frame }) {
   const my = token;
   el.append(h("div", { class: "card row center" }, h("span", { class: "spinner" }), " 读取骨骼中…"));
   try {
     const [data, { asset, work }] = await Promise.all([api(`/api/rig/${id}`), api(`/api/character/${id}/work`)]);
     if (my !== token) return;
-    S = { id, asset, work, el, data, weapons: new Map(), keep: act ? { act } : null };
+    S = { id, asset, work, el, data, weapons: new Map(), keep: act ? { act, ...(["slice", "joints", "pose"].includes(mode) ? { mode } : {}), frame: Math.max(0, parseInt(frame, 10) || 0) } : null };
     await show();
   } catch (err) {
     if (my !== token) return;
@@ -188,6 +202,7 @@ async function show() {
   if (my !== token) return;
   await loadDoc();
   if (my !== token) return;
+  S.frame = clamp(S.frame, 0, frameCount() - 1);
   showEditor();
 }
 
@@ -412,7 +427,7 @@ function showRejected(r) {
 async function replaceRig(text, path, body, mode = "joints") {
   const s = S, my = token, done = busy(text);
   try {
-    const r = await post(path, body);
+    const r = await post(path, s.doc && s.rev ? { ...body, base: s.rev } : body);
     if (!r.ok) {
       if (r.raw) s.failed = { error: r.error, raw: r.raw };
       if (S === s && !s.doc) showNoRig();
@@ -497,6 +512,7 @@ const weaponHidden = act => C.actionWeapon(actionInfo(act)) === "hide";
 async function loadDoc() {
   const s = S, my = token, rig = s.data.rig, kind = kindOf(rig);
   s.doc = null;
+  s.rev = s.data.rev;   // the version on the disk this document belongs to (rig-follow.js)
   s.pics = new Map();
   s.otherAnims = null;
   for (const p of rig.parts) {
@@ -526,7 +542,7 @@ async function loadDoc() {
   Object.assign(s, {
     doc, undo: [], redo: [], live: null, cuts: new Map(), found: null, lab: null, tint: null, rigRev: 0, rigKey: "", rig: null, broken: new Map(), pictures: new Map(), derived: new Map(), base: rig,
     mode: s.keep?.mode || "pose", act: s.keep?.act && s.data.actions.some(a => a.id === s.keep.act) ? s.keep.act : s.data.actions[0]?.id,
-    frame: 0, sel: kind.first, hover: null, hidden: new Set(), playing: false, legsStay: true, sameVolume: true, test: 0, jointSel: null, lastCut: null, baseBody: kind.id,
+    frame: s.keep?.frame || 0, sel: kind.first, hover: null, hidden: new Set(), playing: false, legsStay: true, sameVolume: true, test: 0, jointSel: null, lastCut: null, baseBody: kind.id,
     tool: "brush", brush: 1, fillBy: "piece", better: null, prevOn: true, prevShown: -1, prevDirty: true, prevFrames: null,
     view: { z: 6, ox: 0, oy: 0, auto: true },
     opt: { layer: "all", left: false, onion: false, weapon: true, joints: true, ref: true, ghost: 100, tintOn: true, tint: 50, fx: true, fxSound: false, ...JSON.parse(localStorage.getItem(VIEW_LS) || "{}") }
@@ -874,16 +890,23 @@ async function save() {
   const s = S, key = docKey(), d = clone(s.doc), cutKey = d.slice ? sliceKey() : null, cutLabels = d.slice ? labelsNow() : null;
   // everything is taken now: he may go on painting while the server is busy
   const kind = K(), rig = { version: 1, view: "right", height: rigNow().height, weaponZ: d.weaponZ, grip: gripNow(), parts: partList().map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at, z: p.z })) };
+  let refused = null;   // somebody else (an AI, another window) has saved meanwhile
   s.saving = true;
   syncTop();
   try {
     const anims = { ...((kind.id === s.baseBody && s.otherAnims) || {}) };
     for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)), own: Boolean(a.frames), v: a.frames ? a.v || kind.templateVersion : kind.templateVersion, ...FXT.saved(k) };
     if (d.slice && cutKey !== s.savedSlice) {
-      await api(`/api/rig/${s.id}/slice`, { method: "POST", body: { joints: d.slice.joints, labels: labelsToBase64(cutLabels), body: kind.id } });
+      const c = await post(`/api/rig/${s.id}/slice`, { joints: d.slice.joints, labels: labelsToBase64(cutLabels), body: kind.id, base: s.rev });
+      if (c.changed) { refused = c; return false; }
+      if (!c.ok) throw new Error(c.error);
       s.savedSlice = cutKey;
+      s.rev = c.rev ?? s.rev;
     }
-    const r = await api(`/api/rig/${s.id}`, { method: "PUT", body: { rig, anims, weapon: d.weapon } });
+    const r = await post(`/api/rig/${s.id}`, { rig, anims, weapon: d.weapon, base: s.rev }, "PUT");
+    if (r.changed) { refused = r; return false; }
+    if (!r.ok) throw new Error(r.error);
+    s.rev = r.rev;
     s.data = { ...s.data, rig: r.rig, slice: r.slice ?? s.data.slice };
     s.saved = key;
     return true;
@@ -893,7 +916,45 @@ async function save() {
   } finally {
     s.saving = false;
     if (S === s) syncTop();
+    if (refused && S === s) FOL.refused(refused).catch(err => toast(`保存失败：${err.message}`, "err"));
   }
+}
+
+/** the same parts, joints, pixels and weapon, so only actions are different */
+const bodyOf = d => JSON.stringify([d.rig.body || "human", d.rig.parts.map(({ url, ...p }) => p), d.rig.grip || null, d.rig.weaponZ, d.slice ? [d.slice.joints, d.slice.labels] : null]);
+/** the actions as they are in an answer of GET /api/rig, in the form of the document; null = it isn't the same skeleton */
+function animsOf(data) {
+  if (bodyOf(data) !== bodyOf(S.data)) return null;
+  const s = S, news = s.news, keep = s.keep;
+  s.news = { fresh: [], mine: [], stale: [] }; s.keep = null;
+  try { return Object.fromEntries(s.data.actions.map(a => [a.id, loadAnim(a, data.rig)])); } finally { s.news = news; s.keep = keep; }
+}
+/**
+ * What is on the disk now becomes the document (rig-follow.js). Only actions are different: one step of undo, he stays where he is. keep: actions of his that
+ * stay as they are here. Other parts or pixels: everything is read again (then there is no way back with undo).
+ * onlyClean: not when he has begun something in the meantime → false, nothing is changed.
+ */
+async function takeDisk(data, { keep = [], onlyClean = false } = {}) {
+  const s = S;
+  await Promise.all([MOT.ready(data.rig), loadWeapon(data.rig.weapon)]);
+  if (S !== s || (onlyClean && (s.live || s.drag || s.busy || s.saving || dirty()))) return false;
+  const theirs = animsOf(data);
+  if (!theirs) {
+    s.data = { ...s.data, ...data };
+    s.keep = { act: s.act, mode: s.mode, frame: s.frame };
+    closeEditor();
+    await show();
+    return true;
+  }
+  const weapon = s.data.weapons.some(w => w.id === data.rig.weapon) ? data.rig.weapon : null, was = JSON.parse(s.saved), mine = Object.fromEntries(keep.map(k => [k, s.doc.anims[k]]));
+  setPlaying(false);
+  s.data = { ...s.data, rig: data.rig, slice: data.slice ?? s.data.slice, rev: data.rev };
+  s.rev = data.rev;
+  edit(d => { d.anims = { ...theirs, ...mine }; if (d.weapon === was.weapon || !keep.length) d.weapon = weapon; if (!keep.length) for (const k of ["slice", "z", "parts", "grip", "weaponZ"]) if (k in was) d[k] = was[k]; });
+  s.saved = JSON.stringify({ ...s.doc, ...Object.fromEntries(["slice", "z", "parts", "grip", "weaponZ"].filter(k => k in was).map(k => [k, was[k]])), weapon, anims: theirs });
+  fitIfAuto();
+  changed();
+  return true;
 }
 async function saveClick() {
   if (await save()) toast("骨骼保存好了", "ok");
@@ -1178,7 +1239,7 @@ function showEditor() {
       h("a", { class: "btn ghost sm", href: `#/character/${S.id}` }, icon("character", 13), "人物动画页"),
       U.saveBtn,
       h("button", { class: "btn primary sm", "data-act": "bake", title: "做成一帧帧的图，放进人物动画页", onclick: openBake }, icon("layers", 13), "烘成动画…")),
-    noticeBar(), U.news = h("div", { class: "rig-news hidden" }),
+    noticeBar(), FOL.open(S), U.news = h("div", { class: "rig-news hidden" }),
     h("div", { class: "rig-main" },
       h("div", { class: "rig-panel rig-left" },
         U.partsTitle, U.parts, U.zBtns),
@@ -2585,3 +2646,6 @@ const FXT = createFx({
 
 /** the window 换一个动作… and the scripts behind it (rig-motions.js) */
 const MOT = createMotions({ K, partList, rigNow, weaponNow, weaponHidden, setPlaying, ask, use: useMotion });
+
+/** what others change while it is open here (rig-follow.js) */
+const FOL = createFollow({ dirty, save, ask, take: takeDisk, animsOf, actionName: k => S.data.actions.find(a => a.id === k)?.name || k, motionsChanged: () => MOT.reread() });

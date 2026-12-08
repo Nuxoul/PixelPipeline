@@ -10,3 +10,5 @@ Thumbs.db
 /settings.local.json
 /vfx/vfx-studio/projects/.ai-config.json
 /pixel/data/
+# tools\app\build.cmd 
+*.exe

@@ -351,7 +351,9 @@ export function createMotions(R) {
   }
 
   return {
-    open(s) { S = s; }, ready, frames, choose, groupOf, nameOf,
+    open(s) { S = s; }, ready,
+    /** somebody has put a motion into the library */
+    reread() { const b = S?.doc?.body; if (b && lists.has(b)) load(b).then(() => { if (W) drawList(); }).catch(() => null); }, frames, choose, groupOf, nameOf,
     hitOf: key => scripts.get(key)?.hit || [],
     fits: (key, body) => (scripts.get(key)?.body || "human") === body && scripts.has(key),
     close() { W?.m.close(); S?.motionAi?.ctl?.abort(); worker?.terminate(); worker = null; fig = { rev: "" }; cards.clear(); S = null; }
