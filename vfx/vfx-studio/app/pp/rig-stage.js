@@ -194,7 +194,7 @@ export function drawRigStage(ctx, cw, ch, { file, rt, nowSec }) {
   const mark = T.marks?.[e?.mark || "body"] || { x: R.width * 0.42, y: R.height * 0.6 };
   const points = e?.points?.length ? e.points : [{ dx: 0, dy: -Math.round((D.height || 54) / 2) - 0.5, angle: 0 }], at = points.length > 1 ? points[pose] : points[0], home = points.length > 1 ? points[e.frame] : points[0];
   // the effect's canvas lies in the middle, as always; the character stands where the keyframe needs him
-  const mx = mark.x * s + (s >> 1), my = mark.y * s + (s >> 1), vx = (cw - R.width * zoom) / 2, vy = (ch - R.height * zoom) / 2;
+  const mid = v => (Number.isInteger(s) ? v * s + (s >> 1) : (v + 0.5) * s - 0.5), mx = mid(mark.x), my = mid(mark.y), vx = (cw - R.width * zoom) / 2, vy = (ch - R.height * zoom) / 2;
   const ox = Math.round(vx + (mx - D.cx - home.dx) * u), oy = Math.round(vy + (my - D.base - home.dy - 0.5) * u);
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -209,6 +209,7 @@ export function drawRigStage(ctx, cw, ch, { file, rt, nowSec }) {
     ctx.save();
     ctx.translate(ox + (D.cx + at.dx + 0.5) * u, oy + (D.base + at.dy + 1) * u);
     ctx.rotate((at.angle || 0) * Math.PI / 180);
+    if (at.flip) ctx.scale(-1, 1);
     ctx.drawImage(scratch, -(mx + 0.5) * u, -(my + 0.5) * u, R.width * zoom, R.height * zoom);
     ctx.restore();
   };

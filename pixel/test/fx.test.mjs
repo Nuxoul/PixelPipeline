@@ -25,7 +25,7 @@ const eq = (a, b) => a.every((v, i) => v === b[i]);
 {
   // the mark's pixel lands on the point's pixel; mirrored = the exact mirror image; for even and odd sizes, every size and angle
   let off = 0, mirror = 0, colours = 0, matrix = 0, box = 0, tried = 0;
-  for (const [w, h] of [[8, 8], [9, 9], [8, 9], [13, 6]]) for (const mark of [null, { x: 0, y: h - 1 }, { x: -3, y: 2 }]) for (const scale of [1, 2, 3]) for (const angle of [0, 90, 180, -90, 30, -45, 77]) {
+  for (const [w, h] of [[8, 8], [9, 9], [8, 9], [13, 6]]) for (const mark of [null, { x: 0, y: h - 1 }, { x: -3, y: 2 }]) for (const scale of [1, 2, 3, 0.25, 0.4, 0.5, 0.85, 1.5, 2.35]) for (const angle of [0, 90, 180, -90, 30, -45, 77]) {
     const clip = clipOf({ w, h, mark }), e = { mark: "body", scale, points: [{ dx: 7, dy: -20.5, angle, flip: false }], start: 0, follow: false }, A = { fps: 10, count: 5, loop: false };
     const [cell] = F.fxCells(e, clip, 0.05, A), [left] = F.fxCells(F.mirrorFx({ ...e }), clip, 0.05, A), a = draw(clip, cell), b = draw(clip, left, { ...CV, cx: W - 1 - CV.cx });
     tried++;
@@ -87,6 +87,26 @@ const eq = (a, b) => a.every((v, i) => v === b[i]);
   const e = (angle, scale = 1) => ({ start: 0, mark: "hand", scale, points: [{ dx: 5, dy: -10.5, angle, flip: false }] }), at = (x, i) => { const c = F.fxCells(x, clip, i / 24, A)[0]; return [c.dx, c.dy]; };
   check(same(at(e(0), 2), [25, -13.5]) && same(at(e(90), 1), [7, -0.5]) && same(at(e(0, 2), 1), [25, -14.5]), "飞行：跟着角度和倍数飞");
   check(same(at(F.mirrorFx(e(0)), 2), [-25, -13.5]) && same(at(F.mirrorFx(e(90)), 1), [-7, -0.5]), "朝左：往左飞");
+}
+
+{
+  // sizes that are no whole numbers: halves of a flight are the mirror image on the other side; mirrored by him
+  await ready();
+  const path = [[0, 0], [5, -3], [11, -7]], clip = clipOf({ w: 9, h: 7, count: 3, mark: { x: 2, y: 3 }, travel: { path } }), A = { fps: 24, count: 3, loop: false }, rig = rigFromLabels(side.f, side.truth, guessJoints(side.f)).rig, frames = [{}, {}, {}];
+  const bake = o => F.bakeFx(rig, { fps: 24, loop: false, frames }, [{ effect: "tpl:a", frame: 0, at: "body", ...o }], () => clip)[0], cells = e => [0, 1, 2].map(i => F.fxCells(e, clip, i / 24 + 1e-4, A)[0]);
+  let mirror = 0, sideways = 0, upside = 0, both = 0, box = 0;
+  for (const scale of [0.5, 1, 1.5, 2, 0.35]) for (const angle of [0, 90, -35]) {
+    const o = { scale, angle }, e = bake(o), at = { x: 60 + e.points[0].dx, y: 70 + e.points[0].dy + 0.5 }, pic = q => cells(q).map(c => draw(clip, c));
+    for (const f of [{}, { flipX: true }, { flipY: true }, { flipX: true, flipY: true }]) { const q = bake({ ...o, ...f }), L = cells(F.mirrorFx(q)); pic(q).forEach((p, i) => { if (!eq(mirrorFrame({ rgba: p, w: W, h: H, ax: 0, by: 0 }).rgba, draw(clip, L[i], { ...CV, cx: W - 1 - CV.cx }))) mirror++; }); const fr = F.fxFrame(L[1], clip), b = F.fxBox(L[1], clip); if (fr.some(([x, y]) => x < b.x0 - 1e-4 || x > b.x1 + 1e-4 || y < b.y0 - 1e-4 || y > b.y1 + 1e-4)) box++; }
+    // seen from the point: his mirroring is done before turning, so without turning it is the mirror image on the screen
+    if (angle) continue;
+    const want = (p, sx, sy) => { const r = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const X = sx * (x - at.x) + at.x, Y = sy * (y - at.y) + at.y; if (X >= 0 && Y >= 0 && X < W && Y < H) for (let k = 0; k < 4; k++) r[(y * W + x) * 4 + k] = p[(Y * W + X) * 4 + k]; } return r; }, p0 = pic(e);
+    pic(bake({ ...o, flipX: true })).forEach((p, i) => { if (!eq(p, want(p0[i], -1, 1))) sideways++; }); pic(bake({ ...o, flipY: true })).forEach((p, i) => { if (!eq(p, want(p0[i], 1, -1))) upside++; }); pic(bake({ ...o, flipX: true, flipY: true })).forEach((p, i) => { if (!eq(p, want(p0[i], -1, -1))) both++; });
+  }
+  check(!mirror && !box, "小数倍、翻转、会飞的：朝左还是正好的镜像");
+  check(!sideways && !upside && !both, `左右翻转、上下翻转、两个一起：画面和飞的方向正好反过来（${sideways} ${upside} ${both}）`);
+  const c = F.cleanFx([{ effect: "tpl:a", scale: 0.1 + 0.2, flipX: true, flipY: 1 }, { effect: "tpl:a", scale: 0.01 }, { effect: "tpl:a", scale: "x", flipX: false }]).list;
+  check(c[0].scale === 0.3 && c[0].flipX === true && !("flipY" in c[0]) && c[1].scale === 0.25 && c[2].scale === 1 && !("flipX" in c[2]), "倍数 0.25 到 8，两位小数；没翻转就没有那个字段");
 }
 
 {

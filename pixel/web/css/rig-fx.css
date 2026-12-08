@@ -108,4 +108,6 @@
 .fx-note .btn { margin-top: 6px; max-width: 100%; white-space: normal; height: auto; padding-top: 3px; padding-bottom: 3px; }
 .fx-when { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 20px; }
 .rig-props .rig-group > .rig-seg { align-self: flex-start; }
+.fx-flips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.fx-flips > button { height: 28px; margin: 0; padding: 0 8px; }
 .fx-edit { width: 100%; justify-content: center; }

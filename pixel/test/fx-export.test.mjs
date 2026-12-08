@@ -25,11 +25,19 @@ const fxR = [
   entry("file:技能/火球.vfx.json", { id: "fx2", frame: 1, mark: "hand", points: [{ dx: 5, dy: -10.5, angle: 90, flip: false }] }),
   entry("file:别的/Slash.vfx.json", { id: "fx3", frame: 0, follow: true, points: Array.from({ length: COUNT }, (_, i) => ({ dx: i, dy: -4.5 - i, angle: i * 90 % 360, flip: false })) })
 ];
+// his own sizes and mirroring (upside down = flip and 180° more), still and flying
+const fxS = [
+  entry("tpl:slash", { id: "s1", frame: 1, scale: 0.4, points: [{ dx: 3, dy: -8.5, angle: 180, flip: true }] }),
+  entry("file:技能/火球.vfx.json", { id: "s2", frame: 1, scale: 1.5, mark: "hand", points: [{ dx: 5, dy: -10.5, angle: 0, flip: true }] }),
+  entry("file:技能/火球.vfx.json", { id: "s3", frame: 0, scale: 0.75, mark: "hand", points: [{ dx: 5, dy: -10.5, angle: -90, flip: false }] }),
+  entry("file:别的/Slash.vfx.json", { id: "s4", frame: 0, scale: 2.35, follow: true, points: Array.from({ length: COUNT }, (_, i) => ({ dx: i, dy: -4.5 - i, angle: 23 * i, flip: i % 2 === 1 })) })
+];
 const frames = s => Array.from({ length: COUNT }, (_, i) => ({ rgba: noise(FW, FH, s + i), w: FW, h: FH }));
 const toFrame = (list, cx = CX) => list.map(e => ({ ...e, points: e.points.map(({ dx, dy, ...p }) => ({ x: cx + 0.5 + dx, y: BASE + 1 + dy, ...p })) }));
 const fxL = fxR.map(F.mirrorFx);
 const anims = fx => [{ name: "attack_right", fps: 10, loop: false, frames: frames(0), ...(fx ? { fx: toFrame(fxR) } : {}) }, { name: "attack_left", fps: 10, loop: false, frames: frames(5), ...(fx ? { fx: toFrame(fxL, FW - 1 - CX) } : {}) }, { name: "walk_right", fps: 8, loop: true, frames: frames(10), ...(fx ? { fx: toFrame([fxR[0]]) } : {}) }];
 const byPath = r => new Map(r.files.map(f => [f.path, f]));
+const sized = [{ name: "cast_right", fps: 10, loop: false, frames: frames(15), fx: toFrame(fxS) }, { name: "cast_left", fps: 10, loop: false, frames: frames(20), fx: toFrame(fxS.map(F.mirrorFx), FW - 1 - CX) }];
 const build = (fx, options = {}, eff = effects) => buildSpriteExport({ name: "骑士", exportName: "Hero", animations: anims(fx), pivot: "bottom", effects: eff, options });
 
 // ─── without effects nothing is different ───
@@ -51,7 +59,7 @@ function drawGeneric(json, files, dir, anim, t, W, H, X0, Y0) {
       const age = t - f.startTime - k * count / fps, i0 = Math.floor(age * m.fps + 1e-3);
       if (i0 < 0 || (!m.loop && i0 >= m.frames) || (m.loop && !a.loop && t >= count / fps)) continue;
       const i = i0 % m.frames, fr = Math.floor(t * fps + 1e-3), p = f.points[f.follow ? (a.loop ? fr % count : Math.min(count - 1, fr)) : 0], rad = p.angle * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad), fl = p.flip ? -1 : 1, q = m.path?.[i] || { x: 0, y: 0 };
-      const fx = Math.round(+(c * q.x * fl * f.scale - s * q.y * f.scale).toFixed(5)), fy = Math.round(+(s * q.x * fl * f.scale + c * q.y * f.scale).toFixed(5)), cell = e.frames[i].frame;
+      const half = v => Math.sign(v) * Math.round(Math.abs(+v.toFixed(5))), fx = half(c * q.x * fl * f.scale - s * q.y * f.scale), fy = half(s * q.x * fl * f.scale + c * q.y * f.scale), cell = e.frames[i].frame;
       for (const L of ["back", "front"]) {
         if (!m.layers[L]) continue;
         const pic = files.get(`${dir}/fx/${m.layers[L]}`);
@@ -84,6 +92,49 @@ function drawGeneric(json, files, dir, anim, t, W, H, X0, Y0) {
     }
   }
   check(!wrong && shown > 60, `通用格式：照说明画出来的和编辑器里的一个像素不差（${pictures} 张，${shown} 张上有特效，${wrong} 张不对）`);
+}
+
+{
+  // sizes like 0.4 and 1.5, mirrored by him: the same picture again, and the numbers of every engine, put into what its script does, put a cell in the same place
+  const W = 150, H = 130, X0 = 60, Y0 = 70, r = buildSpriteExport({ name: "骑士", exportName: "Hero", animations: sized, pivot: "bottom", effects, options: {} }), files = byPath(r), json = JSON.parse(r.files.find(f => /^generic\/[^/]+\.json$/.test(f.path) && JSON.parse(f.text).meta?.image).text);
+  let wrong = 0, shown = 0, n = 0;
+  for (const [anim, list, cx] of [["cast_right", fxS, CX], ["cast_left", fxS.map(F.mirrorFx), FW - 1 - CX]]) for (let t = 0.011; t < 0.8; t += 0.043) {
+    const got = drawGeneric(json, files, "generic", anim, t, W, H, X0, Y0);
+    for (const L of ["back", "front"]) {
+      const want = new Uint8ClampedArray(W * H * 4);
+      for (const e of list) { const x = effects.get(e.effect); for (const cell of F.fxCells(e, x.clip, t, { fps: 10, count: COUNT, loop: false })) if (x[L]) F.drawFx(want, W, H, x[L], x.clip, cell, { cx: X0 + cx, base: Y0 + BASE }); }
+      n++; if (want.some((v, i) => i % 4 === 3 && v)) shown++; if (Buffer.compare(Buffer.from(got[L]), Buffer.from(want))) wrong++;
+    }
+  }
+  check(!wrong && shown > 30, `通用格式：小数倍、翻转过的也一个像素不差（${n} 张，${shown} 张上有特效，${wrong} 张不对）`);
+
+  const texts = r.files.filter(f => f.kind === "text"), tail = v => v.replace(/_(right|left)$/, ""), away = v => Math.sign(v) * Math.floor(Math.abs(v) + 0.5 + 1e-9), rot = (x, y, deg) => { const a = deg * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; };
+  // → what every engine has: [anim, id] → { scale, origin, points: [[x, y, angle, flip]] } in frame pixels, y down
+  const G = new Map(), gdText = texts.find(f => f.path.endsWith("_fx.gd")).text, lua = texts.find(f => f.path.endsWith("_frames.lua")).text, prefab = texts.find(f => f.path.endsWith("_body.prefab")).text, ppu = +/pixelsPerUnit: (\S+)/.exec(prefab)[1];
+  for (const a of json.meta.pixelSprite.animations) for (const f of a.fx) G.set(`${a.name}|${f.id}`, { generic: { scale: f.scale, origin: [f.origin.x, f.origin.y], points: f.points.map(p => [p.x, p.y, p.angle, p.flip]) } });
+  for (const part of gdText.split(/\n\t"(?=cast_)/).slice(1)) { const anim = /^\w+/.exec(part)[0]; for (const m of part.matchAll(/"id": "(\w+)".*?"scale": ([\d.]+).*?"origin": Vector2\(([-\d.]+), ([-\d.]+)\),\s*"points": (\[\[.*?\]\])/gs)) G.get(`${anim}|${m[1]}`).godot = { scale: +m[2], origin: [+m[3], +m[4]], points: JSON.parse(m[5]) }; }
+  for (const m of lua.matchAll(/(cast_\w+)"?\]? = \{(.*?)\n/gs)) for (const q of (lua.slice(m.index).split(/\n\t\t\},?\n/)[0]).matchAll(/id = "(\w+)", effect.*?scale = ([\d.]+).*?origin = \{ ([-\d.]+), ([-\d.]+) \}, points = \{ (.*?) \} \}/g)) if (G.has(`${m[1]}|${q[1]}`)) G.get(`${m[1]}|${q[1]}`).roblox = { scale: +q[2], origin: [+q[3], +q[4]], points: [...`${q[5]} }`.matchAll(/\{ ([-\d.]+), ([-\d.]+), ([-\d.]+), (true|false) \}/g)].map(p => [+p[1], +p[2], +p[3], p[4] === "true"]) };
+  // (the frame's own size in Unity: the pivot of the first point of a known one gives the shift)
+  for (const m of prefab.matchAll(/  - id: (s\d)\n    effect: \S+\n    animation: (\S+)\n(?:.*\n){4}    scale: (\S+)\n    origin: \{x: (\S+), y: (\S+)\}\n    points:\n((?:    - .*\n?)+)/g)) G.get(`${m[2]}|${m[1]}`).unity = { scale: +m[3], origin: [-m[4] * ppu, m[5] * ppu], points: [...m[6].matchAll(/x: (\S+), y: (\S+), z: (\S+), w: (\S+)\}/g)].map(p => [+p[1] * ppu, -p[2] * ppu, -p[3], +p[4] < 0]) };
+  const near = (a, b) => Math.abs(a - b) < 2e-3, miss = [], off = [];
+  for (const [k, v] of G) for (const eng of ["godot", "roblox", "unity"]) {
+    const a = v.generic, b = v[eng];
+    if (!b || b.points.length !== a.points.length) { miss.push(`${eng} ${k}`); continue; }
+    const sx = eng === "unity" ? b.points[0][0] - a.points[0][0] : 0, sy = eng === "unity" ? b.points[0][1] - a.points[0][1] : 0;
+    if (!near(a.scale, b.scale) || !a.origin.every((q, i) => near(q, b.origin[i])) || !a.points.every((p, i) => near(p[0] + sx, b.points[i][0]) && near(p[1] + sy, b.points[i][1]) && near(((p[2] - b.points[i][2]) % 360 + 540) % 360, 180) && p[3] === b.points[i][3])) off.push(`${eng} ${k}`);
+  }
+  check(G.size === 8 && !miss.length && !off.length, `Godot、Unity、Roblox 的倍数、翻转、位置和通用格式一样${[...miss, ...off].slice(0, 4).join("，")}`);
+  // Roblox can't mirror and turns around the middle: the mirrored picture in the place its script works out = the same corner points
+  let bad = 0;
+  for (const [k, v] of G) { const list = k.startsWith("cast_right") ? fxS : fxS.map(F.mirrorFx), cx = k.startsWith("cast_right") ? CX : FW - 1 - CX, e = list.find(q => k.endsWith(q.id)), { clip } = effects.get(e.effect), b = v.roblox; if (!b) continue;
+    b.points.forEach(([px, py, ang, fl], i) => {
+      const c = { i: 2, scale: e.scale, mark: e.mark, angle: e.points[i].angle, flip: e.points[i].flip, dx: e.points[i].dx, dy: e.points[i].dy }, d = clip.travel?.path[2]; let x = px, y = py;
+      if (d) { const own = F.fxCells(e, clip, e.start / 10 + 2.01 / clip.fps, { fps: 10, count: COUNT, loop: false })[0]; c.dx = own.dx; c.dy = own.dy; const [u, w] = rot(d[0] * b.scale * (fl ? -1 : 1), d[1] * b.scale, ang).map(q => away(+q.toFixed(6))); x += u; y += w; }
+      const w = clip.w * b.scale, h = clip.h * b.scale, ox = fl ? w - b.origin[0] * b.scale : b.origin[0] * b.scale, oy = b.origin[1] * b.scale, at = (u, q) => { const [X, Y] = rot(u - ox, q - oy, ang); return [x + X, y + Y]; };
+      const [tl, tr, br, bl] = F.fxFrame(c, clip).map(([X, Y]) => [X + cx, Y + BASE]), got = [at(0, 0), at(w, 0), at(w, h), at(0, h)], want = fl ? [tr, tl, bl, br] : [tl, tr, br, bl];
+      if (!got.every((q, j) => near(q[0], want[j][0]) && near(q[1], want[j][1]))) bad++;
+    }); }
+  check(!bad && /frontFlip = \{/.test(lua), `Roblox：翻转的用镜像图，四个角都在对的地方（${bad} 个不对）`);
 }
 
 // ─── the engines' files ───

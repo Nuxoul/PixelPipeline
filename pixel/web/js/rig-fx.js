@@ -23,6 +23,12 @@ const FIRST = { swing: ["attack", "projectile", "cast", "impact", "aoe"], walk: 
 const LANE = 21;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const wrap = a => { const v = ((a + 180) % 360 + 360) % 360 - 180; return v === -180 ? 180 : v || 0; };
+/** how big it may be: in steps of 0.05; what is typed may be finer. On the slider the big sizes are further apart, else half of it would be 4 to 8 */
+const MIN = FX.MIN_SCALE, MAX = FX.MAX_SCALE, SIZES = [...Array.from({ length: 56 }, (_, i) => Math.round(25 + i * 5) / 100), ...Array.from({ length: 20 }, (_, i) => 3.25 + i * 0.25)];
+const stepped = v => clamp(Math.round(v * 20) / 20, MIN, MAX);
+/** an arrow going round, for the handle that turns */
+const TURN = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#10131a" stroke-width="5"><path d="M19 12a7 7 0 1 1-2.5-5.4"/><path d="M17.5 2.5v4.5H13"/></g><g stroke="#fff" stroke-width="2"><path d="M19 12a7 7 0 1 1-2.5-5.4"/><path d="M17.5 2.5v4.5H13"/></g></svg>')}") 12 12, grab`;
 const sec = v => `${Math.round(v * 10) / 10} 秒`;
 
 export function createFx(R) {
@@ -128,10 +134,11 @@ export function createFx(R) {
       // a slash: this frame is the one where it cuts
       align: item.category === "attack" ? "hit" : "start",
       // twice as big as the figure it was drawn for: double pixels, else it looks lost on him
-      scale: clamp(Math.round(high / REF_HEIGHT - 0.35), 1, 4), sound: true
+      scale: firstSize(), sound: true
     };
   }
-  const SETTINGS = ["at", "dx", "dy", "angle", "turn", "follow", "align", "scale"];
+  const firstSize = () => clamp(Math.round((R.rigNow().height || REF_HEIGHT) / REF_HEIGHT - 0.35), 1, 4);
+  const SETTINGS = ["at", "dx", "dy", "angle", "turn", "follow", "align", "scale", "flipX", "flipY"];
 
   function newId() { const used = new Set(listOf().map(f => f.id)); let n = 1; while (used.has(`fx${n}`)) n++; return `fx${n}`; }
 
@@ -155,7 +162,7 @@ export function createFx(R) {
     const f = selected(), was = f && V.itemOf(f.effect);
     if (!f) return;
     const old = was ? defaults(was, f.frame) : null, next = defaults(item, f.frame), touched = !old || SETTINGS.some(k => f[k] !== old[k]);
-    change(q => { q.effect = item.key; q.name = item.name; if (!touched) for (const k of SETTINGS) q[k] = next[k]; });
+    change(q => { q.effect = item.key; q.name = item.name; if (!touched) for (const k of SETTINGS) if (k in next) q[k] = next[k]; });
     R.fitIfAuto();
   }
 
@@ -450,6 +457,19 @@ export function createFx(R) {
 
   const panelKey = () => { const f = selected(); if (!f) return ""; const st = stateOf(f); return `fx|${f.id}|${f.effect}|${st.state}|${st.clip?.v}|${hasHand()}|${R.partList().map(p => p.id).join()}`; };
 
+  /** how big: slider (moves at once, one undo step) and number (taken when he is done typing) */
+  function sizeRow(it) {
+    const at = v => SIZES.reduce((a, s, i) => (Math.abs(s - v) < Math.abs(SIZES[a] - v) ? i : a), 0), fit = () => { R.fitIfAuto(); R.requestDraw(); };
+    const inp = h("input", { class: "inp", type: "number", step: 0.05, "data-field": "fx-size", "aria-label": "大小，几倍", onkeydown: e => { if (e.key === "Enter" && !e.isComposing) e.target.blur(); }, onchange: () => {
+      const v = Number(inp.value);
+      if (inp.value !== "" && Number.isFinite(v) && selected()) { change(q => { q.scale = clamp(Math.round(v * 100) / 100, MIN, MAX); }); fit(); }
+      inp.value = it().scale;
+    } });
+    const bar = h("input", { type: "range", min: 0, max: SIZES.length - 1, step: 1, "data-range": "fx-size", "aria-label": "大小", oninput: () => R.liveEdit(() => { it().scale = SIZES[+bar.value]; }), onchange: () => { R.endLive(); fit(); } });
+    U.syncs.push(() => { const v = it().scale; if (document.activeElement !== inp) inp.value = v; if (SIZES[+bar.value] !== v) bar.value = at(v); bar.setAttribute("aria-valuetext", `${v} 倍`); });
+    return h("label", { class: "rig-num has-range", title: `${MIN} 到 ${MAX} 倍。也可以在画面上拖框的四个角。整数倍的像素最整齐` }, h("span", {}, "大小"), bar, inp, h("span", { class: "muted" }, "倍"));
+  }
+
   function panel() {
     const f = selected(), st = stateOf(f), it = () => selected() || f, clip = st.clip;
     const head = h("div", { class: "rig-group fx-head" },
@@ -466,7 +486,11 @@ export function createFx(R) {
     const lost = h("div", { class: "callout warn fx-note" });
     const when = R.segmented([["hit", "打中", "这一帧正好打中，特效提前一点开始"], ["start", "开始", "从这一帧开始放"]], () => it().align, v => change(q => { q.align = v; }), "fx-align");
     const whenNote = h("div", { class: "muted xs fx-when" });
-    const size = R.segmented([1, 2, 3, 4].map(n => [n, `${n} 倍`]), () => it().scale, v => { change(q => { q.scale = v; }); R.fitIfAuto(); }, "fx-scale");
+    const size = sizeRow(it), quick = R.segmented([0.5, 1, 2, 3].map(n => [n, `${n} 倍`]), () => it().scale, v => { change(q => { q.scale = v; }); R.fitIfAuto(); R.requestDraw(); }, "fx-scale");
+    const flip = (field, label, title) => { const b = h("button", { type: "button", class: "rig-toggle", "data-act": field === "flipX" ? "fx-flip-x" : "fx-flip-y", title, onclick: () => { change(q => { if (q[field]) delete q[field]; else q[field] = true; }); R.fitIfAuto(); R.requestDraw(); } }, label); U.syncs.push(() => { const on = Boolean(it()[field]); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }); return b; };
+    const asAdded = q => q.scale === firstSize() && !q.angle && !q.flipX && !q.flipY;
+    const back = h("button", { type: "button", class: "btn sm", "data-act": "fx-reset", title: "大小、角度、翻转都变回刚加进来的样子，位置不动", onclick: () => { change(q => { q.scale = firstSize(); q.angle = 0; delete q.flipX; delete q.flipY; }); R.fitIfAuto(); R.requestDraw(); } }, "恢复原样");
+    U.syncs.push(() => { back.disabled = asAdded(it()); });
     const check = (field, label, title) => { const b = h("input", { type: "checkbox", "data-field": `fx-${field}`, onchange: e => { const v = e.target.checked; change(q => { q[field] = v; }); } }); U.syncs.push(() => { b.checked = Boolean(it()[field]); }); return h("label", { class: "check small", title }, b, label); };
     const layer = R.segmented([["auto", "自动", "特效自己分前后，比如刀光绕过身后的那段在他后面"], ["front", "身前", "整个特效盖在他身上"], ["back", "身后", "整个特效被他挡住"]], () => it().layer || "auto", v => change(q => { if (v === "auto") delete q.layer; else q.layer = v; }), "fx-layer");
     // which effect covers which: the later one in the list lies over the others on its side of him
@@ -478,24 +502,25 @@ export function createFx(R) {
       at.value = list[i]?.at || q.at;
       lost.classList.toggle("hidden", !miss);
       if (miss) lost.replaceChildren(icon("warn", 13), h("span", {}, `原来挂的「${miss.part === "hand" ? "手" : R.partName(miss.part)}」没有了，先挂在「${places.find(p => p.at === list[i].at)?.name || "身上"}」。`));
-      when.sync(); size.sync();
+      when.sync(); quick.sync();
       const n = q.frame + 1;
       if (q.align === "hit" && clip && e?.late > 0) whenNote.replaceChildren(h("span", { class: "warn-text" }, `前面的帧不够，打中会晚 ${e.late} 帧。`), h("button", { type: "button", class: "btn xs", "data-act": "fx-later", onclick: () => { const to = clamp(q.frame + Math.ceil(e.late), 0, R.frameCount() - 1); S.frame = to; change(x => { x.frame = to; }); } }, `挪到第 ${Math.min(R.frameCount(), n + Math.ceil(e.late))} 帧`));
       else whenNote.textContent = q.align === "hit" ? (clip && clip.hitFrame < 0 ? `这个特效没有打中的时刻，就从第 ${n} 帧开始` : `第 ${n} 帧正好打中${e && e.start < q.frame - 0.05 ? "，前面一点先开始" : ""}`) : `从第 ${n} 帧开始放`;
     });
     return [head,
+      R.group("大小和方向",
+        size, quick.el,
+        R.numberRow("转", () => it().angle, v => { it().angle = wrap(v); }, { min: -180, max: 180, range: true, field: "fx-angle", unit: "°", title: "也可以在画面上拖框上面的圆点。按住 Shift：每次 15°" }),
+        h("div", { class: "fx-flips" }, flip("flipX", "左右翻转", "左右反过来；会飞的就往后飞"), flip("flipY", "上下翻转", "上下反过来"), back),
+        check("turn", "跟着手或部件的方向转", "剑指哪边，特效就朝哪边")),
       R.group("从哪里发出", at, lost,
         h("div", { class: "rig-pair", title: "也可以直接在画面上拖。按住 Shift 按方向键：每次挪 1 像素" },
           R.numberRow("x", () => it().dx, v => { it().dx = Math.round(v); }, { min: -500, max: 500, field: "fx-x" }),
           R.numberRow("y", () => it().dy, v => { it().dy = Math.round(v); }, { min: -500, max: 500, field: "fx-y" })),
         check("follow", "发出以后跟着他走", "勾着：特效一直跟着那个地方动；不勾：留在发出来的地方")),
-      R.group([h("span", {}, "这一帧"), h("span", { class: "muted xs" }, clip ? (clip.loop ? "一直放到动作结束" : `特效长 ${sec(clip.count / clip.fps)}`) : "")], when.el, whenNote),
-      R.group("层级", layer.el, order),
-      R.group("大小和方向",
-        size.el,
-        R.numberRow("转", () => it().angle, v => { it().angle = v; }, { min: -180, max: 180, range: true, field: "fx-angle", unit: "°" }),
-        check("turn", "跟着手或部件的方向转", "剑指哪边，特效就朝哪边"),
+      R.group([h("span", {}, "这一帧"), h("span", { class: "muted xs" }, clip ? (clip.loop ? "一直放到动作结束" : `特效长 ${sec(clip.count / clip.fps)}`) : "")], when.el, whenNote,
         check("sound", "有声音", "导出到游戏里带不带它的声音；这里播放要先点「特效」旁边的喇叭")),
+      R.group("层级", layer.el, order),
       h("div", { class: "rig-group" },
         h("button", { type: "button", class: "btn sm fx-edit", "data-act": "fx-edit", disabled: st.state === "off" || st.state === "gone", title: "打开特效工作台改它的样子，那边能看到这个人物放这个动作", onclick: editEffect }, icon("external", 13), "去特效工作台改"),
         h("div", { class: "muted xs" }, f.effect.startsWith("tpl:") ? "会先存一份成你自己的再改。" : "改完回到这里就是新的样子。", "动作会先自动保存。"))];
@@ -524,9 +549,40 @@ export function createFx(R) {
     const e = entries().find(x => x.id === S.fxSel), clip = e && V.clipOf(e.effect).clip;
     if (!e || !clip) return { e, clip: null, cell: null };
     const cell = cellsOf(e, t).at(-1);
-    if (cell) return { e, clip, cell };
-    const best = FX.fxCells(e, clip, e.start / timing().fps + Math.max(0, clip.hitFrame) / clip.fps, timing()).at(-1);
-    return { e, clip, cell: best || null, ghost: true };
+    if (cell) return { e, clip, cell, t };
+    const at = e.start / timing().fps + Math.max(0, clip.hitFrame) / clip.fps, best = FX.fxCells(e, clip, at, timing()).at(-1);
+    return { e, clip, cell: best || null, ghost: true, t: at };
+  }
+
+  /**
+   * The frame around the selected effect and its handles, in canvas pixels. It is turned like the effect; around a tiny one it is bigger than the effect, and handles that would be
+   * outside the canvas wait at its edge. → { box: the frame's corners, grips: [4 corners], top, knob, pivot: the point it comes out of (it grows and turns around that) } | null
+   */
+  function frameNow() {
+    const { e, clip, cell, t } = selCell(now()), f = selected(), cv = U.canvas;
+    if (!cell || !f || !cv) return null;
+    const k = R.dpr(), rest = R.restNow(), quad = FX.fxFrame(cell, clip).map(([x, y]) => R.toScreen(rest.ax + x, rest.by + y)), p = pointOf(e, t), pivot = R.toScreen(p.x, p.y);
+    const mid = l => ({ x: l.reduce((a, q) => a + q.x, 0) / l.length, y: l.reduce((a, q) => a + q.y, 0) / l.length }), c = mid(quad), a = (cell.angle - (f.flipY ? 180 : 0)) * Math.PI / 180;
+    // (up and right of the effect on the screen; upside down is not turned: the knob stays above)
+    const up = { x: (R.mirrored() ? -1 : 1) * Math.sin(a), y: -Math.cos(a) }, side = { x: -up.y, y: up.x }, reach = d => Math.max(22 * k, ...quad.map(q => (q.x - c.x) * d.x + (q.y - c.y) * d.y)), W = reach(side), H = reach(up);
+    const to = (x, y) => ({ x: c.x + side.x * x + up.x * y, y: c.y + side.y * x + up.y * y }), gap = (u, v) => Math.hypot(u.x - v.x, u.y - v.y);
+    const edge = 16 * k, inside = q => ({ x: clamp(q.x, edge, Math.max(edge, cv.width - edge)), y: clamp(q.y, edge, Math.max(edge, cv.height - edge)) }), box = [to(-W, H), to(W, H), to(W, -H), to(-W, -H)];
+    let grips = box.map(inside);
+    if (grips.some((q, i) => grips.some((r, j) => j > i && gap(q, r) < 26 * k))) {
+      // most of it is outside: four corners around the piece of the edge where it is
+      const m = mid(grips), xs = grips.map(q => q.x), ys = grips.map(q => q.y), w = Math.max(22 * k, (Math.max(...xs) - Math.min(...xs)) / 2), h2 = Math.max(22 * k, (Math.max(...ys) - Math.min(...ys)) / 2);
+      const x = clamp(m.x, edge + w, Math.max(edge + w, cv.width - edge - w)), y = clamp(m.y, edge + h2, Math.max(edge + h2, cv.height - edge - h2));
+      grips = [{ x: x - w, y: y - h2 }, { x: x + w, y: y - h2 }, { x: x + w, y: y + h2 }, { x: x - w, y: y + h2 }];
+    }
+    const far = H + 26 * k, inner = mid(grips), spots = [to(0, far), to(0, -far), to(far + W - H, 0), to(-far - W + H, 0)].map(inside);
+    const knob = spots.find(q => grips.every(g => gap(g, q) >= 24 * k) && gap(pivot, q) >= 24 * k) || { x: inner.x, y: inner.y + (Math.abs(inner.y - pivot.y) < 24 * k && Math.abs(inner.x - pivot.x) < 24 * k ? (inner.y > cv.height / 2 ? -26 : 26) * k : 0) };
+    return { box, grips, top: to(0, knob === spots[0] ? H : -H), line: knob === spots[0] || knob === spots[1], knob, pivot, inner };
+  }
+  const gripHit = (F, p) => [{ id: "turn", q: F.knob }, ...F.grips.map((q, i) => ({ id: `size${i}`, q }))].map(g => ({ ...g, d: Math.hypot(g.q.x - p.x, g.q.y - p.y) })).filter(g => g.d <= 11 * R.dpr()).sort((a, b) => a.d - b.d)[0] || null;
+  /** the two-headed arrow that shows which way this corner goes */
+  function resizeCursor(F, q) {
+    const a = ((Math.atan2(q.y - F.inner.y, q.x - F.inner.x) * 180 / Math.PI) % 180 + 180) % 180;
+    return a < 22.5 || a >= 157.5 ? "ew-resize" : a < 67.5 ? "nwse-resize" : a < 112.5 ? "ns-resize" : "nesw-resize";
   }
 
   /** under the overlay lines: a shadow of the selected effect on frames where it isn't there (g = the rig's world) */
@@ -540,20 +596,27 @@ export function createFx(R) {
   }
 
   function drawOverlay(g, k) {
-    const t = now(), { e, clip, cell } = selCell(t);
+    const t = now(), e = entries().find(x => x.id === S.fxSel);
     if (!e) return;
-    const p = pointOf(e, t), q = R.toScreen(p.x, p.y), hot = S.hover?.kind === "fx" || S.drag?.kind === "fx";
-    if (cell) {
-      const rest = R.restNow(), b = FX.fxBox(cell, clip), a = R.toScreen(rest.ax + b.x0, rest.by + b.y0), z = R.toScreen(rest.ax + b.x1, rest.by + b.y1);
-      g.setLineDash([5 * k, 4 * k]);
-      g.strokeStyle = COLOR; g.lineWidth = k; g.globalAlpha = hot ? 1 : 0.7;
-      g.strokeRect(Math.min(a.x, z.x), a.y, Math.abs(z.x - a.x), z.y - a.y);
-      g.setLineDash([]); g.globalAlpha = 1;
+    const p = pointOf(e, t), q = R.toScreen(p.x, p.y), grip = S.drag?.kind === "fx" ? S.drag.grip : S.hover?.kind === "fx" ? S.hover.grip : null, hot = (S.hover?.kind === "fx" || S.drag?.kind === "fx") && !grip, F = frameNow();
+    if (F) {
+      const trace = () => { g.beginPath(); F.box.forEach((c, i) => (i ? g.lineTo(c.x, c.y) : g.moveTo(c.x, c.y))); g.closePath(); if (F.line) { g.moveTo(F.top.x, F.top.y); g.lineTo(F.knob.x, F.knob.y); } };
+      g.lineWidth = 3 * k; g.strokeStyle = "rgba(16, 19, 26, 0.55)"; trace(); g.stroke();
+      g.lineWidth = 1.5 * k; g.strokeStyle = COLOR; trace(); g.stroke();
+      g.lineWidth = 1.5 * k; g.strokeStyle = "#10131a";
+      F.grips.forEach((c, i) => { const s = (grip === `size${i}` ? 6 : 5) * k; g.fillStyle = grip === `size${i}` ? COLOR : "#fff"; g.beginPath(); g.rect(c.x - s, c.y - s, 2 * s, 2 * s); g.fill(); g.stroke(); });
+      g.beginPath(); g.arc(F.knob.x, F.knob.y, (grip === "turn" ? 8 : 7) * k, 0, 7); g.fillStyle = grip === "turn" ? COLOR : "#fff"; g.fill(); g.stroke();
+      g.beginPath(); g.arc(F.knob.x, F.knob.y, 3.2 * k, -0.6, 4); g.stroke();   // (a little round arrow's round part)
     }
+    // (for the browser test: CSS pixels of the canvas)
+    g.canvas.dataset.fxGrips = F ? JSON.stringify({ size: F.grips.map(c => [c.x / k, c.y / k]), turn: [F.knob.x / k, F.knob.y / k], pivot: [F.pivot.x / k, F.pivot.y / k], box: F.box.map(c => [c.x / k, c.y / k]) }) : "";
     const r = 8 * k;
     g.beginPath(); g.arc(q.x, q.y, r, 0, 7); g.fillStyle = hot ? "#fff" : COLOR; g.fill(); g.lineWidth = 1.5 * k; g.strokeStyle = "#10131a"; g.stroke();
     g.beginPath(); g.moveTo(q.x - r / 2, q.y); g.lineTo(q.x + r / 2, q.y); g.moveTo(q.x, q.y - r / 2); g.lineTo(q.x, q.y + r / 2); g.stroke();
-    if (S.drag?.kind === "fx" && S.drag.moved) { const f = selected(); R.tag(g, p, `x ${f.dx}　y ${f.dy}`, k); }
+    if (S.drag?.kind === "fx" && S.drag.moved) {
+      const f = selected(), i = grip?.startsWith("size") ? +grip.slice(4) : -1, c = !F || !grip ? null : R.toWorld(i >= 0 ? F.grips[i] : F.knob);
+      R.tag(g, c || p, i >= 0 ? `${f.scale} 倍` : grip ? `${Math.round(f.angle)}°` : `x ${f.dx}　y ${f.dy}`, k);
+    }
   }
 
   /** what is under the mouse, canvas point p: the selected one's handle and picture first; others only where no part of the body is (after = true) */
@@ -562,7 +625,10 @@ export function createFx(R) {
     if (!after) {
       const { e, cell } = S.fxSel ? selCell(t) : {};
       if (!e) return null;
+      const F = cell && frameNow(), g = F && gripHit(F, p);
       const q = pointOf(e, t), s = R.toScreen(q.x, q.y);
+      // (a corner that lies on the point itself: what is nearer)
+      if (g && g.d <= Math.hypot(s.x - p.x, s.y - p.y)) return { kind: "fx", id: e.id, grip: g.id, cursor: g.id === "turn" ? TURN : resizeCursor(F, g.q) };
       if (Math.hypot(s.x - p.x, s.y - p.y) <= 12 * R.dpr() || (cell && V.cellHit(e.effect, cell, x, y))) return { kind: "fx", id: e.id };
       return null;
     }
@@ -570,14 +636,36 @@ export function createFx(R) {
     return null;
   }
 
-  function down(id, w) {
-    if (S.fxSel !== id) { S.fxSel = id; R.changed(); }
-    const f = selected();
+  /** t: what hit() said, w: the mouse in the rig's world, p: on the canvas */
+  function down(t, w, p) {
+    if (S.fxSel !== t.id) { S.fxSel = t.id; R.changed(); }
+    const f = selected(), F = t.grip ? frameNow() : null, k = R.dpr();
     S.drag = { kind: "fx", w, dx: f.dx, dy: f.dy };
+    if (!F) return;
+    const v = { x: p.x - F.pivot.x, y: p.y - F.pivot.y }, l = Math.hypot(v.x, v.y);
+    if (t.grip === "turn") { const c = l < 24 * k ? F.inner : F.pivot; Object.assign(S.drag, { grip: t.grip, p, c, last: Math.atan2(p.y - c.y, p.x - c.x), sum: 0, angle: f.angle }); return; }
+    // away from the point it comes out of = bigger, and the corner stays under the mouse. A corner right at that point: away from the middle of the frame
+    const q = F.grips[+t.grip.slice(4)], o = { x: q.x - F.inner.x, y: q.y - F.inner.y }, m = Math.hypot(o.x, o.y) || 1, least = 36 * k;
+    Object.assign(S.drag, { grip: t.grip, p, scale: f.scale, u: l >= least ? { x: v.x / l, y: v.y / l } : { x: o.x / m, y: o.y / m }, l: Math.max(l, least) });
   }
-  function drag(w) {
+  /** a handle is dragged: one undo step, like every drag */
+  function dragGrip(d, f, p, shift) {
+    if (!d.moved && Math.hypot(p.x - d.p.x, p.y - d.p.y) < 3 * R.dpr()) return;   // a click changes nothing
+    let key = "scale", v;
+    if (d.grip === "turn") {
+      if (Math.hypot(p.x - d.c.x, p.y - d.c.y) < 4 * R.dpr()) return;
+      const a = Math.atan2(p.y - d.c.y, p.x - d.c.x);
+      d.sum += wrap((a - d.last) * 180 / Math.PI) * (R.mirrored() ? -1 : 1);
+      d.last = a;
+      key = "angle"; v = d.angle + d.sum; v = wrap(shift ? Math.round(v / 15) * 15 : Math.round(v));
+    } else v = stepped(d.scale * (1 + ((p.x - d.p.x) * d.u.x + (p.y - d.p.y) * d.u.y) / d.l));
+    d.moved = true;
+    if (f[key] === v) R.requestDraw(); else R.liveEdit(() => { f[key] = v; });
+  }
+  function drag(w, p, shift) {
     const d = S.drag, f = selected(), e = entries().find(x => x.id === S.fxSel);
     if (!f || !e) return;
+    if (d.grip) { dragGrip(d, f, p, shift); return; }
     const by = FX.fxDrag(e, S.frame, Math.round(w.x - d.w.x), Math.round(w.y - d.w.y)), dx = Math.round(d.dx + by.dx), dy = Math.round(d.dy + by.dy);
     if (dx === f.dx && dy === f.dy) return;
     d.moved = true;
@@ -596,7 +684,7 @@ export function createFx(R) {
     return false;
   }
   const nameOf = id => { const f = listOf().find(q => q.id === id); return f ? V.effectName(f.effect, f.name) : ""; };
-  const hint = hv => (S.view.auto && S.view.cut && S.mode === "pose" && S.fxSel ? "特效比画面大，往下滚滚轮能看全 · 拖特效或紫色圆点挪位置 · 点「适应」回来" : hv?.kind === "fx" ? `拖动：挪特效「${nameOf(hv.id)}」` : S.fxSel ? "拖特效或紫色圆点挪位置 · 按住 Shift 按方向键挪 1 像素 · Delete 删掉 · 点身体回到摆姿势" : null);
+  const hint = hv => (S.view.auto && S.view.cut && S.mode === "pose" && S.fxSel ? "特效比画面大，往下滚滚轮能看全 · 拖四个角放大缩小，拖白色圆点转 · 点「适应」回来" : hv?.grip ? (hv.grip === "turn" ? "拖动：转特效 · 按住 Shift 每次转 15°" : "拖动：放大、缩小特效") : hv?.kind === "fx" ? `拖动：挪特效「${nameOf(hv.id)}」` : S.fxSel ? "拖四个角放大缩小 · 拖白色圆点转 · 拖特效挪位置（Shift + 方向键挪 1 像素）· Delete 删掉 · 点身体回到摆姿势" : null);
 
   // ─── sound while it plays ────────────────────────────────────────────────────
 
@@ -631,7 +719,7 @@ export function createFx(R) {
     if (list.length !== b.length) return false;
     if (!list.length) return true;
     const now2 = FX.bakeFx(R.rigNow(), { fps: a.fps, loop: a.loop, frames: R.framesOf(act) }, list, null, { ...R.snapOpts(), shift });
-    const same = e => JSON.stringify([e.id, e.effect, e.frame, e.align, e.at, e.turn, e.follow, e.scale, e.sound, e.layer || "", e.points.map(p => [p.dx, p.dy, p.angle])]);
+    const same = e => JSON.stringify([e.id, e.effect, e.frame, e.align, e.at, e.turn, e.follow, e.scale, e.sound, e.layer || "", e.points.map(p => [p.dx, p.dy, p.angle, Boolean(p.flip)])]);
     return now2.every((e, i) => same(e) === same(b[i]));
   }
 

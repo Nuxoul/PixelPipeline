@@ -2522,7 +2522,7 @@ function onDown(e) {
   if (S.playing) { if (S.shown !== null) S.frame = S.shown; setPlaying(false); changed(); return; }
   const t = hit(p), w = toWorld(p);
   if (!t) { pan(); return; }
-  if (t.kind === "fx") FXT.down(t.id, w);
+  if (t.kind === "fx") FXT.down(t, w, p);
   else if (t.kind === "root") S.drag = { kind: "root", w, x: poseNow().x || 0, y: poseNow().y || 0 };
   else if (t.kind === "joint" || t.kind === "grip") { select(t.id); S.drag = { kind: "point", id: t.id, w, dx: 0, dy: 0 }; }
   else {
@@ -2550,15 +2550,15 @@ function onMove(e) {
   const p = devicePoint(e), d = S.drag;
   if (S.mode === "slice" && d?.kind !== "pan") { sliceMove(e, p); return; }
   if (!d) {
-    const t = S.playing ? null : hit(p), same = t?.kind === S.hover?.kind && t?.id === S.hover?.id;
+    const t = S.playing ? null : hit(p), same = t?.kind === S.hover?.kind && t?.id === S.hover?.id && t?.grip === S.hover?.grip;
     S.hover = t;
-    U.canvas.style.cursor = S.playing ? "pointer" : !t ? "grab" : t.kind === "root" || t.kind === "joint" || t.kind === "grip" || t.kind === "fx" ? "move" : "pointer";
+    U.canvas.style.cursor = S.playing ? "pointer" : !t ? "grab" : t.cursor ? t.cursor : t.kind === "root" || t.kind === "joint" || t.kind === "grip" || t.kind === "fx" ? "move" : "pointer";
     if (!same) requestDraw();
     return;
   }
   if (d.kind === "pan") { S.view.ox = Math.round(d.ox + p.x - d.p.x); S.view.oy = Math.round(d.oy + p.y - d.p.y); S.view.auto = false; requestDraw(); return; }
   const w = toWorld(p);
-  if (d.kind === "fx") FXT.drag(w);
+  if (d.kind === "fx") FXT.drag(w, p, e.shiftKey);
   else if (d.kind === "root") {
     const x = d.x + Math.round(w.x - d.w.x), y = d.y + Math.round(w.y - d.w.y);
     if (x === (poseNow().x || 0) && y === (poseNow().y || 0)) return;

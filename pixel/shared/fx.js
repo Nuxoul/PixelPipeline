@@ -10,6 +10,7 @@
  *   fxCells(entry, clip, t, action)            what is to be seen at time t → [{ i, dx, dy, angle, flip, scale, mark }]
  *   fxLength(entries, clips, action)           seconds until the last effect is over
  *   fxSprite / drawFx / fxMatrix / fxBox       drawing one of those cells
+ *   fxFrame(cell, clip)                        the four corners of a cell, turned with it, for the handles
  *   fxDrag(entry, frame, ddx, ddy)             he drags it on some frame: what to add to dx, dy of the keyframe
  *
  * A clip is one effect as a strip of cells (GET /api/fx/clip): { v, name, fps, count, loop, w, h, marks, hitFrame, travel }.
@@ -24,12 +25,14 @@ import { kindOf } from "./bodies.js";
 import { bodyCenterX } from "./character.js";
 import { normAngle } from "./hands.js";
 
-export const MAX_FX = 32, MAX_SCALE = 8;
+export const MAX_FX = 32, MIN_SCALE = 0.25, MAX_SCALE = 8;
 /** nothing starts or changes because of a rounding error in the time (parts of a frame) */
 const EPS = 1e-3;
 const PART = /^[a-z0-9_]{1,40}$/;
 
 const int = (v, lo, hi, d) => { const n = v === null || v === "" ? NaN : Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+/** how big: any number with two digits, 0.25 … 8 */
+const sizeOf = v => { const n = v === null || v === "" ? NaN : Number(v); return Number.isFinite(n) ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.round(n * 100) / 100)) : 1; };
 const near = v => Math.round(v * 1e5) / 1e5 || 0;
 const frameAt = (t, fps) => Math.floor(t * fps + EPS);
 
@@ -73,7 +76,9 @@ export function cleanFx(src, { count = 0, parts = null, hands = true } = {}) {
       id, frame: int(f.frame, 0, (count > 0 ? count : 120) - 1, 0), effect: f.effect, at,
       dx: int(f.dx, -1024, 1024, 0), dy: int(f.dy, -1024, 1024, 0), angle: normAngle(f.angle),
       turn: f.turn === true, follow: f.follow === true, align: f.align === "hit" ? "hit" : "start",
-      scale: int(f.scale, 1, MAX_SCALE, 1), sound: f.sound !== false,
+      scale: sizeOf(f.scale), sound: f.sound !== false,
+      // (mirrored in its own picture, before it is turned; not there = not mirrored)
+      ...(f.flipX === true ? { flipX: true } : {}), ...(f.flipY === true ? { flipY: true } : {}),
       // (not there = the effect itself says what of it is behind him and what in front)
       ...(f.layer === "front" || f.layer === "back" ? { layer: f.layer } : {}),
       // (what it was called when he chose it, for the day it can't be found any more)
@@ -207,7 +212,8 @@ function placeIn(rig, S, pose, at, opts) {
  *   start   the frame it starts on, may be between two; hit = the frame its hit lands on (null = it has none)
  *   late    so many frames the hit comes after the keyframe, because it can't start before the action does
  *   loop    it goes round until the action ends (one that doesn't plays to its own end, even when the action is over)
- *   points  following: one per frame; otherwise the one of the keyframe, also when it starts earlier to hit there
+ *   points  (angle, flip: upside down = mirrored sideways and turned by 180°, so that is all anybody has to know who draws it)
+ *           following: one per frame; otherwise the one of the keyframe, also when it starts earlier to hit there
  */
 export function bakeFx(rig, anim, fxList, clips, { snap, aim, shift = 0 } = {}) {
   const poses = anim.frames || [], n = poses.length, fps = anim.fps;
@@ -218,7 +224,7 @@ export function bakeFx(rig, anim, fxList, clips, { snap, aim, shift = 0 } = {}) 
     const point = i => {
       const p = i === f.frame ? key : placeIn(rig, S, poses[i], f.at, { snap, aim });
       const [ox, oy] = f.turn ? turned(f.dx, f.dy, p.angle - key.angle) : [f.dx, f.dy];
-      return { dx: Math.floor(p.x + ox + 1e-6) - S.rest.ax - shift || 0, dy: Math.floor(p.y + oy + 1e-6) - S.rest.by - 0.5, angle: normAngle((f.turn ? p.angle : 0) + f.angle), flip: false };
+      return { dx: Math.floor(p.x + ox + 1e-6) - S.rest.ax - shift || 0, dy: Math.floor(p.y + oy + 1e-6) - S.rest.by - 0.5, angle: normAngle((f.turn ? p.angle : 0) + f.angle + (f.flipY ? 180 : 0)), flip: Boolean(f.flipX) !== Boolean(f.flipY) };
     };
     return { ...timeFx({ ...f, name: clip?.name || f.name || "", v: clip?.v || null }, clip, { fps }), mark: f.at.startsWith("part:") ? "part" : f.at === "tip" ? "hand" : f.at, points: f.follow ? poses.map((_, i) => point(i)) : [point(f.frame)] };
   });
@@ -268,13 +274,16 @@ export function fxCells(e, clip, t, { fps, count, loop }) {
     const i = frameAt(age, clip.fps);
     if (i < 0 || (!clip.loop && i >= clip.count)) return;
     const k = i % clip.count, [px, py] = clip.travel?.path[k] || [0, 0], [x, y] = turned((point.flip ? -px : px) * e.scale, py * e.scale, point.angle);
-    out.push({ i: k, dx: point.dx + Math.round(near(x)) || 0, dy: point.dy + Math.round(near(y)), angle: point.angle, flip: point.flip, scale: e.scale, mark: e.mark, ...(e.layer ? { layer: e.layer } : {}) });
+    out.push({ i: k, dx: point.dx + whole(near(x), e.scale) || 0, dy: point.dy + whole(near(y), e.scale), angle: point.angle, flip: point.flip, scale: e.scale, mark: e.mark, ...(e.layer ? { layer: e.layer } : {}) });
   };
   if (clip.loop) { if (loop || now < count) add(t - t0); return out; }
   const last = loop ? Math.max(0, Math.floor((t - t0) / round + EPS / clip.fps)) : 0, first = loop ? Math.max(0, Math.ceil((t - t0 - long) / round - EPS)) : 0;
   for (let k = first; k <= last; k++) add(t - t0 - k * round);   // (the oldest first: the new one is drawn over it)
   return out;
 }
+
+/** a flying one is on whole pixels. Sizes like 0.5 often end exactly between two: away from zero, so that the mirrored side is the mirror image */
+const whole = (v, scale) => (Number.isInteger(scale) ? Math.round(v) : Math.sign(v) * Math.round(Math.abs(v)));
 
 /** seconds until everything is over: one round, or longer when an effect goes on after the action */
 export function fxLength(entries, clips, { fps, count, loop }) {
@@ -285,10 +294,19 @@ export function fxLength(entries, clips, { fps, count, loop }) {
 
 // ─── drawing ───────────────────────────────────────────────────────────────────
 
-/** the mark's pixel in the enlarged cell */
-const anchorOf = (clip, cell) => { const m = clip.marks[cell.mark] || clip.marks.part, s = cell.scale; return { x: m.x * s + (s >> 1), y: m.y * s + (s >> 1) }; };
+/**
+ * The point of the cell (its own pixels, v = the mark's column or row) that lies in the middle of the pixel it goes onto. Whole sizes: in the middle of a pixel of the enlarged
+ * cell. Others: the middle of the mark's pixel and a hair further, or every few pixels two pixels of the cell would be equally near and everybody who draws it could take another one.
+ */
+export const fxOrigin = (v, scale) => (Number.isInteger(scale) ? (v * scale + (scale >> 1) + 0.5) / scale : v + 0.51);
 
-const sprites = new WeakMap();
+/** the mark's pixel in the enlarged cell */
+const anchorOf = (clip, cell) => {
+  const m = clip.marks[cell.mark] || clip.marks.part, s = cell.scale;
+  return Number.isInteger(s) ? { x: m.x * s + (s >> 1), y: m.y * s + (s >> 1) } : { x: fxOrigin(m.x, s) * s - 0.5, y: fxOrigin(m.y, s) * s - 0.5 };
+};
+
+const sprites = new WeakMap(), KEEP = 24e6;
 /**
  * One cell of a strip (rgba of clip.w · clip.count × clip.h) enlarged, turned and mirrored → { rgba, w, h, ax, ay }, ax / ay = the pixel that goes onto
  * the point (it can lie outside). Whole multiples of 90° are exact, other angles take the nearest pixel: never a colour that wasn't there. Kept.
@@ -296,7 +314,7 @@ const sprites = new WeakMap();
 export function fxSprite(strip, clip, cell) {
   const key = `${cell.i}|${cell.scale}|${cell.angle}|${cell.flip}|${cell.mark}|${clip.w}`;
   let m = sprites.get(strip);
-  if (!m) sprites.set(strip, m = new Map());
+  if (!m) { sprites.set(strip, m = new Map()); m.px = 0; }
   if (m.has(key)) return m.get(key);
   const s = cell.scale, W = clip.w * s, H = clip.h * s, A = anchorOf(clip, cell), f = cell.flip ? -1 : 1, a = cell.flip ? -cell.angle : cell.angle, src = new Uint32Array(strip.buffer, strip.byteOffset, strip.byteLength >> 2), full = clip.w * clip.count;
   // corners of the turned picture, as pixels away from the mark's pixel
@@ -308,8 +326,9 @@ export function fxSprite(strip, clip, cell) {
     if (sx >= 0 && sy >= 0 && sx < clip.w && sy < clip.h) out[y * w + x] = src[sy * full + cell.i * clip.w + sx];
   }
   const r = { rgba: new Uint8ClampedArray(out.buffer), w, h, ax: -x0 || 0, ay: -y0 || 0 };
-  if (m.size > 600) m.delete(m.keys().next().value);
-  m.set(key, r);
+  // (he drags it bigger and smaller: every size is a picture. Only so many pixels are kept, the oldest go)
+  m.set(key, r); m.px += w * h;
+  while (m.size > 1 && (m.size > 600 || m.px > KEEP)) { const [k, old] = m.entries().next().value; m.px -= old.w * old.h; m.delete(k); }
   return r;
 }
 
@@ -327,6 +346,12 @@ export function fxMatrix(cell, clip, { cx, base }) {
   const s = cell.scale, A = anchorOf(clip, cell), [c, sn] = cosSin(cell.angle), f = cell.flip ? -1 : 1, X = A.x + 0.5, Y = A.y + 0.5;
   const a = c * f, b = sn * f, g = -sn, d = c;
   return [a * s, b * s, g * s, d * s, cx + 0.5 + cell.dx - (a * X + g * Y), base + 1 + cell.dy - (b * X + d * Y)];
+}
+
+/** the corners of a cell, going round, counted from the anchor column / feet row → [[x, y] × 4] */
+export function fxFrame(cell, clip) {
+  const [a, b, c, d, e, f] = fxMatrix(cell, clip, { cx: 0, base: 0 });
+  return [[0, 0], [clip.w, 0], [clip.w, clip.h], [0, clip.h]].map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]);
 }
 
 /** the pixels a cell can cover, counted from the anchor column / feet row: columns x0 … x1 − 1, rows y0 … y1 − 1 */

@@ -82,7 +82,7 @@ function actionView(ctx, ready, a) {
   const hit = isMotionKey(key) ? readMotion(ctx.DATA_DIR, key, ready.kind.id)?.hit || [] : [];
   return {
     id: a.id, name: a.name, motion: key || null, motion_name: motionName(ctx, ready.kind, key), edited_by_user: editedByHand(ready, a.id), frames: p.poses?.length || 0, fps: p.poses ? p.fps : null, loop: p.poses ? p.loop : null, hit,
-    effects: (an?.fx || []).map(f => ({ id: f.id, effect: f.effect, name: one(f.name), frame: f.frame + 1, at: f.at, align: f.align, dx: f.dx, dy: f.dy, angle: f.angle, follow: f.follow, turn: f.turn, scale: f.scale, sound: f.sound }))
+    effects: (an?.fx || []).map(f => ({ id: f.id, effect: f.effect, name: one(f.name), frame: f.frame + 1, at: f.at, align: f.align, dx: f.dx, dy: f.dy, angle: f.angle, follow: f.follow, turn: f.turn, scale: f.scale, flip_x: Boolean(f.flipX), flip_y: Boolean(f.flipY), sound: f.sound }))
   };
 }
 
@@ -344,6 +344,7 @@ export const POST = {
       if (!Number.isInteger(frame) || frame < 1 || frame > N) throw fail(400, `frame 要是 1 到 ${N} 的整数（「${x.name}」有 ${N} 帧）`);
       if (f.at !== undefined && !places.includes(f.at)) throw fail(400, `没有 at「${String(f.at).slice(0, 40)}」。有：${places.join("、")}`);
       const take = Object.fromEntries(["at", "dx", "dy", "angle", "follow", "turn", "align", "scale", "sound"].filter(k => f[k] !== undefined && f[k] !== null).map(k => [k, f[k]]));
+      for (const [k, to] of [["flip_x", "flipX"], ["flip_y", "flipY"]]) if (typeof f[k] === "boolean") take[to] = f[k];
       let id = was?.id;
       for (let n = 1; !id; n++) if (!list.some(q => q.id === `fx${n}`) && !old.some(q => q.id === `fx${n}`)) id = `fx${n}`;
       const next = { ...(was || F.fxDefaults(ready.rig, item, 0, { armed: Boolean(ready.weapon), dying })), ...(item ? { effect: item.key, name: item.name } : { effect: key }), ...take, frame: frame - 1, id };

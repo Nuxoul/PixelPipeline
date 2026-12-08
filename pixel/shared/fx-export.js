@@ -7,13 +7,14 @@
  *   effects  Map key → { clip, front: rgba strip, back: rgba strip | null, wav: bytes | null }
  *   effect   { id, key, name, w, h, count, fps, loop, hit, path, speed, angle, sec, front, back, wav }   each effect once, however often it is used
  *   fire     { id, effect: id, start (frames), hit (frames), follow, loop, scale, sound, ox, oy, points }
+ *            scale may be a fraction (0.25 … 8); mirrored by him or by the side he looks to: all of it is in angle and flip of the points
  *            ox, oy = the point of the cell (its own pixels) that goes onto the point of the figure
  * The rest makes the files of one engine from that. How a cell is drawn is the same everywhere (and the same as in the editor):
  *   translate(point + flight) · rotate(angle) · scale(flip ? −scale : scale, scale) · translate(−ox, −oy)
  * back pictures behind everything of the figure, front pictures over everything. Several at once: in the order of the list, later ones over earlier ones
  * (whenever they were fired), of the same one the newest on top.
  */
-import { timeFx, layerStrips } from "./fx.js";
+import { timeFx, layerStrips, fxOrigin } from "./fx.js";
 import { asciiId, hash128, unityTextureMeta, mirrorRgba, patchText } from "./sprite-export.js";
 
 const num = v => +(+v).toFixed(6) || 0;
@@ -46,7 +47,7 @@ export function prepareFx(anims, effects) {
       if (e.sound && fx.wav) eff.wav = fx.wav;
       fires.push({
         id: e.id, effect: eff.id, start: t.start, hit: t.hit, follow: e.follow && e.points.length === a.count, loop: eff.loop, scale: s, sound: Boolean(e.sound && fx.wav),
-        ox: num((m.x * s + (s >> 1) + 0.5) / s), oy: num((m.y * s + (s >> 1) + 0.5) / s), points: e.points.map(p => ({ x: num(p.x), y: num(p.y), angle: num(p.angle), flip: Boolean(p.flip) }))
+        ox: num(fxOrigin(m.x, s)), oy: num(fxOrigin(m.y, s)), points: e.points.map(p => ({ x: num(p.x), y: num(p.y), angle: num(p.angle), flip: Boolean(p.flip) }))
       });
     }
     if (fires.length) out.set(a.id, fires);
@@ -74,7 +75,7 @@ export function fxReadme(fx) {
 
 // ─── generic ───────────────────────────────────────────────────────────────────
 
-export const FX_SPACE = "fx (effects fired by an animation): start / startTime = when it starts (frames, may be between two / seconds from the start of the animation), hit / hitTime = when it hits; points: where, frame pixels from the frame's top-left corner, y down: one point = it stays where it was fired, one per animation frame = it follows the figure. Show cell floor((time - startTime) * effect.fps) of the effect. Draw a cell: translate(x + fly.x, y + fly.y) · rotate(angle, degrees clockwise) · scale(flip ? -scale : scale, scale) · translate(-origin.x, -origin.y), the back picture behind the whole figure, the front picture over it. Effects with loop = true go round until the animation ends (only one at a time); the others play to their end, also when the animation is over, and a looping animation fires them again every round. Flying effects (path): every cell has the head on the origin, fly = path[cell], scaled, mirrored and turned like the cell; direction and speed (pixels per second, for the effect drawn facing right) are there for a game that moves it itself";
+export const FX_SPACE = "fx (effects fired by an animation): start / startTime = when it starts (frames, may be between two / seconds from the start of the animation), hit / hitTime = when it hits; points: where, frame pixels from the frame's top-left corner, y down: one point = it stays where it was fired, one per animation frame = it follows the figure. Show cell floor((time - startTime) * effect.fps) of the effect. Draw a cell: translate(x + fly.x, y + fly.y) · rotate(angle, degrees clockwise) · scale(flip ? -scale : scale, scale) · translate(-origin.x, -origin.y), the back picture behind the whole figure, the front picture over it. Effects with loop = true go round until the animation ends (only one at a time); the others play to their end, also when the animation is over, and a looping animation fires them again every round. Flying effects (path): every cell has the head on the origin, fly = path[cell], scaled, mirrored and turned like the cell, then rounded to whole pixels (halves away from zero); direction and speed (pixels per second, for the effect drawn facing right) are there for a game that moves it itself";
 
 /** → { files, anims: name of the animation → what goes into its json, effects: … } */
 export function genericFx(fx, anims, { dir, gap, scale, upscale }) {
@@ -603,6 +604,9 @@ public class ${cls} : MonoBehaviour
         return i > 0 && time < KeyTime(i, fps) ? i - 1 : i;
     }
 
+    // to whole pixels, halves away from zero (Mathf.Round takes the even one)
+    static float Whole(float v) { return Mathf.Sign(v) * Mathf.Floor(Mathf.Abs(v) + 0.5f); }
+
     Vector4 Point(Shot s)
     {
         return s.fire.points[s.fire.follow ? Mathf.Clamp(s.frame, 0, s.fire.points.Length - 1) : 0];
@@ -657,7 +661,7 @@ public class ${cls} : MonoBehaviour
         if (i < fx.path.Length)
         {
             Vector3 d = Quaternion.Euler(0, 0, p.z) * new Vector3(fx.path[i].x * p.w, fx.path[i].y, 0) * s.fire.scale;
-            at += new Vector3(Mathf.Round(d.x), Mathf.Round(d.y), 0) / pixelsPerUnit;
+            at += new Vector3(Whole(d.x), Whole(d.y), 0) / pixelsPerUnit;
         }
         s.position = s.world.MultiplyPoint3x4(at);
         if (s.node == null) return;
