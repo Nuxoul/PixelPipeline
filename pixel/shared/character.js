@@ -20,8 +20,8 @@ import { hexToRgb, rgbToHex } from "./palettes.js";
 export const DIRECTIONS = {
   down: { name: "下（正面）", prompt: "FRONT VIEW: the character faces the viewer straight on, both eyes visible, face and chest toward us, body symmetric left and right" },
   up: { name: "上（背面）", prompt: "BACK VIEW: the character faces directly away from the viewer, we see the back of the head and the back, the face is NOT visible" },
-  left: { name: "左", prompt: "strict SIDE VIEW (profile) facing LEFT: nose and toes point to the LEFT edge of the picture, only one eye visible, the chest is not visible, the body looks narrow" },
-  right: { name: "右", prompt: "strict SIDE VIEW (profile) facing RIGHT: nose and toes point to the RIGHT edge of the picture, only one eye visible, the chest is not visible, the body looks narrow" },
+  left: { name: "左", prompt: "strict SIDE VIEW (profile) facing LEFT: nose, knees and the toes of BOTH feet point to the LEFT edge of the picture (no foot turned toward the viewer), only one eye visible, the chest is not visible, the body looks narrow" },
+  right: { name: "右", prompt: "strict SIDE VIEW (profile) facing RIGHT: nose, knees and the toes of BOTH feet point to the RIGHT edge of the picture (no foot turned toward the viewer), only one eye visible, the chest is not visible, the body looks narrow" },
   down_right: { name: "右下", prompt: "3/4 FRONT VIEW turned toward the bottom-right: face visible, body turned halfway to the right" },
   down_left: { name: "左下", prompt: "3/4 FRONT VIEW turned toward the bottom-left: face visible, body turned halfway to the left" },
   up_right: { name: "右上", prompt: "3/4 BACK VIEW turned toward the top-right: mostly the back visible, body turned halfway to the right, face hidden" },

@@ -871,7 +871,8 @@
     {
       "id": "side",
       "name": "侧面",
-      "prompt": "side view, facing right"
+      "prompt": "side view, facing right",
+      "promptCharacter": "strict SIDE VIEW (pure profile), facing RIGHT: the head, chest, hips, knees and ALL feet point to the RIGHT edge of the picture. Every foot is drawn from the side with its toes (or claws) to the right, never turned toward the viewer. Standing still with the near and the far leg a little apart so that both can be seen, knees nearly straight, soles flat on the same ground line. Arms relaxed, not crossed in front of the body, both hands visible"
     },
     {
       "id": "top",
