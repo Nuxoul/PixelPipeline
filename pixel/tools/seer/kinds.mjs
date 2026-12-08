@@ -10,6 +10,7 @@
  *   alike    pairs of parts that mostly have the same colours
  *   letters  for hand-written maps (pictures.mjs): { <letter>: <part> }
  *   hair     optional [from, to]: with a file <name>.hair beside a corrected cut, pixels of part `from` count as `to`
+ *   cut      optional (labels, accepted bits, joints): changes the labels of a corrected cut to the net's, when the cut has more parts than the net
  * base: the numbers to start from: base-weights.js for the human, kinds/<id>-base.js for another kind if there is one, else null.
  */
 import fs from "node:fs";

@@ -181,10 +181,13 @@ export function seerOf({ type, parts, joints, file, fit = "height" }) {
   });
 }
 
-/** the human one. Parts in the order of the labels (slice.js SLICE_PARTS), 1 = the first */
+/**
+ * the human one. Parts in the order of the labels (slice.js SLICE_PARTS), but without the feet, which are divided afterwards. `held` is for it what the far hand holds and
+ * `held_front` what the near hand holds, always (in the cut one thing alone is `held`, whichever hand it is in)
+ */
 export const HUMAN = seerOf({
   type: "human", file: "./seer-weights.js",
-  parts: ["cape", "arm_back_upper", "arm_back_lower", "leg_back_upper", "leg_back_lower", "torso", "leg_front_upper", "leg_front_lower", "head", "arm_front_upper", "arm_front_lower", "skirt", "held"],
+  parts: ["cape", "arm_back_upper", "arm_back_lower", "leg_back_upper", "leg_back_lower", "torso", "leg_front_upper", "leg_front_lower", "head", "arm_front_upper", "arm_front_lower", "skirt", "held", "held_front", "mantle"],
   joints: ["neck", "waist", "shoulder_front", "elbow_front", "hand_front", "shoulder_back", "elbow_back", "hand_back", "hip_front", "knee_front", "hip_back", "knee_back"]
 });
 export const { wake, awake, unpack, lookAt, layers: LAYERS, joints: SEER_JOINTS } = HUMAN, PARTS = HUMAN.parts.length, OUT = PARTS * 4 + SEER_JOINTS.length;

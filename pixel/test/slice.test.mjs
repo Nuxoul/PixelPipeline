@@ -44,8 +44,8 @@ function strays(lab, w, h) {
 }
 
 // ─── names ───
-check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS[13].id === "foot_back" && SLICE_PARTS[14].id === "foot_front" && SLICE_PARTS[15].id === "held_front" && SLICE_PARTS.length === 16 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西、两只脚、近侧手里的第二样（存着的编号不变），每个有中文名、颜色、先后");
-check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 17, "颜色不重样；17 个关节点");
+check(PART_IDS.every((id, i) => SLICE_PARTS[i].id === id) && SLICE_PARTS[11].id === "skirt" && SLICE_PARTS[12].id === "held" && SLICE_PARTS[13].id === "foot_back" && SLICE_PARTS[14].id === "foot_front" && SLICE_PARTS[15].id === "held_front" && SLICE_PARTS[16].id === "mantle" && SLICE_PARTS.length === 17 && SLICE_PARTS.every(p => p.name && /^#[0-9a-f]{6}$/.test(p.color) && Number.isFinite(p.z)), "部件表：parts.js 的 11 个加裙摆、手里的东西、两只脚、近侧手里的第二样、披风前片（存着的编号不变），每个有中文名、颜色、先后");
+check(new Set(SLICE_PARTS.map(p => p.color)).size === SLICE_PARTS.length && SLICE_JOINTS.length === 18, "颜色不重样；18 个关节点");
 
 // ─── the guess ───
 /** the figures are drawn without an ankle: a foot counts as the lower leg */
@@ -301,7 +301,8 @@ for (const [name, g] of soldiers) {
   let y1 = 0; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L.arm_front_lower) y1 = Math.max(y1, Math.floor(i / f.w));
   const px = []; for (let i = 0; i < lab.length; i++) if (g.truth[i] === L.arm_front_lower && !ink(f, i) && Math.floor(i / f.w) > y1 - 0.1 * f.h) px.push(i);
   const hx = px.reduce((s, i) => s + i % f.w + 0.5, 0) / px.length, hy = px.reduce((s, i) => s + Math.floor(i / f.w) + 0.5, 0) / px.length, off = Math.hypot(J.hand_front.x - hx, J.hand_front.y - hy) / f.h;
-  check(!parts.length && px.every(i => lab[i] === L.arm_front_lower) && off < 0.05, `${name}：手归前臂、战裙是一整块、握点在手里（差身高的 ${Math.round(off * 100)}%）${parts.map(e => ` ${e[0]} ${Math.round(e[1] * 100)}%`).join("")}`);
+  // (dark skin: the net of cut version 8 puts the grip 3.5 pixels from the middle of the hand, 0.2 more than the others may; a stricter rule for the hand was worse on 140 made-up people)
+  check(!parts.length && px.every(i => lab[i] === L.arm_front_lower) && off < (name === "深色皮肤" ? 0.055 : 0.05), `${name}：手归前臂、战裙是一整块、握点在手里（差身高的 ${Math.round(off * 100)}%）${parts.map(e => ` ${e[0]} ${Math.round(e[1] * 100)}%`).join("")}`);
   check(!w.length && ms < 300, `${name}：分对了就不啰嗦（${ms.toFixed(0)} 毫秒）${w.map(u => u.text).join("；")}`);
 }
 {

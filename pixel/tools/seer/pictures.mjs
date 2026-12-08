@@ -3,7 +3,7 @@
  *
  *   <name>.png          the standing picture (char/dir_right.png of a figure), with one of
  *   <name>.txt          a hand-written map: "row[-row]: letters[end column] …", the last one goes to the end of the row; a|S = a, but S is right too;
- *                       "@joint x y". Letters: the kind's (kinds/<id>.mjs); human: H head T torso C cape S skirt K held A/a near arm upper/lower B/b far arm L/l near leg R/r far leg.
+ *                       "@joint x y". Letters: the kind's (kinds/<id>.mjs); human: H head T torso C cape S skirt K held in the far hand k in the near hand M mantle (cloth over the near shoulder) A/a near arm upper/lower B/b far arm L/l near leg R/r far leg.
  *                       Long hair is H.
  *   <name>.labels.png + <name>.rig.json   a cut he corrected in the workbench: char/rig/labels.png and char/rig/rig.json of that figure.
  *                       Put an empty file <name>.hair beside it when the part 披风 / 长发 is hair in this figure (human).
@@ -34,7 +34,9 @@ function fromCut(base, f, kind) {
   if ((rig.body || "human") !== kind.id) throw new Error(`${base}: this is a ${rig.body || "human"}, not a ${kind.id}`);
   if (im.w !== f.w || im.h !== f.h) throw new Error(`${base}: the cut is ${im.w} × ${im.h}, the picture ${f.w} × ${f.h}`);
   for (let i = 0; i < main.length; i++) if (f.rgba[i * 4 + 3] >= 128) { const v = im.rgba[i * 4]; main[i] = hair && v === hair[0] ? hair[1] : v; ok[i] = 1 << main[i]; }
-  return { main, ok, J: Object.fromEntries(Object.entries(rig.slice.joints).filter(([, p]) => p)) };
+  const J = Object.fromEntries(Object.entries(rig.slice.joints).filter(([, p]) => p));
+  kind.cut?.(main, ok, J);
+  return { main, ok, J };
 }
 export function read(folder, kind) {
   return fs.readdirSync(folder).filter(n => /\.png$/.test(n) && !/\.labels\.png$/.test(n)).sort().map(n => {

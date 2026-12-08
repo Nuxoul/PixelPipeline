@@ -47,7 +47,8 @@ for (const { name, rig } of people) {
     if (wp && rig.grip) r.frames.forEach((p, i) => { const h = handFor(rig, p), d = h ? h.dy + I.drop(h.angle) : 0; if (d > 0.5) weapon.push(`${who} 第 ${i + 1} 帧 ${d.toFixed(1)}`); });
     // a blow lands in front of the body: a hand, a foot or the weapon is further forward than anything was standing there
     // (not for a head of more than 55 % of the height: arms that short don't reach past it)
-    if (!wp && !U.robe && (rig.parts.find(p => p.id === "head")?.h || 0) <= 0.55 * rig.height) for (const h of m.hit || []) { const map = posePlacements(rig, r.frames[h - 1]).map, limb = [...map.values()].filter(q => /^(arm_.*_lower|foot_|held$|leg_.*_lower)/.test(q.id) && q.spr.w), body = map.get("torso"); if (Math.max(...limb.map(q => q.x + q.spr.w)) <= body.x + body.spr.w) hits.push(`${who} 第 ${h} 帧`); }
+    // (who has a forearm: a skeleton, 5025, whose white arm lies on a white cape, is cut without one by the weights of cut version 8)
+    if (!wp && !U.robe && rig.parts.some(p => /^arm_.*_lower$/.test(p.id)) && (rig.parts.find(p => p.id === "head")?.h || 0) <= 0.55 * rig.height) for (const h of m.hit || []) { const map = posePlacements(rig, r.frames[h - 1]).map, limb = [...map.values()].filter(q => /^(arm_.*_lower|foot_|held$|leg_.*_lower)/.test(q.id) && q.spr.w), body = map.get("torso"); if (Math.max(...limb.map(q => q.x + q.spr.w)) <= body.x + body.spr.w) hits.push(`${who} 第 ${h} 帧`); }
     if (JSON.stringify(r) !== JSON.stringify(motionFrames(rig, m, { weapon: wp }))) twice.push(who);
     if (new Set(r.frames.map(p => JSON.stringify(p))).size < Math.min(4, m.frames / 2)) stills.push(who);
   }

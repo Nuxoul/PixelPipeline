@@ -28,15 +28,16 @@
  *
  * Things to know about the result:
  *   held        a staff, sword, shield … drawn in a hand is one part hanging on that hand. A blade in the near hand lies across the legs, and the net cuts it to pieces: it is
- *               found from the drawing (bladeOf), painted out, and the net looks again at the figure without it. Something in both hands: the near one is held_front.
+ *               found from the drawing (bladeOf), painted out, and the net looks again at the figure without it. Something in both hands: the near one is held_front. What doesn't touch a hand is never held (onlyInHand).
+ *   mantle      the side of a cape or a haori that lies over the near shoulder and arm. It is drawn over the arm, which goes on under it; the other sides of it are `cape`.
  *   a robe      / gown / coat down to the shoes is one part (`skirt`) hanging from the waist, there are no thighs (hip_* = null), the
  *               lower legs are just the shoes (knee_* = the ankle, under the hem).
- *   trousers    the net takes loose ones for a skirt. Whether they are is decided from the drawing (trousers): a line or a gap between the legs that goes up
+ *   trousers    the net sometimes takes loose ones for a skirt. Whether they are is decided from the drawing (trousers): a line or a gap between the legs that goes up
  *               to the crotch, the same cloth on both sides of it, no hem. Then the hips are body down to the crotch, and the thighs turn right there.
- *   long hair   that falls over the shoulders swings like a cape and is that part, when there is no real cape (letHairDown).
+ *   long hair   that falls over the shoulders swings like a cape and is that part, when there is no real cape (letHairDown). A ponytail in the air stays with the head (hairBack).
  */
 import { PART_SPEC, FRONT_OF } from "./parts.js";
-import { lookAt, wake, SEER_JOINTS, PARTS } from "./seer.js";
+import { lookAt, wake, SEER_JOINTS, HUMAN } from "./seer.js";
 import { clamp, half, pt, look, spanOf, beside, around, axisOf, segDist, settle, islands, outlines, tidy, realSize, times, shrunk, blownUp, cleanedLabels, pieceAt as pieceIn, inHull, hullOf, fillColors, darker, areas, limbRadius, boxOf, pictureOf, keepJoined, turnedCopy, assemble, restMatch } from "./cut.js";
 export { look };
 
@@ -49,14 +50,14 @@ export { look };
  */
 const Z = {
   cape: 0, arm_back_upper: 1, arm_back_lower: 2, leg_back_lower: 3, leg_back_upper: 3.5,
-  leg_front_lower: 4, leg_front_upper: 4.5, foot_back: 2.9, foot_front: 3.9, skirt: 4.8, torso: 5, head: 8, arm_front_upper: 9, arm_front_lower: 10
+  leg_front_lower: 4, leg_front_upper: 4.5, foot_back: 2.9, foot_front: 3.9, skirt: 4.8, torso: 5, head: 8, arm_front_upper: 9, arm_front_lower: 10, mantle: 10.5
 };
 /** the thing in the hand is drawn behind the fingers that hold it: far hand, near hand (then in front of the body) */
 const HELD_Z = { back: 1.5, front: 8.4 };
 const COLORS = {
   cape: "#5b7cff", arm_back_upper: "#1f9e89", arm_back_lower: "#7fe0c8", leg_back_upper: "#7a4fd0", leg_back_lower: "#c9a6ff",
   torso: "#e0524a", leg_front_upper: "#2f9e44", leg_front_lower: "#b2f2bb", head: "#ffd43b",
-  arm_front_upper: "#f76707", arm_front_lower: "#ffc078", skirt: "#f06595", held: "#15aabf", held_front: "#66d9e8", foot_back: "#8a3b12", foot_front: "#d9480f"
+  arm_front_upper: "#f76707", arm_front_lower: "#ffc078", skirt: "#f06595", held: "#15aabf", held_front: "#66d9e8", foot_back: "#8a3b12", foot_front: "#d9480f", mantle: "#9db4ff"
 };
 export const SLICE_PARTS = Object.freeze([
   ...Object.entries(PART_SPEC).map(([id, s]) => ({ id, name: id === "cape" ? "披风 / 长发" : s.name, color: COLORS[id], parent: s.parent, z: Z[id] })),
@@ -66,10 +67,12 @@ export const SLICE_PARTS = Object.freeze([
   { id: "foot_back", name: "远侧脚", color: COLORS.foot_back, parent: "leg_back_lower", z: Z.foot_back },
   { id: "foot_front", name: "近侧脚", color: COLORS.foot_front, parent: "leg_front_lower", z: Z.foot_front },
   // (only when both hands hold something; one thing is `held`, whichever hand it is in)
-  { id: "held_front", name: "近侧手里的东西", color: COLORS.held_front, parent: "arm_front_lower", z: HELD_Z.front }
+  { id: "held_front", name: "近侧手里的东西", color: COLORS.held_front, parent: "arm_front_lower", z: HELD_Z.front },
+  // (cloth that lies over the near shoulder and arm; the arm comes out from under it)
+  { id: "mantle", name: "披风前片", color: COLORS.mantle, parent: "torso", z: Z.mantle }
 ].map(Object.freeze));
 /** goes up when the automatic cut gets better: a saved cut knows which one made it (rig.json slice.v) */
-export const CUT_VERSION = 7;
+export const CUT_VERSION = 8;
 /**
  * Before guessJoints, guessLabels, checkCut, rigFromLabels: loads the net, once. When that fails the old rules (slice-rules.js) guess
  * instead, and cutNote() says so. Safe to call again and again.
@@ -90,7 +93,7 @@ export const SLICE_JOINTS = Object.freeze([
   ["hip_back", "远侧胯", "leg_back_upper"], ["knee_back", "远侧膝", "leg_back_lower"], ["cape", "披风 / 长发", "cape"],
   ["held", "手里的东西握的地方", "held"],
   ["ankle_front", "近侧脚踝", "foot_front"], ["ankle_back", "远侧脚踝", "foot_back"],
-  ["held_front", "近侧手里的东西握的地方", "held_front"]
+  ["held_front", "近侧手里的东西握的地方", "held_front"], ["mantle", "披风前片搭着的地方", "mantle"]
 ].map(([id, name, part]) => Object.freeze({ id, name, part })));
 
 const L = Object.fromEntries(SLICE_PARTS.map((p, i) => [p.id, i + 1]));          // id → label
@@ -101,11 +104,17 @@ const WEAPON_Z = 8.5;
 
 // ─── what is where ─────────────────────────────────────────────────────────────
 
-const N = PARTS, LIMBS = ["arm_front", "arm_back", "leg_front", "leg_back"];
+const N = SLICE_PARTS.length, LIMBS = ["arm_front", "arm_back", "leg_front", "leg_back"];
 
-/** (N: the parts the net knows. It knows no feet: a lower leg is divided afterwards, threeParts)
- * near limbs are what they are; the halves of a limb are told apart afterwards */
-const GROUPS = [["head"], ["torso"], ["cape"], ["skirt"], ["held"], ...LIMBS.map(l => [`${l}_upper`, `${l}_lower`])].map(ids => ids.map(id => L[id] - 1));
+/** what the net says, a column for every part: it knows no feet (a lower leg is divided afterwards, threeParts), they stay 0 */
+function askNet(P) {
+  const see = lookAt(P), K = HUMAN.parts.length, to = HUMAN.parts.map(id => L[id] - 1), p = new Float32Array(P.n * N);
+  for (let i = 0; i < P.n; i++) if (P.op[i]) for (let c = 0; c < K; c++) p[i * N + to[c]] = see.p[i * K + c];
+  return { joints: see.joints, p };
+}
+/** near limbs are what they are; the halves of a limb are told apart afterwards */
+const GROUPS = [["head"], ["torso"], ["cape"], ["skirt"], ["held"], ...LIMBS.map(l => [`${l}_upper`, `${l}_lower`]), ["held_front"], ["mantle"]].map(ids => ids.map(id => L[id] - 1));
+const isLegs = g => g === 7 || g === 8;
 
 /** which group every coloured pixel belongs to; outlines (−1) come later */
 function grouped(P, q) {
@@ -117,7 +126,7 @@ function grouped(P, q) {
   const size = new Array(GROUPS.length).fill(0), ink = new Array(GROUPS.length).fill(0);
   for (let i = 0; i < n; i++) if (of[i] >= 0) size[of[i]]++; else if (P.op[i]) { const g = choose(i); if (like(i, g) > 0.6) ink[g]++; }
   // (a shoe under a hem is nearly all outline)
-  GROUPS.forEach((_, g) => { if (g > 1 && size[g] && size[g] < (g === 4 ? 0.008 : g === 2 ? 0.005 : 0.001) * H * H && (g < 5 || size[g] + ink[g] < 0.003 * H * H)) off.add(g); });
+  GROUPS.forEach((_, g) => { if (g > 1 && size[g] && size[g] < (g === 4 || g === 9 ? 0.008 : g === 2 || g === 10 ? 0.005 : 0.001) * H * H && (g < 5 || g > 8 || size[g] + ink[g] < 0.003 * H * H)) off.add(g); });
   if (off.size) for (let i = 0; i < n; i++) if (of[i] >= 0 && off.has(of[i])) of[i] = choose(i);
   // small areas away from the rest of their part go to what they touch, if that is at all likely
   for (let round = 0; round < 3; round++) {
@@ -190,7 +199,7 @@ function sameCloth(P, i, j) {
  * under the hem of a skirt. → { y: the highest row, x: where it is there, n: how many rows, at: row → x, air: the rows where one can see through } or null
  */
 function crotchOf(P, of, top) {
-  const { w, op, dark } = P, cloth = i => op[i] && !(dark[i] && P.hasLines) && (of[i] === 1 || of[i] === 3 || of[i] >= 7), free = i => !op[i] || (dark[i] && P.hasLines);
+  const { w, op, dark } = P, cloth = i => op[i] && !(dark[i] && P.hasLines) && (of[i] === 1 || of[i] === 3 || isLegs(of[i])), free = i => !op[i] || (dark[i] && P.hasLines);
   let on = [], best = null;
   for (let y = P.y1; y >= top; y--) {
     const now = [];
@@ -204,7 +213,7 @@ function crotchOf(P, of, top) {
       let see = 0;
       for (let k = a; k <= b; k++) if (!op[y * w + k]) see++;
       if (from) now.push({ y, a: Math.max(a, from.a - 2), b: Math.min(b, from.b + 2), n: from.n + 1, air: see > 0, from });
-      else if ((l >= 7 && r >= 7 && l !== r) || (see && l !== 1 && r !== 1)) now.push({ y, a, b, n: 1, air: see > 0, from: null });
+      else if ((isLegs(l) && isLegs(r) && l !== r) || (see && l !== 1 && r !== 1)) now.push({ y, a, b, n: 1, air: see > 0, from: null });
     }
     on = now;
     for (const o of on) if (!best || o.n > best.n) best = o;
@@ -223,7 +232,7 @@ function crotchOf(P, of, top) {
  */
 function trouserFacts(P, q, of, J) {
   const { n, w, H } = P, like = (i, g) => { let s = 0; for (const c of GROUPS[g]) s += q[i * N + c]; return s; }, waist = J.waist.y, coloured = i => of[i] >= 0 && P.op[i] && !(P.dark[i] && P.hasLines);
-  const mine = i => coloured(i) && (of[i] === 1 || of[i] === 3 || of[i] >= 7) && ((i / w) | 0) + 0.5 > waist, done = new Uint8Array(n), out = [], C = crotchOf(P, of, Math.floor(waist));
+  const mine = i => coloured(i) && (of[i] === 1 || of[i] === 3 || isLegs(of[i])) && ((i / w) | 0) + 0.5 > waist, done = new Uint8Array(n), out = [], C = crotchOf(P, of, Math.floor(waist));
   for (let s = 0; s < n; s++) {
     if (done[s] || of[s] !== 3 || !mine(s)) continue;
     const px = [s];
@@ -231,7 +240,7 @@ function trouserFacts(P, q, of, J) {
     for (let a = 0; a < px.length; a++) for (const j of beside(P, px[a])) if (!done[j] && mine(j) && sameCloth(P, px[a], j)) { done[j] = 1; px.push(j); }
     const S = px.filter(i => of[i] === 3);
     if (px.length < 0.004 * H * H) continue;
-    const b = spanOf(P, px), inK = new Set(px), sure = S.reduce((t, i) => t + like(i, 3), 0) / S.length, legs = px.filter(i => of[i] >= 7).length / px.length;
+    const b = spanOf(P, px), inK = new Set(px), sure = S.reduce((t, i) => t + like(i, 3), 0) / S.length, legs = px.filter(i => isLegs(of[i])).length / px.length;
     let D = 0, both = 0, beyond = 0, rows = 0, air = 0;
     if (C) {
       D = (b.y1 + 1 - C.y) / Math.max(1, b.y1 + 1 - waist);
@@ -240,7 +249,7 @@ function trouserFacts(P, q, of, J) {
         if (c === undefined) continue;
         rows++;
         const k = [0, 0], same = [0, 0], other = [0, 0];
-        for (let x = P.x0; x <= P.x1; x++) { const i = y * w + x, t = x + 0.5 < c ? 0 : 1; if (!coloured(i)) continue; if (inK.has(i)) k[t]++; else if (of[i] === 3 || of[i] >= 7 || of[i] === 1) { if (sameCloth(P, i, px[px.length >> 1])) same[t]++; else other[t]++; } }
+        for (let x = P.x0; x <= P.x1; x++) { const i = y * w + x, t = x + 0.5 < c ? 0 : 1; if (!coloured(i)) continue; if (inK.has(i)) k[t]++; else if (of[i] === 3 || isLegs(of[i]) || of[i] === 1) { if (sameCloth(P, i, px[px.length >> 1])) same[t]++; else other[t]++; } }
         if (k[0] + same[0] > 1 && k[1] + same[1] > 1) { both++; if (C.air.has(y)) air++; }
         const t = k[0] > k[1] ? 0 : 1; if (other[t] > 0.25 * k[t]) beyond++;
       }
@@ -256,7 +265,7 @@ function trouserFacts(P, q, of, J) {
  */
 function trousers(P, q, of, J) {
   if (!of.includes(3)) return null;
-  const { w, H } = P, like = (i, g) => { let s = 0; for (const c of GROUPS[g]) s += q[i * N + c]; return s; }, all = trouserFacts(P, q, of, J), K = all.filter(k => trouserOdds(k) > (k.C && k.D > 0.2 && k.both > 0.3 ? 0.6 : 0.85));
+  const { w, H } = P, like = (i, g) => { let s = 0; for (const c of GROUPS[g]) s += q[i * N + c]; return s; }, all = trouserFacts(P, q, of, J), K = all.filter(k => trouserOdds(k) > (k.C && k.D > 0.2 && k.both > 0.3 ? 0.9 : 0.97));   // (the net knows most trousers by now: only what is quite clear)
   if (!K.length) return null;
   const C = K[0].C, set = new Set(K.flatMap(k => k.px)), real = new Set(all.filter(k => !K.includes(k)).flatMap(k => k.S));
   // bits of it in another shade, too small to judge: they go with what they touch
@@ -268,11 +277,11 @@ function trousers(P, q, of, J) {
   const hip = (J.hip_front.y + J.hip_back.y) / 2, ground = P.y1 + 1, most = hip + 0.12 * (ground - hip), line = Math.round(C ? Math.min(C.y, most) : hip + 0.04 * (ground - hip));
   const low = C && Math.max(...C.at.keys()), side = i => (i % w + 0.5 < (C.at.get(clamp((i / w) | 0, C.y, low)) ?? C.x) ? 0 : 1);
   let left = 0;   // is the near leg on the left of the line? (nearly always)
-  if (C) for (let i = 0; i < P.n; i++) if (of[i] >= 7 && ((i / w) | 0) >= C.y) left += (like(i, 7) - like(i, 8)) * (side(i) ? -1 : 1);
+  if (C) for (let i = 0; i < P.n; i++) if (isLegs(of[i]) && ((i / w) | 0) >= C.y) left += (like(i, 7) - like(i, 8)) * (side(i) ? -1 : 1);
   for (const i of set) {
     const y = (i / w) | 0;
     if (y < line) { of[i] = 1; continue; }
-    if (of[i] >= 7 && like(i, of[i]) > 0.8) continue;
+    if (isLegs(of[i]) && like(i, of[i]) > 0.8) continue;
     of[i] = C ? ((side(i) === 0) === (left >= 0) ? 7 : 8) : like(i, 7) >= like(i, 8) ? 7 : 8;
   }
   // from now on nobody calls it a skirt (checkCut, a joint moved by hand)
@@ -306,11 +315,11 @@ export function bodyOf(frame) {
 function found(P) {
   const M = seenIn(P), B = P.hasLines && bladeOf(M);
   if (!B) return M;
-  const { w, n } = P, Q = seenIn(look(without(P, B))), lab = Q.lab, rest = [...Array(n).keys()].filter(i => lab[i] === L.held), from = h => (h && rest.length ? Math.min(...rest.map(i => Math.hypot(i % w + 0.5 - h.x, ((i / w) | 0) + 0.5 - h.y))) : Infinity);
+  const { w, n } = P, Q = seenIn(look(without(P, B))), lab = Q.lab, rest = [...Array(n).keys()].filter(i => lab[i] === L.held), also = [...Array(n).keys()].filter(i => lab[i] === L.held_front), from = h => (h && rest.length ? Math.min(...rest.map(i => Math.hypot(i % w + 0.5 - h.x, ((i / w) | 0) + 0.5 - h.y))) : Infinity);
   // the far hand holds something too: a thing of some size that begins there. Else what is still called that is a bit of something beside the blade
   const two = rest.length > 0.006 * P.H * P.H && from(Q.J.hand_back) < 0.12 * P.H && Math.max(...rest.map(i => Math.hypot(i % w + 0.5 - Q.J.hand_back.x, ((i / w) | 0) + 0.5 - Q.J.hand_back.y))) > 0.2 * P.H, id = two ? "held_front" : "held";
   const net = lab.slice();
-  if (!two) for (const i of rest) { let b = L.torso; for (let c = 0; c < N; c++) if (c !== L.held - 1 && c !== L.cape - 1 && Q.q[i * N + c] > Q.q[i * N + b - 1]) b = c + 1; lab[i] = b; }
+  if (!two) for (const i of [...rest, ...also]) { let b = L.torso; for (let c = 0; c < N; c++) if (c !== L.held - 1 && c !== L.held_front - 1 && c !== L.cape - 1 && Q.q[i * N + c] > Q.q[i * N + b - 1]) b = c + 1; lab[i] = b; }
   for (let i = 0; i < n; i++) if (B.on[i]) lab[i] = L[id]; else if (P.op[i] && !lab[i]) lab[i] = around(P, i, 2).some(j => B.on[j]) || M.lab[i] === L.held ? L[id] : M.lab[i];
   const was = lab.slice();
   tidy(P, lab, Math.max(3, Math.round(0.0004 * P.H * P.H)));
@@ -375,7 +384,7 @@ function without(P, B) {
 function bladeOf({ P, lab, see, J }) {
   const { w, n, rgba, H, op, dark } = P, hand = J.hand_front || see.joints.hand_front, elbow = see.joints.elbow_front, lit = i => op[i] && !dark[i], top = i => Math.max(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]), metal = i => { const m = top(i); return m > 80 && (m - Math.min(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2])) / m < 0.24; };
   const grow = (s, done, ok) => { const px = [s]; done[s] = 1; for (let a = 0; a < px.length; a++) for (const j of around(P, px[a], 1)) if (!done[j] && lit(j) && ok(px[a], j)) { done[j] = 1; px.push(j); } return px; };
-  const kind = l => (l === L.torso ? "torso" : l === L.skirt ? "skirt" : l === L.held ? "held" : /^(leg|foot)_front/.test(SLICE_PARTS[l - 1]?.id) ? "near" : /^(leg|foot)_back/.test(SLICE_PARTS[l - 1]?.id) ? "far" : "no");
+  const kind = l => (l === L.torso ? "torso" : l === L.skirt ? "skirt" : l === L.held || l === L.held_front ? "held" : /^(leg|foot)_front/.test(SLICE_PARTS[l - 1]?.id) ? "near" : /^(leg|foot)_back/.test(SLICE_PARTS[l - 1]?.id) ? "far" : "no");
   const done = new Uint8Array(n);
   let best = null;
   for (let s = 0; s < n; s++) {
@@ -433,15 +442,18 @@ function bladeOf({ P, lab, see, J }) {
 
 /** everything the net and the lines say about one picture */
 function seenIn(P) {
-  const see = lookAt(P), q = settle(P, see.p, N), M = { P, see, q, of: grouped(P, q), ground: P.y1 + 1 };
+  const see = askNet(P), q = settle(P, see.p, N), M = { P, see, q, of: grouped(P, q), ground: P.y1 + 1 };
   M.robe = false;
   M.trousers = trousers(P, q, M.of, see.joints);
   belt(P, M.of, see.joints.waist.y);
   const J = Object.fromEntries(SEER_JOINTS.map(id => [id, { x: clamp(see.joints[id].x, 0, P.w - 1), y: clamp(see.joints[id].y, 0, P.h - 1) }]));
   M.lab = labelled(M, J, true);
   M.hair = letHairDown(P, M.lab, J);
+  if (hairBack(P, M.lab) && !M.lab.includes(L.cape)) M.hair = false;
   M.J = jointsOf(M, J);
-  if (onlyInHand(P, M.lab, M.J)) { M.held = undefined; M.J = jointsOf(M, J); }
+  const put = onlyInHand(P, M.lab, M.J);
+  M.near = oneThing(M.lab);   // (the net knows which hand it is in: a long blade comes close to the other one too)
+  if (put || M.near) { M.held = undefined; M.J = jointsOf(M, J); }
   if (!M.robe) { legJoints(P, M.lab, M.J); hipCorners(P, M.lab, M.J); threeParts(P, M.lab, M.J); tidy(P, M.lab, Math.max(3, Math.round(0.0004 * P.H * P.H))); }
   return M;
 }
@@ -449,7 +461,7 @@ function seenIn(P) {
 /** groups → parts of every pixel. J: the joints; move: they may be moved to where the limb is really cut */
 function labelled(M, J, move = false) {
   const { P, q, of } = M, { n, w, H } = P, out = new Uint8Array(n);
-  for (let i = 0; i < n; i++) if (of[i] >= 0 && of[i] < 5) out[i] = GROUPS[of[i]][0] + 1;
+  for (let i = 0; i < n; i++) if (of[i] >= 0 && GROUPS[of[i]].length < 2) out[i] = GROUPS[of[i]][0] + 1;
   const cuts = LIMBS.map((limb, k) => {
     const px = [], [a, e, b] = ENDS[limb].map(id => J[id]);
     for (let i = 0; i < n; i++) if (of[i] === 5 + k) px.push(i);
@@ -521,11 +533,42 @@ export function letHairDown(P, lab, J) {
 }
 
 /**
+ * A ponytail that hangs in the air is hair and goes with the head: cut off it would come apart from the rest in every quick move. It touches the head, lies against the body
+ * in few of its rows, and has the colours of the hair. (Hair on the back does that in nearly all of them, so do the ends of a scarf; a cape doesn't touch the head.)
+ * → has anything changed? (changes lab)
+ */
+function hairBack(P, lab) {
+  const { w, H, dark, rgba } = P, off = [L.head, L.cape, L.held, L.held_front, 0];
+  let changed = false;
+  if (!lab.includes(L.cape)) return false;
+  for (const { px } of islands(P, Int8Array.from(lab, l => (l === L.cape ? 1 : -1)))) {
+    const rows = new Set(), at = new Set();
+    let head = 0;
+    for (const i of px) { let h = 0; rows.add((i / w) | 0); for (const j of around(P, i, 2)) if (lab[j] === L.head) h = 1; else if (!off.includes(lab[j])) at.add((i / w) | 0); head += h; }
+    if (head < 0.03 * H || at.size > 0.35 * rows.size) continue;
+    // (the colours of the head: those that are there more than once)
+    const c = new Map(), rgb = i => [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]], lit = px.filter(i => !dark[i]);
+    for (let i = 0; i < P.n; i++) if (lab[i] === L.head && !dark[i]) { const k = P.key[i], q = c.get(k); if (q) q.n++; else c.set(k, { n: 1, c: rgb(i) }); }
+    const pal = [...c.values()].filter(q => q.n > 1).map(q => q.c), like = lit.filter(i => { const a = rgb(i); return pal.some(b => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 40); }).length;
+    if (like < 0.7 * lit.length) continue;
+    for (const i of px) lab[i] = L.head;
+    changed = true;
+  }
+  return changed;
+}
+/** one thing alone is `held`, whichever hand it is in (the net calls what the near hand holds held_front, always). → has anything changed? (changes lab) */
+function oneThing(lab) {
+  if (lab.includes(L.held) || !lab.includes(L.held_front)) return false;
+  for (let i = 0; i < lab.length; i++) if (lab[i] === L.held_front) lab[i] = L.held;
+  return true;
+}
+/**
  * What is held touches a hand, or it is nothing that is held: a strand of hair, the tail of a coat (changes lab). Such a piece goes to the part beside it that has its colours.
  * → has anything changed?
  */
-function onlyInHand(P, lab, J) {
-  const { w, n, H, dark } = P, held = L.held, body = [L.head, L.torso, L.cape, L.skirt], hands = ["front", "back"].map(s => J[`hand_${s}`] && { ...J[`hand_${s}`], arm: L[`arm_${s}_lower`] }).filter(Boolean);
+const onlyInHand = (P, lab, J) => [L.held, L.held_front].map(l => putRight(P, lab, J, l)).some(Boolean);
+function putRight(P, lab, J, held) {
+  const { w, n, H, dark } = P, body = [L.head, L.torso, L.cape, L.skirt], hands = ["front", "back"].map(s => J[`hand_${s}`] && { ...J[`hand_${s}`], arm: L[`arm_${s}_lower`] }).filter(Boolean);
   let changed = false;
   if (!hands.length || !lab.includes(held)) return false;
   // (the biggest first: a small bit beside something that is held belongs to it)
@@ -540,7 +583,7 @@ function onlyInHand(P, lab, J) {
     const { pts, mx, my, ux, uy } = axisOf(P, px), t = pts.map(([x, y]) => (x - mx) * ux + (y - my) * uy), o = pts.map(([x, y]) => (y - my) * ux - (x - mx) * uy), ratio = (Math.max(...o) - Math.min(...o)) / Math.max(1, Math.max(...t) - Math.min(...t)), slim = ratio < 0.36, off = Math.min(...hands.map(h => Math.abs((h.y - my) * ux - (h.x - mx) * uy))) / H, stick = from <= 0.3 && ((slim && off <= 0.045) || (ratio < 0.5 && off <= 0.03));
     const beside0 = keep.some(q => q.length > px.length && px.some(i => around(P, i, Math.max(2, Math.round(0.05 * H))).some(j => q.has(j))));
     if (stick || beside0 || (near && (slim || !(from > 0.03 && cloth.length)))) { on.length = px.length; keep.push(on); continue; }
-    const to = (near ? cloth : [...touch.keys()]).filter(l => l !== held).map(l => [l, (touch.get(l) / px.length) * (0.15 + alike(l)) * (body.includes(l) ? 1 : 0.4)]).sort((a, b) => b[1] - a[1])[0];
+    const to = (near ? cloth : [...touch.keys()]).filter(l => l !== L.held && l !== L.held_front).map(l => [l, (touch.get(l) / px.length) * (0.15 + alike(l)) * (body.includes(l) ? 1 : 0.4)]).sort((a, b) => b[1] - a[1])[0];
     for (const i of px) lab[i] = to ? to[0] : L.head;
     changed = true;
   }
@@ -563,9 +606,11 @@ function jointsOf(M, J) {
     out.hip_front = out.hip_back = null; out.knee_front = ankle(shoes[0] || shoes[1]); out.knee_back = ankle(shoes[1] || shoes[0]);
   }
   if (M.trousers) for (const s of ["front", "back"]) if (out[`hip_${s}`]) out[`hip_${s}`].y = pt(0, M.trousers.line).y;   // trousers: the thigh turns where it is cut from the hips
+  if (box("held_front")) out.held_front = { ...out.hand_front };
+  if (box("mantle")) out.mantle = pt((J.neck.x + J.shoulder_front.x) / 2, (J.neck.y + J.shoulder_front.y) / 2);
   if (box("cape")) out.cape = pt((J.neck.x + J.shoulder_front.x) / 2, J.neck.y + 0.06 * (M.ground - J.neck.y));
   if (held) {
-    const d = s => Math.min(...held.px.map(i => Math.hypot(i % w + 0.5 - J[`hand_${s}`].x, ((i / w) | 0) + 0.5 - J[`hand_${s}`].y))), side = d("front") + 0.04 * H < d("back") ? "front" : "back", h = out[`hand_${side}`];
+    const d = s => Math.min(...held.px.map(i => Math.hypot(i % w + 0.5 - J[`hand_${s}`].x, ((i / w) | 0) + 0.5 - J[`hand_${s}`].y))), side = M.near || d("front") + 0.04 * H < d("back") ? "front" : "back", h = out[`hand_${side}`];
     M.held = { side, px: held.px }; out.held = { ...h };
   }
   return out;
@@ -733,7 +778,7 @@ function bodyWith(M, joints) {
     const a = ids.map(id => J[id]).filter(Boolean), b = ids.map(id => M.J[id]).filter(Boolean);
     if (!a.length) gone(parts, () => 0); else if (b.length) { const now = foot(a), was = foot(b); gone(parts, i => near(i, now) / near(i, was)); }
   }
-  for (const id of ["cape", "held"]) if (!J[id] && M.J[id] && M.blade?.id !== id) gone([id], () => 0);
+  for (const id of ["cape", "held", "held_front", "mantle"]) if (!J[id] && M.J[id] && M.blade?.id !== id) gone([id], () => 0);
   const of = grouped(P, q);
   // the line between head and body, between body and skirt goes up or down with its joint
   for (const [id, up, low] of [["neck", 0, 1], ["waist", 1, 3]]) if (J[id] && M.J[id] && moved(id)) {
@@ -742,7 +787,8 @@ function bodyWith(M, joints) {
   }
   const out = labelled({ ...M, q, of }, J);
   if (M.hair && J.cape && J.neck) letHairDown(P, out, J);
-  onlyInHand(P, out, J);
+  hairBack(P, out);
+  onlyInHand(P, out, J); oneThing(out);
   if (!M.robe) threeParts(P, out, J);
   return out;
 }
@@ -761,18 +807,20 @@ export function checkCut(frame, labels, joints) {
   if (real.k > 1) return checkCut(real.frame, shrunk(frame, labels, real.k, real.frame), joints && times(joints, v => v / real.k)).map(u => ({ ...u, px: blownUp(frame, u.px, real.k, real.frame) }));
   const M = bodyOf(frame), out = [];
   if (!M || !M.P.hasLines) return out;
-  const { P, q } = M, { w, H, n } = P, NAME = ["头", "躯干", "披风", "裙摆", "手里的东西", "近侧胳膊", "远侧胳膊", "近侧腿", "远侧腿"], groupOf = new Int8Array(SLICE_PARTS.length + 1);
+  const { P, q } = M, { w, H, n } = P, NAME = ["头", "躯干", "披风", "裙摆", "手里的东西", "近侧胳膊", "远侧胳膊", "近侧腿", "远侧腿", "近侧手里的东西", "披风前片"], groupOf = new Int8Array(SLICE_PARTS.length + 1);
   GROUPS.forEach((ids, g) => ids.forEach(c => { groupOf[c + 1] = g; }));
-  groupOf[L.foot_front] = 7; groupOf[L.foot_back] = 8; groupOf[L.held_front] = 4;
-  const like = (i, g) => GROUPS[g].reduce((s, c) => s + q[i * N + c], 0), mark = new Int32Array(n).fill(-1);
+  groupOf[L.foot_front] = 7; groupOf[L.foot_back] = 8;
+  // (one thing alone is `held`, whichever hand it is in)
+  const like = (i, g) => GROUPS[g].reduce((s, c) => s + q[i * N + c], 0) + (alone && g === 4 ? q[i * N + L.held_front - 1] : 0), alone = !labels.includes(L.held_front), mark = new Int32Array(n).fill(-1);
   let open = 0;
   for (let i = 0; i < n; i++) {
     // (the net looked at the figure without the blade: it can't say anything about the blade, nor about what was put right beside it)
-    if (!labels[i] || P.dark[i] || (M.blade?.ruled[i] && groupOf[labels[i]] === groupOf[M.lab[i]])) continue;
+    if (!labels[i] || P.dark[i] || ((M.blade?.ruled[i] || M.blade?.on[i]) && groupOf[labels[i]] === groupOf[M.lab[i]])) continue;
     const mine = groupOf[labels[i]], v = like(i, mine);
     let b = -1, bv = 0;
-    for (let g = 0; g < GROUPS.length; g++) if (g !== mine) { const k = like(i, g); if (k > bv) { bv = k; b = g; } }
-    if (v < 0.2 && bv > 0.55) mark[i] = mine * 16 + b; else if (v < 0.5 && b >= 0) { mark[i] = 1000 + mine * 16 + b; open++; }
+    for (let g = 0; g < GROUPS.length; g++) if (g !== mine && !(alone && g === 9)) { const k = like(i, g); if (k > bv) { bv = k; b = g; } }
+    if (v < 0.2 && bv > 0.55) mark[i] = mine * 16 + b; else if (v < 0.5 && b >= 0 && mine !== 4 && mine !== 9) {   // (what is in a hand has been looked at already, onlyInHand)
+      mark[i] = 1000 + mine * 16 + b; open++; }
   }
   // (pieces of one thing hang together across its inner lines)
   const ink = mark.slice();
@@ -949,6 +997,16 @@ export function rigFromLabels(frame, labels, joints) {
     if (on.size >= 0.55 * l && (id === "arm_back_upper" || (ink < 0.25 * all && [...on].filter(t => t <= 0.4 * l).length >= Math.max(3, 0.2 * l)))) across[id] = [(b.y - a.y) / l, (a.x - b.x) / l];
   }
 
+  // the near arm goes on under the cloth that lies over it. Nothing of the upper arm can be seen: the sleeve is what one sees next to the elbow, else it is like the body
+  const under = masks.mantle && joint.arm_front_upper === undefined && J.shoulder_front ? { x: +J.shoulder_front.x, y: +J.shoulder_front.y } : joint.arm_front_upper;
+  let sleeve = null;
+  if (masks.mantle && !masks.arm_front_upper && masks.arm_front_lower && under && joint.arm_front_lower) {
+    const a = (joint.arm_front_upper = under), e = joint.arm_front_lower, r = clamp(rad.arm_front_lower || 0.05 * H, 0.035 * H, 0.06 * H), h0 = J.hand_front || endOf("arm_front_lower"), l = Math.hypot(h0.x - e.x, h0.y - e.y) || 1, src = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (masks.arm_front_lower[i] && !P.dark[i] && ((i % w + 0.5 - e.x) * (h0.x - e.x) + (((i / w) | 0) + 0.5 - e.y) * (h0.y - e.y)) / l < 0.5 * l) src[i] = 1;
+    const c = src.filter(v => v).length > 3 ? mainColor(P, src) : masks.torso && mainColor(P, masks.torso);
+    sleeve = { a, e, r, c: c || P.line };
+  }
+
   const dark = darker(P, 0.72), pics = {};
   const picture = (m, id, like = null) => {
     const z = zOf(id), add = new Uint8Array(n), f = shape[id];
@@ -967,6 +1025,11 @@ export function rigFromLabels(frame, labels, joints) {
     return turnedCopy(P, /^arm_/.test(f) ? bareArm(P, pics[f], joint[f], endOf(f), thick) : pics[f], { from: joint[f], to: joint[id], angle: masks[id] && !/^foot_/.test(id) ? Math.round(dir(id) - dir(f)) : 0, shade: dark, may: i => lab[i] && zs[lab[i]] > zOf(id) });
   };
   for (const p of SLICE_PARTS) if (masks[p.id] && !NEAR_OF[p.id] && !(feet && /^(leg|foot)_/.test(p.id))) pics[p.id] = picture(masks[p.id], p.id);
+  if (sleeve) {
+    const on = i => lab[i] && zs[lab[i]] > Z.arm_front_upper && segDist(i % w + 0.5, ((i / w) | 0) + 0.5, sleeve.a, sleeve.e) <= sleeve.r, pic = new Uint32Array(n);
+    for (let i = 0; i < n; i++) if (on(i)) pic[i] = beside(P, i).length === 4 && beside(P, i).every(on) ? sleeve.c : P.line;
+    if (pic.some(v => v)) pics.arm_front_upper = pic;
+  }
   if (pics.skirt) for (const i in own) if (pics.skirt[i]) pics.skirt[i] = own[i];
   if (pics.torso) for (let i = 0; i < n; i++) if (pics.torso[i] && !masks.torso[i] && hipLine(i % w + 0.5, ((i / w) | 0) + 0.5)) pics.torso[i] = P.line;
   if (pics.torso && masks.head) collar(P, pics.torso, masks, Math.max(2, Math.round(0.04 * H)));

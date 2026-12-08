@@ -2027,10 +2027,32 @@ export const ANIMATION_TEMPLATES = { walk, idle, swing, death };
  */
 export const TEMPLATE_VERSION = 6;
 
+/**
+ * The side of a cape that lies over the near shoulder (`mantle`): the action is made for the figure without it, then it comes along. It hangs from the shoulder and
+ * goes with the body, a frame late and by a few degrees only (a stiff sheet that turns further leaves the shoulder), lifted a little when the arm under it goes up.
+ * Lying it lies on him and never goes into the ground. make(rig without it) → { frames, loop, … }
+ */
+export function withMantle(rig, make) {
+  if (!rig || rig.body || !rig.parts?.some(p => p.id === "mantle" && p.parent)) return make(rig);
+  const bare = { ...rig, parts: rig.parts.filter(p => p.id !== "mantle") }, out = make(bare);
+  if (!out?.frames) return out;
+  const fk = out.frames.map(p => p && forwardKinematics(bare, p)), n = fk.length, arm = rig.parts.some(p => p.id === "arm_front_upper") ? "arm_front_upper" : null, clampTo = (v, a) => Math.max(-a, Math.min(a, v));
+  const at = i => fk[out.loop ? (i + n) % n : Math.max(0, i)] || fk[i], step = (num(rig.height) || 54) < 90 ? 5 : 3;
+  const frames = out.frames.map((p, i) => {
+    if (!p) return p;
+    const now = fk[i].torso, was = at(i - 1).torso, lean = wrapDeg(now.angle), up = arm ? Math.max(0, Math.abs(wrapDeg(fk[i][arm].angle - now.angle)) - 40) : 0, lies = Math.abs(lean) > 50;
+    // (backwards = the hem swings back: + turns it that way)
+    const t = lies ? 0 : clampTo(-0.35 * lean + 120 * (now.x - was.x) / (num(rig.height) || 54) + 0.08 * up, 12), r = Math.round(t / step) * step;
+    const q = r ? { ...p, rot: { ...p.rot, mantle: r } } : p;
+    return offGround(rig, q, ["mantle"]);
+  });
+  return { ...out, frames };
+}
+
 /** an animation template by id ("walk" / "idle" / "swing" / "death"), or null. opts: { weapon } */
 export function animationFor(rig, id, opts = {}) {
   const t = ANIMATION_TEMPLATES[id];
-  return t ? t(rig, opts) : null;
+  return t ? withMantle(rig, r => t(r, opts)) : null;
 }
 
 /**

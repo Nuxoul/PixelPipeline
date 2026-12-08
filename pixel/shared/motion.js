@@ -10,7 +10,7 @@
  *   motionUnits(rig)                → { L, A, height, robe, parts, …}: the lengths the script counts in, in pixels
  */
 import { normAngle } from "./hands.js";
-import { forwardKinematics, partToWorld, poseFromWorld, restInfo, posePlacements, groundPose, cleanWeaponDir, isRobe, withFeet, poseTools, templateTools, motionTools } from "./rig.js";
+import { forwardKinematics, partToWorld, poseFromWorld, restInfo, posePlacements, groundPose, cleanWeaponDir, isRobe, withFeet, withMantle, poseTools, templateTools, motionTools } from "./rig.js";
 
 const { turnThing } = templateTools, { chain, pivotOf, turn: turned, wrapDeg, num, DEG, pxOf, shifts, offGround, notUnder, soleOf, ankleOf, putPart } = poseTools;
 const { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdOf, LOW, heldOf, heldAll, carryHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection } = motionTools;
@@ -667,7 +667,8 @@ function facedFrames(rig, m, opts) {
   return { ...rest, frames };
 }
 
-export function motionFrames(rig, motion, opts = {}) {
+export function motionFrames(rig, motion, opts = {}) { return withMantle(rig, r => framesOf(r, motion, opts)); }
+function framesOf(rig, motion, opts) {
   const m = motion && cleaned.has(motion) ? motion : cleanMotion(motion, rig?.body || "human").motion;
   if (!m) return { id: "motion", fps: 8, loop: false, frames: [{ x: 0, y: 0, rot: {} }], hit: [], info: { d: 0, plan: [] } };
   let out;

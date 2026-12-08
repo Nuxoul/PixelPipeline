@@ -65,7 +65,7 @@
 ## 从站立图切开（slice.js）
 
 站立图（`char/dir_right.png` 裁到内容）的每个像素正好属于一个部件，所以站着的姿势 = 站立图，一个像素都不差。不用 AI。
-- `labels`：一个像素一个数，0 = 空，i + 1 = `SLICE_PARTS[i]`（parts.js 的 11 个部件 + `skirt` + `held`；编号存在文件里，新部件只能加在最后）。
+- `labels`：一个像素一个数，0 = 空，i + 1 = `SLICE_PARTS[i]`（parts.js 的 11 个部件 + `skirt` `held` `foot_back` `foot_front` `held_front` `mantle`；编号存在文件里，新部件只能加在最后）。
   `joints`：`neck waist shoulder_front elbow_front hand_front shoulder_back elbow_back hand_back hip_front knee_front hip_back knee_back cape held`，
   每个 `{ x, y }`（裁过的站立图里的坐标，像素中心是 .5）或 null（没有这个）。部件就绕着给的点转，`hand_front` = 握点。
 - 自动划分（`guessJoints` / `guessLabels`，第 3 版）：
@@ -76,6 +76,9 @@
   3. 上下臂、大小腿在关节那里垂直切开，附近有描边就沿着描边（`bendOf`）。描边归前面的部件。
   4. 关节点挪到切开的地方；手 = 前臂离肘远的一头。看不见的远侧腿和近侧的重合，看不见的远侧胳膊藏在身体后面。
 - 手里的东西（杖、剑、矛、弓、盾、灯……）归 `held`，`joints.held` = 握的地方 = 近的那只手；被手指挡住的一段补上。
+- 披风前片 `mantle`：披风 / 羽织搭在近侧肩膀和胳膊上的那一片，挂在躯干上，画在近侧胳膊上面；胳膊从下面伸出来，被它盖住的那段补上（上臂一点看不见也补）。
+  披风的里子、远侧那边、飘在后面的围巾还是 `cape`。动作（`withMantle`）：先按没有它的人做，再让它跟着身体，晚一帧、只转几度；倒地时躺在身上，不进地面。
+- 网络只认 15 个部件（没有脚）。对它来说 `held` 永远是远侧手里的、`held_front` 永远是近侧手里的；切完只有一样东西时都叫 `held`（`oneThing`）。
 - 长头发（`letHairDown`）：垂过肩膀、又没有披风的，肩膀以下归 `cape`（界面上叫「披风 / 长发」），跟披风一样摆；从帽檐下的描边或者头顶和肩膀中间分开。有披风的归头。
 - 长袍 / 拖地长裙：裙摆到地、没有大腿。腰以下整块归 `skirt`（关节 = 腰），`hip_* = null`，下摆下面露出来的鞋归小腿（`knee_*` = 下摆里面的脚踝，
   直接挂在躯干上；只看见一只就前后各一只；一只都看不见就没有脚）。胡子归头，远侧垂下来的大袖子归远侧前臂。

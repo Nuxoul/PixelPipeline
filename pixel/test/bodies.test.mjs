@@ -22,7 +22,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), human = KINDS[0]
 // ── the list ──
 check(human.id === "human" && new Set(KINDS.map(k => k.id)).size === KINDS.length && KINDS.every(k => isKind(k.id) && kindOf({ body: k.id }) === k), `${KINDS.length} 种体型：${KINDS.map(k => k.name).join("、")}，人在第一个`);
 check([undefined, null, {}, { body: null }, { body: "robot" }, { body: "toString" }].every(r => kindOf(r) === human && bodyTypeOf(r) === "human") && !isKind("toString") && !isKind(undefined), "没写、不认识的体型都当人");
-check(same(human.parts, S.SLICE_PARTS) && same(human.joints.map(({ id, name, part }) => ({ id, name, part })), S.SLICE_JOINTS) && same(HUMAN.parts, S.SLICE_PARTS.slice(0, 13).map(p => p.id)) && S.SLICE_PARTS.slice(13).map(p => p.id).join() === "foot_back,foot_front,held_front", "人的部件和关节还是原来那张表，后面加了两只脚（小模型不认脚）");
+check(same(human.parts, S.SLICE_PARTS) && same(human.joints.map(({ id, name, part }) => ({ id, name, part })), S.SLICE_JOINTS) && same(HUMAN.parts, S.SLICE_PARTS.map(p => p.id).filter(id => !/^foot_/.test(id))) && S.SLICE_PARTS.slice(13).map(p => p.id).join() === "foot_back,foot_front,held_front,mantle", "人的部件和关节还是原来那张表，后面加了两只脚、近侧手里的第二样、披风前片（小模型不认脚）");
 
 // ── the human, seen through its module: the same as without it ──
 await human.ready();
@@ -31,7 +31,8 @@ const { cuts } = await checkKind(check, human, people, { strict: false });
 check(cuts.every(c => { const J = S.guessJoints(c.f), l = S.guessLabels(c.f, J); return same(J, c.J) && same([...l], [...c.lab]) && same(S.rigFromLabels(c.f, l, J).rig, c.rig) && !("body" in c.rig); }), "人：经过体型模块切，和直接切一样，骨骼里不写体型");
 check(cuts.every(c => ["walk", "idle", "swing", "death"].every(id => same(animationFor(c.rig, id, { weapon: { aim: -45, reach: 20 } }), R.animationFor(c.rig, id, { weapon: { aim: -45, reach: 20 } })))), "人：动作也一样");
 {
-  const c = cuts[1], v = human.label.arm_front_lower, had = c.lab, now = had.slice(), hand = c.J.hand_front;
+  // (#47: its hand is at the very end of the forearm, whichever weights are installed)
+  const c = cuts[3], v = human.label.arm_front_lower, had = c.lab, now = had.slice(), hand = c.J.hand_front;
   // the last pixels of the forearm go to the body: the hand moves up the arm
   if (hand) [...had].map((l, i) => [l, i]).filter(([l]) => l === v).sort(([, a], [, b]) => b - a).slice(0, 9).forEach(([, i]) => { now[i] = human.label.torso; });
   const theirs = human.follow(c.f, had, now, c.J, () => true), his = human.follow(c.f, had, now, { ...c.J, hand_front: { x: 1, y: 1 } }, () => false);

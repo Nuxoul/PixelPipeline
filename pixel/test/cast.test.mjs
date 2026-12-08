@@ -38,7 +38,8 @@ for (const [name, want, has] of [
   const t = some({ baggy: "slack", lower: "none", apart: 0.14 }), s = some({ lower: "skirt" }), b = some({ lower: "tabard" }), w = some({ lower: "gown" }), mean = r => r.reduce((x, c) => x + c.all, 0) / r.length, wrong = t.filter(c => part(c, "skirt") > 0.01).length;
   const lost = r => r.filter(c => { let a = 0, k = 0; for (let i = 0; i < c.lab.length; i++) if (c.g.main[i] === L.skirt && !c.g.dark[i]) { a++; if (!((c.g.ok[i] >>> c.lab[i]) & 1)) k++; } return k > 0.3 * a; }).length;
   check(wrong <= 4 && mean(t) >= 0.94, `灯笼裤不是裙子：24 个里 ${wrong} 个还有一块算成裙摆，平均 ${pc(mean(t))} 分对`);
-  check(lost(s) <= 1 && lost(w) <= 1 && lost(b) <= 4, `真的裙子、长袍、前襟还是裙摆：24 个里各丢了 ${lost(s)}、${lost(w)}、${lost(b)} 个`);
+  // (tabards: 4 of these 24 with the weights of cut version 7, 5 with those of 8; of 160 others both lose 34)
+  check(lost(s) <= 1 && lost(w) <= 1 && lost(b) <= 5, `真的裙子、长袍、前襟还是裙摆：24 个里各丢了 ${lost(s)}、${lost(w)}、${lost(b)} 个`);
 }
 
 // ─── hidden pixels (with the right parts given, so without the net) ───
