@@ -1,6 +1,8 @@
 /**
  * Pictures for other AIs (mcp-make.mjs, mcp-rest.mjs): out of the image service, out of a file, out of rows of letters, and what they look like.
- *   readPicture(buf)                 PNG or JPEG → { rgba, w, h }
+ *   readPicture(buf)                 PNG or JPEG → { rgba, w, h }.  WebP goes through readable() first
+ *   readable(buf)                    → Promise<Buffer>: a WebP as PNG (webp.mjs), anything else as it is
+ *   readableRaw(ctx, file)           a raw picture that is WebP → the name of its PNG (made once); anything else as it is
  *   drawImages(ctx, { prompt, n (1 to 4), size, refImages: [data URL], service, model, transparent, meta }, signal)
  *                                    the user's image service: COSTS HIM MONEY → { images: [{ file, w, h, png }], service, model, asked, got, errors, note }
  *   keepPicture(ctx, buf, meta)      a picture from somewhere else, like one of the service's → { file, w, h, png }
@@ -14,11 +16,27 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { decodeJpeg } from "./jpeg.mjs";
+import { webpToPng } from "./webp.mjs";
 import { generateImages } from "./ai.mjs";
 
 const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
 const dirOf = ctx => { const d = path.join(ctx.DATA_DIR, "mcp", "pictures"); fs.mkdirSync(d, { recursive: true }); return d; };
 const ID = /^[rc]\d{8}_[0-9a-f]{8}(\.(png|jpg|webp|gif))?$/, MAX_SIDE = 8192, KEEP = 400;
+
+export const readable = async buf => (Buffer.isBuffer(buf) && sniffImage(buf)?.ext === "webp" ? webpToPng(buf) : buf);
+/** the original stays; its PNG stands beside it, and what is known about the picture goes along */
+export async function readableRaw(ctx, file) {
+  const s = String(file || "").trim(), full = ctx.store.rawPath(s);
+  if (!full || !fs.existsSync(full) || sniffImage(fs.readFileSync(full))?.ext !== "webp") return file;
+  const at = path.join(dirOf(ctx), `${s}.json`);
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(at, "utf8")); } catch { /* made on the page */ }
+  if (meta.png && fs.existsSync(path.join(ctx.store.paths.raw, meta.png))) return meta.png;
+  const { at: _, ...known } = meta, png = ctx.store.saveRaw(await webpToPng(fs.readFileSync(full)), "png");
+  note(ctx, png, { ...known, original: s });
+  note(ctx, s, { ...known, png });
+  return png;
+}
 
 export function readPicture(buf) {
   const t = sniffImage(buf)?.ext;
@@ -110,6 +128,7 @@ export async function drawImages(ctx, { prompt, n = 1, size = "1024x1024", refIm
   const r = await generateImages({ service: pick.service, model: pick.model, prompt, n: asked, size, refImages: refImages.slice(0, 8), extra: transparent && pick.service.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {}, signal });
   const source = { serviceId: pick.service.id, serviceName: pick.service.name, model: pick.model, ...(meta.source || {}) }, errors = [...(r.errors || [])];
   // (paid for: whatever came is kept, also what can't be read here)
-  const images = r.images.map(im => { const file = ctx.store.saveRaw(im.buf, im.ext); note(ctx, file, { ...meta, finalPrompt: prompt, source }); try { const p = readPicture(im.buf); return { file, w: p.w, h: p.h, png: small(p) }; } catch (err) { errors.push(`${file}：${err.message}`); return { file, unreadable: true }; } });
+  const files = r.images.map(im => { const file = ctx.store.saveRaw(im.buf, im.ext); note(ctx, file, { ...meta, finalPrompt: prompt, source }); return file; }), images = [];
+  for (const original of files) { try { const file = await readableRaw(ctx, original), p = readPicture(fs.readFileSync(path.join(ctx.store.paths.raw, file))); images.push({ file, w: p.w, h: p.h, png: small(p) }); } catch (err) { errors.push(`${original}：${err.message}`); images.push({ file: original, unreadable: true }); } }
   return { images, service: pick.service.name, model: pick.model, asked, got: images.length, errors, note: r.note || "" };
 }

@@ -125,12 +125,16 @@ export async function generateImages({ service, model, prompt, n = 1, size = "",
   const merged = { ...(service.extra || {}), ...(extra || {}) };
 
   if ((service.format || "openai-images") === "openai-images") {
+    // PNG wherever the service can do it: some send WebP when nothing is said. Asked for by us, not by him: when it refuses, for whatever reason, it is asked without
+    const ours = !("output_format" in merged);
+    if (ours) merged.output_format = "png";
     try {
       return await imagesApi(merged);
     } catch (err) {
       // some services refuse gpt-image's extra fields (background / output_format): try once without them
       const optional = ["background", "output_format"].filter(k => k in merged);
-      if (optional.length && err.status === 400 && /background|output_format|unknown|unrecognized|unsupported|not support|invalid/i.test(err.message)) {
+      if (ours && !("background" in merged) && [400, 415, 422].includes(err.status) && !/policy|safety|moderation|billing|quota/i.test(err.message)) { const { output_format: _, ...rest } = merged; return imagesApi(rest); }
+      if (optional.length && [400, 422].includes(err.status) && /background|output_format|unknown|unrecognized|unsupported|not support|invalid/i.test(err.message)) {
         const rest = { ...merged };
         for (const k of optional) delete rest[k];
         const r = await imagesApi(rest);

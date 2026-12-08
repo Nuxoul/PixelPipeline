@@ -48,6 +48,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { generateImages } from "./ai.mjs";
+import { readPicture, readableRaw } from "./pictures.mjs";
 import * as R from "../shared/rig.js";
 import * as P from "../shared/parts.js";
 import { kindOf, isKind, guessKind } from "../shared/bodies.js";
@@ -378,11 +379,10 @@ function cutSheet(store, dir, rawName) {
   const rp = store.rawPath(rawName);
   if (!rp || !fs.existsSync(rp)) throw fail(400, `找不到 AI 原图 ${rawName}`);
   const buf = fs.readFileSync(rp);
-  if (sniffImage(buf)?.ext !== "png") throw fail(400, "AI 原图不是 PNG，切不了");
   const stand = loadStand(dir);
   if (!stand) throw fail(400, NO_STAND);
   let raw;
-  try { raw = decodePng(buf); } catch { throw fail(400, "AI 原图坏了，读不出来"); }
+  try { raw = readPicture(buf); } catch (err) { throw fail(400, `AI 原图读不出来：${err.message}`); }
   const res = P.rigFromSheet(raw.rgba, raw.w, raw.h, { refFrame: stand, palette: C.paletteOf(stand.rgba) });
   const cut = res.cut || {};
   const pct = v => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
@@ -809,6 +809,7 @@ export async function handleRigApi(req, res, url, ctx) {
       raw = store.saveRaw(png.buf, "png");
     }
     if (!raw) throw fail(400, "没有 AI 部件图可切（先生成一张）");
+    raw = await readableRaw(ctx, raw);
     const r = recut(ctx, id, dir, raw);
     if (r.status === 200 && !r.body.rejected) saved();
     sendJson(res, r.status, r.body);
@@ -835,7 +836,8 @@ export async function handleRigApi(req, res, url, ctx) {
     });
     const img = r.images?.[0];
     if (!img) throw fail(502, `AI 没给图${r.errors?.length ? "：" + r.errors.join("；") : ""}`);
-    const raw = store.saveRaw(img.buf, img.ext);
+    // (a WebP: its PNG is cut, the original stays)
+    const raw = await readableRaw(ctx, store.saveRaw(img.buf, img.ext));
     // (the picture is paid for: when somebody else was faster it can still be cut, with recut and its name)
     try { sameAsSeen(id, dir, b.base); } catch (err) { err.more = { ...err.more, raw }; throw err; }
     const out = recut(ctx, id, dir, raw);

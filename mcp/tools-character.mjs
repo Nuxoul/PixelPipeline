@@ -14,12 +14,11 @@ const list = a => a.map(x => `${x.id} (${x.name})`).join(", "), notes = r => (r.
 function file(p) {
   const full = String(p).replace(/^file:\/\/\/?(?=[A-Za-z]:|\/)/, m => (m.endsWith("///") && process.platform !== "win32" ? "/" : "")).trim();
   if (!path.isAbsolute(full) || /^[\\/]{2}/.test(full)) throw no("Give the full path of a file on this computer, like D:\\pictures\\hero.png.");
-  if (!/\.(png|jpe?g|webp)$/i.test(full)) throw no("Only picture files can be read: .png or .jpg.");
+  if (!/\.(png|jpe?g|webp)$/i.test(full)) throw no("Only picture files can be read: .png, .jpg or .webp.");
   let buf;
   try { const st = fs.statSync(full); if (!st.isFile()) throw no("That isn't a file."); if (st.size > 40 * 1024 * 1024) throw no("The file is bigger than 40 MB."); buf = fs.readFileSync(full); } catch (err) { throw err.expected ? err : no(`This file can't be read: ${full} (${err.code || err.message})`); }
   const type = buf.length > 12 && buf.readUInt32BE(0) === 0x89504e47 ? "png" : buf[0] === 0xff && buf[1] === 0xd8 ? "jpeg" : buf.toString("latin1", 8, 12) === "WEBP" ? "webp" : null;
   if (!type) throw no("The file is called a picture but isn't one.");
-  if (type === "webp") throw no("This is a WebP picture. Only PNG and JPEG can be read here: convert it to PNG first.");
   return `data:image/${type};base64,${buf.toString("base64")}`;
 }
 /** base64 with or without "data:…", or a path */
@@ -88,8 +87,8 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     }
   },
   {
-    name: "import_image", description: "Brings in a picture you drew yourself or the user has, free: PNG or JPEG file, base64, or pixel art in letters. Up to 160 pixels it is taken as real pixels, bigger ones are cleaned. 自己画的图、现成的图。",
-    inputSchema: obj({ image: str("full path of a .png or .jpg on this computer, or base64"), pixels: { type: "object", description: '{ "colors": { "k": "#1a1c2c" }, "rows": ["..kk..", …] }, "." = transparent' }, subject: WORD, kind: str("default character"), style: WORD }),
+    name: "import_image", description: "Brings in a picture you drew yourself or the user has, free: PNG, JPEG or WebP file, base64, or pixel art in letters. Up to 160 pixels it is taken as real pixels, bigger ones are cleaned. 自己画的图、现成的图。",
+    inputSchema: obj({ image: str("full path of a picture file on this computer, or base64"), pixels: { type: "object", description: '{ "colors": { "k": "#1a1c2c" }, "rows": ["..kk..", …] }, "." = transparent' }, subject: WORD, kind: str("default character"), style: WORD }),
     async run(s, a, signal) {
       if (!a.image === !a.pixels) throw no('import_image: give either "image" (file path or base64) or "pixels" (drawn in letters).');
       const r = await s.pixel("/api/mcp/import", { body: { ...(a.pixels ? { pixels: parsed(a.pixels) } : { png: given(a.image) }), subject: a.subject, kind: a.kind, style: a.style }, signal });

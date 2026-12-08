@@ -16,9 +16,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fail, one, find, actionOf, readJson, undoable, picture as motionPicture, GET as BASIC } from "./mcp-routes.mjs";
-import { readPicture, drawImages, keepPicture, keepClean, picture, pickService, dataUrl, shrink, enlarge } from "./pictures.mjs";
+import { readPicture, readable, readableRaw, drawImages, keepPicture, keepClean, picture, pickService, dataUrl, shrink, enlarge } from "./pictures.mjs";
 import { pixelView, sheetOf } from "./mcp-draw.mjs";
-import { dataUrlToBuffer, encodePng, decodePng } from "./png.mjs";
+import { dataUrlToBuffer, encodePng, decodePng, sniffImage } from "./png.mjs";
 import { cutState, cutStand, orderParts, partsOrder, cutParts, figureOf, posesFor, editedByHand, changeAction, cleanPose, revOf } from "./rig-routes.mjs";
 import { noteChange } from "./changes.mjs";
 import { isCharacterKind, formFor, genPrompt, cleanupFor } from "../shared/gen-prompt.js";
@@ -296,7 +296,7 @@ export const GET = {
       kinds: kindsOf(p).map(k => ({ id: k.id, name: one(k.name), size: k.size, character: isCharacterKind(p, k.id) })), views: p.views.map(v => ({ id: v.id, name: one(v.name) })), backgrounds: p.backgrounds.map(v => ({ id: v.id, name: one(v.name) })), image_sizes: p.imageSizes.filter(Boolean),
       styles: ctx.loadStyles().map(s => ({ id: s.id, name: one(s.name), mine: s.scope === "mine", colors: s.palette.length, pictures: s.refs.length })), palettes: BUILTIN_PALETTES.map(q => ({ id: q.id, name: q.name })), services, usual,
       bodies: KINDS.map(k => ({ id: k.id, name: k.name, about: k.about })),
-      pictures: fs.readdirSync(raw).filter(f => /^r\d{8}_[0-9a-f]{8}\.(png|jpg)$/.test(f)).map(f => [f, fs.statSync(path.join(raw, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([f, t]) => { let m = {}; try { m = JSON.parse(fs.readFileSync(path.join(ctx.DATA_DIR, "mcp", "pictures", `${f}.json`), "utf8")); } catch { /* from the page */ } return { picture: f, at: new Date(t).toISOString(), subject: one(m.subject || "") }; })
+      pictures: fs.readdirSync(raw).filter(f => /^r\d{8}_[0-9a-f]{8}\.(png|jpg|webp)$/.test(f)).map(f => [f, fs.statSync(path.join(raw, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([f, t]) => { let m = {}; try { m = JSON.parse(fs.readFileSync(path.join(ctx.DATA_DIR, "mcp", "pictures", `${f}.json`), "utf8")); } catch { /* from the page */ } if (m.png) return null; return { picture: f, at: new Date(t).toISOString(), subject: one(m.subject || "") }; }).filter(Boolean).slice(0, 10)
     };
   },
   async cut(ctx, q) {
@@ -306,7 +306,7 @@ export const GET = {
   }
 };
 
-export const POST = {
+const OWN = {
   async generate(ctx, b) {
     if (!String(b.subject || "").trim() && !String(b.prompt || "").trim()) throw fail(400, "要说画什么（subject）");
     const o = order(ctx, b), n = b.count === undefined ? 1 : b.count, refs = Array.isArray(b.references) ? b.references : [];
@@ -475,3 +475,23 @@ export const POST = {
     return { id: a.id, name: a.name, rev: out.r.rev, undo: n, text, body: kind.id, body_name: kind.name, guessed: now.rig || body ? null : { sure: now.guess.sure, why: now.guess.why }, ...cutView(out.r), warnings: out.r.report.warnings || [], problems: out.r.problems.map(u => placeOf(out.r, u)), actions: (all?.actions || []).map(x => ({ id: x.id, name: x.name, motion_name: x.motion_name })), ...(move2 ? { walk: move2.png } : {}) };
   }
 };
+
+// ─── WebP ──────────────────────────────────────────────────────────────────────
+
+/** one picture in what was sent (a name, or a data URL): a WebP becomes a PNG before anybody looks at it */
+async function png(ctx, v) {
+  if (typeof v !== "string") return v;
+  if (/^r\d{8}_[0-9a-f]{8}\.webp$/.test(v.trim())) return readableRaw(ctx, v.trim());
+  const buf = v.startsWith("data:") ? dataUrlToBuffer(v) : null;
+  if (!buf || sniffImage(buf)?.ext !== "webp") return v;
+  // (can't be converted: kept, so that nothing is lost)
+  try { return `data:image/png;base64,${(await readable(buf)).toString("base64")}`; } catch (err) { const file = ctx.store.saveRaw(buf, "webp"); throw fail(err.status || 422, `${err.message}。原图存下来了：${file}`, { picture: file }); }
+}
+const withPng = run => async (ctx, b, ...more) => {
+  const c = { ...b };
+  for (const k of ["picture", "png"]) if (c[k] !== undefined) c[k] = await png(ctx, c[k]);
+  if (Array.isArray(c.references)) { c.references = c.references.slice(); for (let i = 0; i < c.references.length; i++) c.references[i] = await png(ctx, c.references[i]); }
+  if (c.pictures && typeof c.pictures === "object") { c.pictures = { ...c.pictures }; for (const d of Object.keys(c.pictures)) c.pictures[d] = await png(ctx, c.pictures[d]); }
+  return run(ctx, c, ...more);
+};
+export const POST = Object.fromEntries(Object.entries(OWN).map(([k, run]) => [k, withPng(run)]));
