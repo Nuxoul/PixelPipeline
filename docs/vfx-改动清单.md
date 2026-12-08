@@ -12,7 +12,7 @@
 | `vfx-studio/sdk/cli/engine-export.mjs` | 命令行批量导出 |
 | `vfx-studio/pp-routes.mjs` | 服务端接口 `/api/pp/export/engine`、`/api/pp/open-folder`、`/api/pp/models`（取模型列表；表单没填密钥时，只在地址和已保存的是同一个网站时才用已保存的密钥） |
 | `vfx-studio/app/pp/engine-export-modal.js` | 「导出到引擎」窗口 |
-| `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话；站点只收 /responses 时出一个「换成 Responses 再测一次」按钮。靠 DOM id 挂上去 |
+| `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话（包括「这个站只让编程客户端用」→ 走本机 CLI）；站点只收 /responses 时出一个「换成 Responses 再测一次」按钮。靠 DOM id 挂上去 |
 | `vfx-studio/ai/pp-responses.mjs` | OpenAI 兼容通道的「接口类型 = Responses」：把 generator 拼好的 Chat Completions 请求改成 `POST /responses`（系统提示 → `instructions`，消息 → `input`，`max_tokens` → `max_output_tokens`，带 `store:false`），回来的 SSE / JSON 再改回 Chat Completions 的样子，所以上游的流式保活、思考接力、截断续写、400 参数自动调整原样能用；站点 400 时的几种自动调整（不收 max_output_tokens / reasoning / store / instructions） |
 | `vfx-studio/app/pp/pp.css` | 窗口样式 |
 | `vfx-studio/app/pp/rig-stage.js`、`rig-stage.css` | 从骨骼编辑器打开时，预览里站的是那个人物、放那个动作，特效的位置和时间就是关键帧上的；一条小栏可以换回普通小人。存了、改名、挪地方会告诉骨骼编辑器；切走窗口时没存完的马上存。见下面「和骨骼编辑器配合」 |

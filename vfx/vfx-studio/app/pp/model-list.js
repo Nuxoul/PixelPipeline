@@ -151,6 +151,8 @@ function enhanceProbe(root) {
     let msg = "";
     if (wantsResponses) {
       msg = "";
+    } else if (failed && /仅支持编程客户端|只支持编程客户端|第三方.*客户端.*不支持|only (available|supported|allowed).*(codex|claude code)/i.test(text)) {
+      msg = "这个站只让 Codex、Claude Code 这类编程客户端用，别的程序直接连会被拒绝，换密钥也没用。要用它：先在你的 Codex 里配好这个站，再到上面的「本机 CLI」选 Codex CLI。";
     } else if (failed && /not supported on the chat completions|not a chat model|unsupported.*(chat|endpoint)|does not support chat|不支持.*(对话|chat)/i.test(text)) {
       msg = "这个模型不能用来聊天，所以写不了特效代码（多半是出图 / 语音 / 向量模型）。点「获取模型列表」换一个文字聊天模型。";
     } else if (failed && /HTTP 401|unauthori|invalid.*key|无效.*(令牌|密钥|key)/i.test(text)) {
