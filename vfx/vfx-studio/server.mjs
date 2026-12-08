@@ -16,6 +16,7 @@ import { PIPELINE_MODES } from "./sdk/core/categories.js";
 import { handlePixelPipelineApi } from "./pp-routes.mjs"; // PixelPipeline
 import { studioRegistry } from "./ai/pp-sandbox/studio.mjs"; // PixelPipeline
 import { letIn } from "./pp-own-page.mjs"; // PixelPipeline
+import { writeNewFile, intoBin } from "./pp-files.mjs"; // PixelPipeline
 // PixelPipeline: restarting from the page (pixel/lib/restart.mjs, shared with the pixel workbench; without that folder this server runs as it always did)
 const ppLife = await import("../../pixel/lib/restart.mjs").then(m => m.createLife({ side: "vfx", root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..") }), () => null);
 import {
@@ -320,6 +321,8 @@ async function handleApi(req, res, urlObj) {
         ...(fileObj.meta || {}),
         updatedAt: new Date().toISOString()
       };
+      // PixelPipeline: ?new=1 = a new file; a name that is there already gets a number, nothing is written over
+      if (urlObj.searchParams.has("new")) return sendJson(res, 200, { ok: true, ...writeNewFile(PROJECTS_DIR, cleanRel, fileObj) });
       atomicWriteJson(full, fileObj);
       return sendJson(res, 200, { ok: true, path: cleanRel, updatedAt: fileObj.meta.updatedAt });
     }
@@ -359,8 +362,8 @@ async function handleApi(req, res, urlObj) {
       if (!fs.existsSync(full)) {
         return sendJson(res, 404, { ok: false, error: "Entry not found" });
       }
-      fs.rmSync(full, { recursive: true, force: true });
-      return sendJson(res, 200, { ok: true, deleted: cleanRel });
+      // PixelPipeline: into the bin instead of fs.rmSync, so that it can be taken back
+      return sendJson(res, 200, { ok: true, deleted: cleanRel, bin: intoBin(PROJECTS_DIR, cleanRel).id });
     }
 
     if (pathname === "/api/templates" && method === "GET") {

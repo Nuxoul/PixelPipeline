@@ -1,6 +1,7 @@
 /** 设置：AI 服务与预设 + 风格模板（双标签页） */
 import { h, api, toast, esc, getPresets } from "./util.js";
 import { renderStyleManager } from "./styles.js";
+import { done } from "./things.js";
 import { icon } from "./icons.js";
 
 const KIND_RULES = [
@@ -225,9 +226,11 @@ async function presetsCard() {
     for (const k of p.myKinds) body.append(h("div", { class: "preset-row row center" },
       h("span", { class: "grow" }, h("b", {}, k.name), " ", h("span", { class: "muted xs mono" }, `${k.size?.join("×")} · ${k.colors} 色`)),
       h("button", { class: "btn xs ghost danger", onclick: async () => {
-        p.myKinds = (await getPresets(true)).myKinds.filter(x => x.id !== k.id);   // (as it is now: an AI may have added one since)
-        Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } }));
-        draw();
+        // (as it is now: an AI may have added one since)
+        const save = async change => { p.myKinds = change((await getPresets(true)).myKinds); Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } })); draw(); };
+        let at = 0;
+        await save(l => { at = Math.max(0, l.findIndex(x => x.id === k.id)); return l.filter(x => x.id !== k.id); });
+        done(`删掉了预设「${k.name}」`, () => save(l => (l.some(x => x.id === k.id) ? l : l.toSpliced(at, 0, k))));
       } }, "删除")));
   };
   draw();

@@ -18,6 +18,7 @@
 | `vfx-studio/ai/pp-motion-guide.mjs` | 动作脚本怎么写（给 AI 看的话）：工作台自己的 AI（`pp-motion.mjs`）和 MCP 的 `motion_guide` 用同一份 |
 | `vfx-studio/ai/pp-effect-form.mjs` | 特效的短写法：`.vfx.json` ↔ 一层一层的列表，和它的说明书。给 MCP 用，只有数据，没有代码 |
 | `vfx-studio/app/pp/pp.css` | 窗口样式 |
+| `vfx-studio/app/pp/bin.js` | 新建、复制副本、导入不盖掉同名的（自动加编号）；删除进回收站，有「撤销」；文件树上面的「回收站」按钮。服务端在 `pp-files.mjs`，和 MCP 删的是同一个回收站 `projects/.mcp-trash` |
 | `vfx-studio/app/pp/rig-stage.js`、`rig-stage.css` | 从骨骼编辑器打开时，预览里站的是那个人物、放那个动作，特效的位置和时间就是关键帧上的；一条小栏可以换回普通小人。存了、改名、挪地方会告诉骨骼编辑器；切走窗口时没存完的马上存。见下面「和骨骼编辑器配合」 |
 | `vfx-studio/sdk/export/pp-clip.js` | 一个特效 → 一条横条图加锚点、命中帧、怎么飞（页面和服务端都能用） |
 | `vfx-studio/sdk/export/pp-effects.mjs` | 特效清单、指纹、横条图、声音、复制一份，给 `pp-routes.mjs` 用 |
@@ -30,6 +31,13 @@
 | `vfx-studio/ai/generator.mjs` | 1. 引入 `pp-responses.mjs`；2. `CONFIG_PATH` 可用环境变量 `VFX_AI_CONFIG` 换成别的文件（测试用，不碰真配置）；3. 配置多一个字段 `openaiApi`（`chat` 默认 / `responses`），老配置没有这个字段读出来是 `chat`；4. `singleOpenAiChatTurn` 里 `openaiApi === "responses"` 时换地址、换请求体、换回复读法（各一行）；400 时多一行 Responses 的参数调整；Chat 路径的报错里提到 /responses 时补一句「去接口类型选 Responses」；5. `testAiConnection` 显示的地址按接口类型；6. `invokeModel` 前面加了 `export`（`pp-motion.mjs` 用）；7. Windows 上停本机 CLI：等 `taskkill /T` 杀完整棵进程再杀外壳（原来同时杀，里面的 claude 找不到了，取消以后还在跑、还在用额度） |
 | `vfx-studio/app/ai-config-modal.js` | OpenAI 兼容页加「接口类型」下拉（Chat Completions / Responses，存进 `openaiApi`），上面的 `POST …· SSE` 和下面的说明跟着变；顶上按钮的悬停说明带上 Responses |
 | `vfx-studio/app/index.html` | 1. 引入 `pp/pp.css`；2. 右侧导出区加「导出到引擎」按钮 `#sp-btn-engine`；3. 引入 `pp/engine-export-modal.js`、`pp/model-list.js` |
+
+2026-12-08（不丢东西）：
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/server.mjs` | `PUT /api/fs/file` 加 `?new=1`：新文件，名字有了就加编号；`DELETE /api/fs/entry` 不再直接删，挪进回收站，回答里带 `bin` |
+| `vfx-studio/app/main.js` | 新建、从模板新建、复制副本、导入、搬旧工程改用 `ppBin.create`；`onDeleteEntry` 改用 `ppBin.remove`（不再弹框）；都标了 `// PixelPipeline` |
 
 页面读当前特效用的是上游 `main.js` 末尾已有的 `window.__vfxStudio.tabs`，`main.js` 没改。
 

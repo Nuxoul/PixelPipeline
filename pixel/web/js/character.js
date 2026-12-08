@@ -15,6 +15,7 @@ import * as HD from "/shared/hands.js";
 import * as FX from "/shared/fx.js";
 import * as V from "./fx-clips.js";
 import { follow } from "./changes.js";
+import { actNumber, freshAct, freeAct } from "/shared/act-ids.js";
 
 const LS = "pp.character.v1";
 const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow", FX_LS = "pp.character.fx";
@@ -146,7 +147,7 @@ async function stripToFrames(url, meta) {
 }
 
 async function loadState(id) {
-  const { asset, work } = await api(`/api/character/${id}/work`);
+  const { asset, work, usedActs = [] } = await api(`/api/character/${id}/work`);
   const v = asset.versions.find(x => x.v === asset.current) || asset.versions.at(-1);
   const img = await loadRgba(`/data/library/${id}/${v.file}?v=${asset.updatedAt}`);
   const concept = C.frameFromRegion(img.rgba, img.w, img.h);
@@ -170,8 +171,16 @@ async function loadState(id) {
     s.dirs[d] = { ...m, frame: m.url ? (await stripToFrames(m.url, { count: 1, cx: m.cx, base: m.base }))[0] : null };
   }
   for (const [k, m] of Object.entries(work.cells || {})) s.cells[k] = await cellFrom(k, m, s);
+  // ids that were ever used (shared/act-ids.js); two actions with the same one, from before: the later gets its own
+  s.usedActs = new Set(usedActs);
+  s.lastAct = Math.max(Number(work.settings?.lastAct) || 0, actNumber(usedActs));
+  delete s.settings.lastAct;
+  const ids = new Set();
+  for (const a of s.actions) { if (ids.has(a.id)) a.id = newActId(s); ids.add(a.id); }
   return s;
 }
+
+function newActId(s = S) { const r = freshAct(new Set([...s.usedActs, ...s.actions.map(a => a.id)]), s.lastAct); s.lastAct = r.last; s.usedActs.add(r.id); return r.id; }
 
 /** a cell of work.json with its pictures */
 async function cellFrom(k, m, s) {
@@ -482,7 +491,7 @@ async function saveWork() {
     }
     cells[k] = meta;
   }
-  await api(`/api/character/${S.id}/work`, { method: "PUT", body: { settings: S.settings, actions: S.actions, prompts: S.prompts, directions, cells } });
+  await api(`/api/character/${S.id}/work`, { method: "PUT", body: { settings: { ...S.settings, lastAct: S.lastAct }, actions: S.actions, prompts: S.prompts, directions, cells } });
 }
 
 async function saveAnimations() {
@@ -1129,7 +1138,7 @@ function actionsCard(openDefault) {
     S.actions.forEach((a, i) => {
       const inp = (field, type = "text", w) => h("input", {
         class: "inp", type, value: a[field], style: w ? { width: w } : null,
-        onchange: e => { a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; if (field === "id") a.id = C.animId(a.id, "x").replace(/_x$/, ""); drawAll(); scheduleSave(); }
+        onchange: e => { a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; if (field === "id") { const want = C.animId(a.id, "x").replace(/_x$/, ""); a.id = freeAct(want, S.actions.filter(o => o !== a).map(o => o.id)); e.target.value = a.id; if (a.id !== want) toast(`已经有一个「${want}」了，这个叫「${a.id}」`); } drawAll(); scheduleSave(); }
       });
       const make = C.actionMake(a);
       const framesInp = inp("frames", "number", "62px");
@@ -1167,7 +1176,7 @@ function actionsCard(openDefault) {
           h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "做法", "帧数", "武器", "帧/秒", "循环", "动作说明（英文，发给模型）", ""].map(t => h("th", {}, t)))),
           body)),
       h("div", { class: "row center" },
-        h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: `act${S.actions.length + 1}`, name: "新动作", frames: 6, fps: 10, loop: false, make: "strip", prompt: "" }); draw(); drawAll(); scheduleSave(); } }, icon("plus", 13), "加动作"),
+        h("button", { class: "btn sm", onclick: () => { S.actions.push({ id: newActId(), name: "新动作", frames: 6, fps: 10, loop: false, make: "strip", prompt: "" }); draw(); drawAll(); scheduleSave(); } }, icon("plus", 13), "加动作"),
         h("button", { class: "btn ghost sm", onclick: () => { if (confirm(S.kindActions ? "动作改回这个素材类型自带的那一套？" : "动作改回默认的 移动 / 攻击 / 死亡 / 待机？")) { S.actions = migrateActions((S.kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))); draw(); drawAll(); scheduleSave(); } } }, "用默认动作"))));
 }
 

@@ -41,12 +41,15 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   return data;
 }
 
-export function toast(msg, kind = "") {
+/** button: { label, run, act? }: something to do about it (撤销). It stays longer then. → the element */
+export function toast(msg, kind = "", button = null) {
   const box = document.getElementById("toasts");
   const ico = icon(kind === "ok" ? "check" : kind === "err" ? "warn" : "info", 15);
-  const t = h("div", { class: `toast ${kind}` }, ico, h("span", {}, msg));
+  const t = h("div", { class: `toast ${kind}` }, ico, h("span", {}, msg),
+    button ? h("button", { type: "button", class: "btn sm", "data-act": button.act || null, onclick: async e => { e.currentTarget.disabled = true; try { await button.run(); } finally { t.remove(); } } }, icon("undo", 12), button.label) : null);
   box.append(t);
-  setTimeout(() => t.remove(), kind === "err" ? 7000 : 3500);
+  setTimeout(() => t.remove(), button ? 15000 : kind === "err" ? 7000 : 3500);
+  return t;
 }
 
 export function navigate(hash) {

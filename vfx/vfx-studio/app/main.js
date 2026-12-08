@@ -20,6 +20,7 @@ import { StagePanel } from "./stage-panel.js";
 import { GenPopover } from "./gen-popover.js";
 import { AiConfigModal, formatAiButtonBadge } from "./ai-config-modal.js";
 import * as ppAi from "./pp/ai-draw.js"; // PixelPipeline: AI-made assets are drawn by the server, their code never runs in the page
+import * as ppBin from "./pp/bin.js"; // PixelPipeline: new effects never over old ones, deleted ones into a bin
 import * as ppRigStage from "./pp/rig-stage.js"; // PixelPipeline: the skeleton editor's character in the preview
 
 const LEGACY_STORAGE_KEY = "vfx_studio_v62_node_projects";
@@ -81,6 +82,7 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2200);
 }
 ppAi.onTrouble(showToast); // PixelPipeline
+const ppHooks = { get fsClient() { return fsClient; }, get tabs() { return tabs; }, refreshTree: () => refreshTree(), openFile: p => sidebar.callbacks.onOpenFile(p), toast: showToast }; // PixelPipeline
 
 // Web Worker for background baking
 let bakeWorker = null;
@@ -562,10 +564,10 @@ const sidebar = new SidebarController({
       const relPath = joinRel(folderPath, `${safe}.vfx.json`);
       const obj = createVfxFile(preset, { name: name.trim() });
       try {
-        await fsClient.writeFile(relPath, obj);
+        const made = await ppBin.create(ppHooks, relPath, obj); // PixelPipeline
         await refreshTree();
-        tabs.openTab(relPath, obj);
-        showToast(`已创建 ${safe}.vfx.json`);
+        tabs.openTab(made.path, made.file);
+        showToast(`已创建「${made.file.name}」`);
       } catch (err) {
         showToast(`创建失败：${err.message}`);
       }
@@ -580,10 +582,10 @@ const sidebar = new SidebarController({
       obj.name = name.trim();
       obj.meta = { ...(obj.meta || {}), source: "user", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
       try {
-        await fsClient.writeFile(relPath, obj);
+        const made = await ppBin.create(ppHooks, relPath, obj); // PixelPipeline
         await refreshTree();
-        tabs.openTab(relPath, obj);
-        showToast(`已从模板创建 ${safe}.vfx.json`);
+        tabs.openTab(made.path, made.file);
+        showToast(`已从模板创建「${made.file.name}」`);
       } catch (err) {
         showToast(`创建失败：${err.message}`);
       }
@@ -612,9 +614,9 @@ const sidebar = new SidebarController({
         const clone = structuredClone(data);
         clone.id = Math.random().toString(36).slice(2, 10);
         clone.name = copyName;
-        await fsClient.writeFile(copyPath, clone);
+        const made = await ppBin.create(ppHooks, copyPath, clone); // PixelPipeline
         await refreshTree();
-        tabs.openTab(copyPath, clone);
+        tabs.openTab(made.path, made.file);
       } catch (err) {
         showToast(`复制失败：${err.message}`);
       }
@@ -643,15 +645,7 @@ const sidebar = new SidebarController({
       }
     },
     async onDeleteEntry(item) {
-      if (!window.confirm(`确定删除「${item.name}」吗？磁盘文件将被永久移除。`)) return;
-      try {
-        await fsClient.remove(item.path);
-        if (item.type === "file") tabs.closeTab(item.path, true);
-        await refreshTree();
-        showToast(`已删除 ${item.name}`);
-      } catch (err) {
-        showToast(`删除失败：${err.message}`);
-      }
+      await ppBin.remove(ppHooks, item); // PixelPipeline: into the bin, with 撤销, instead of a question
     },
     async onMoveEntry(srcPath, targetFolder) {
       const base = srcPath.split("/").pop();
@@ -980,6 +974,7 @@ document.getElementById("btn-toggle-left").addEventListener("click", e => {
   e.currentTarget.classList.toggle("active", !collapsed);
 });
 document.getElementById("btn-refresh-tree").addEventListener("click", () => refreshTree());
+ppBin.start(ppHooks); // PixelPipeline
 document.getElementById("btn-new-folder")?.addEventListener("click", () => sidebar.callbacks.onCreateFolder(""));
 document.getElementById("btn-new-file")?.addEventListener("click", e => {
   e.stopPropagation();
@@ -1023,10 +1018,10 @@ fileImp.addEventListener("change", async () => {
     const droppedMc = dropRemovedMcParts(vfxObj); // PixelPipeline: Minecraft 3D nodes were removed
     const safe = (vfxObj.name || "导入特效").replace(/[\\/:*?"<>|]/g, "_");
     const relPath = `${safe}.vfx.json`;
-    await fsClient.writeFile(relPath, vfxObj);
+    const made = await ppBin.create(ppHooks, relPath, vfxObj); // PixelPipeline
     await refreshTree();
-    tabs.openTab(relPath, vfxObj);
-    showToast(droppedMc ? `已导入至 ${relPath}（去掉了 ${droppedMc} 个我的世界 3D 节点）` : `已导入至 ${relPath}`);
+    tabs.openTab(made.path, made.file);
+    showToast(droppedMc ? `已导入至 ${made.path}（去掉了 ${droppedMc} 个我的世界 3D 节点）` : `已导入至 ${made.path}`);
   } catch (err) {
     showToast(`导入失败：${err.message}`);
   }
@@ -1083,7 +1078,7 @@ async function migrateLegacyLocalStorage() {
       migrated.category = "attack";
       migrated.pipeline = "pixel";
       const safe = (migrated.name || `旧工程_${i + 1}`).replace(/[\\/:*?"<>|]/g, "_");
-      await fsClient.writeFile(`attack/导入的旧工程/${safe}.vfx.json`, migrated);
+      await ppBin.create(ppHooks, `attack/导入的旧工程/${safe}.vfx.json`, migrated); // PixelPipeline
     }
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     showToast(`已将 ${arr.length} 个旧工程迁移至 attack/导入的旧工程/`);

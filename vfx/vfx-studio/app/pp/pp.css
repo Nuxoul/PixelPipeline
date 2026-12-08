@@ -69,3 +69,11 @@
 .pp-model-err { color: #f08a8a; }
 .pp-model-warn { margin-top: 6px; font-size: 12px; line-height: 1.5; color: #e0b453; }
 .pp-api-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 回收站 */
+.pp-undo { display: flex; align-items: center; gap: 12px; }
+.pp-bin { gap: 0; min-height: 90px; }
+.pp-bin-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.pp-bin-row b { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-bin-row .tbtn, .pp-undo .tbtn { flex: none; }
+.pp-danger:not(:disabled) { color: #f08a8a; }

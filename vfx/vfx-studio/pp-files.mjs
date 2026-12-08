@@ -3,7 +3,8 @@
  *   GET  list                                   { folders, files: [{ key, name, folder }], shapes: [{ id, name, curves }] }       GET trash
  *   POST new     { from?: key, name, folder? }  a copy, or an empty one            POST folder { folder }
  *   POST rename  { key | folder, name }         POST move { key | folder, to: folder, "" = the top }
- *   POST delete  { key | folder }               into projects/.mcp-trash           POST restore { id }
+ *   POST delete  { key | folder }               into projects/.mcp-trash           POST restore { id, free?: true = another name when his is taken }
+ *   POST empty   { ids }                        out of the bin for good (the pages' recycle bin; no tool of the MCP server does it)
  *   POST export  { key, engines, … }            → a folder                         POST mp4 { key, size? }
  *   GET  shape?id=                              POST shape { id?, name, fps?, frames?, curves } | { id, remove: true }
  * from / to in the answers of rename and move: the keys before and after, so that the characters' keyframes can follow (pixel/lib/mcp-rest.mjs effect_moved).
@@ -63,6 +64,32 @@ function saveShapes(dir, next, text) {
   return keepUndo(dir, { text, files: [{ rel: relOf(dir, file), before, after: textRev(after) }] });
 }
 
+// ─── new files and the bin, for the page as well (server.mjs) ──────────────────
+
+/** 甲.vfx.json → itself when nothing is there, else 甲 2.vfx.json, 甲 3 … (also for a folder) */
+function freeRel(dir, rel, file = true) {
+  const at = rel.lastIndexOf("/") + 1, base = file ? rel.slice(at, -EXT.length) : rel.slice(at), end = file ? EXT : "", stem = base.replace(/ \d{1,4}$/, "");
+  for (let n = 1; ; n++) { const b = n === 1 ? base : `${stem} ${n}`, r = rel.slice(0, at) + b + end; if (!fs.existsSync(path.join(dir, r))) return { rel: r, base: b, other: n > 1 }; }
+}
+/** a file that isn't there yet: never over another one. → { path, name, updatedAt } */
+export function writeNewFile(dir, rel, file) {
+  for (let i = 0; ; i++) {
+    const f = freeRel(dir, rel), full = path.join(dir, f.rel), out = f.other ? { ...file, name: f.base } : file;
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    // (wx: two windows at the same moment)
+    try { fs.writeFileSync(full, JSON.stringify(out, null, 2), { encoding: "utf8", flag: "wx" }); return { path: f.rel, name: out.name, updatedAt: out.meta?.updatedAt }; } catch (err) { if (err.code !== "EEXIST" || i > 20) throw inUse(err); }
+  }
+}
+/** an effect or a folder into the bin → { id, name, to } */
+export function intoBin(dir, rel) {
+  const full = path.join(dir, rel), file = rel.endsWith(EXT) && fs.statSync(full).isFile(), name = file ? one(readJson(full, {}).name) || path.basename(full, EXT) : path.basename(full), root = path.join(dir, ".mcp-trash");
+  let id = Date.now();
+  while (fs.existsSync(path.join(root, String(id)))) id++;
+  const box = path.join(root, String(id)), to = path.join(box, path.basename(full));
+  try { moveFile(full, to); fs.writeFileSync(path.join(box, "where.json"), JSON.stringify({ rel, name, file })); } catch (err) { if (!fs.existsSync(to)) fs.rmSync(box, { recursive: true, force: true }); throw err; }
+  return { id: String(id), name, to };
+}
+
 // ─── the tables ────────────────────────────────────────────────────────────────
 
 const GET = {
@@ -72,9 +99,9 @@ const GET = {
     if (fs.existsSync(dir)) walk("");
     return { folders, files, shapes: shapesOf(dir).map(s => ({ id: s.id, name: one(s.name), curves: s.curves?.length || 0 })) };
   },
-  trash(dir) {
+  trash(dir, b) {
     const root = path.join(dir, ".mcp-trash"), ids = fs.existsSync(root) ? fs.readdirSync(root).filter(n => /^\d+$/.test(n)).sort().reverse() : [];
-    return { items: ids.map(id => { const w = readJson(path.join(root, id, "where.json"), null); return w && { id, name: one(w.name), was: w.rel, folder: !w.file, at: new Date(+id).toISOString().slice(0, 16).replace("T", " ") }; }).filter(Boolean).slice(0, 60) };
+    return { items: ids.map(id => { const w = readJson(path.join(root, id, "where.json"), null); return w && fs.existsSync(path.join(root, id, path.basename(w.rel))) && { id, name: one(w.name), was: w.rel, folder: !w.file, at: new Date(+id).toISOString().slice(0, 16).replace("T", " ") }; }).filter(Boolean).slice(0, b?.all ? 2000 : 60) };
   },
   shape(dir, b) { const s = shapesOf(dir).find(x => x.id === b.id || one(x.name) === one(b.id)); if (!s) throw fail(404, `没有形状「${one(b.id)}」`); return { shape: { id: s.id, name: one(s.name), fps: s.fps, frames: s.frameCount, curves: s.curves.map(({ id, index, color, rawPoints, fittedKind, ...c }) => c) } }; }
 };
@@ -110,17 +137,25 @@ const POST = {
     return { from: keyOf(t.rel), to: keyOf(rel), name: t.name, text, undo: keepUndo(dir, { text, moves: [{ from: t.rel, to: rel }] }) };
   },
   delete(dir, b) {
-    const t = thing(dir, b), id = String(Date.now()), box = path.join(dir, ".mcp-trash", id), to = path.join(box, path.basename(t.full)), text = `把${what(t)}挪进了回收站`;
-    try { moveFile(t.full, to); fs.writeFileSync(path.join(box, "where.json"), JSON.stringify({ rel: t.rel, name: t.name, file: t.file })); } catch (err) { if (!fs.existsSync(to)) fs.rmSync(box, { recursive: true, force: true }); throw err; }
+    const t = thing(dir, b), text = `把${what(t)}挪进了回收站`, { id, to } = intoBin(dir, t.rel);
     return { key: keyOf(t.rel), name: t.name, id, text, undo: keepUndo(dir, { text, moves: [{ from: t.rel, to: relOf(dir, to) }] }) };
   },
   restore(dir, b) {
-    const q = one(b.id), it = GET.trash(dir).items.find(x => x.id === q || x.name === q);
+    const q = one(b.id), it = GET.trash(dir, { all: true }).items.find(x => x.id === q || x.name === q);
     if (!it) throw fail(404, `回收站里没有「${q}」`);
-    const box = path.join(dir, ".mcp-trash", it.id), from = path.join(box, path.basename(it.was)), to = path.join(dir, it.was), text = `从回收站拿回了「${it.name}」`;
+    const box = path.join(dir, ".mcp-trash", it.id), from = path.join(box, path.basename(it.was));
     if (!fs.existsSync(from)) throw fail(404, "它已经不在回收站里了");
-    moveFile(from, to);
+    const f = b.free ? freeRel(dir, it.was, !it.folder) : { rel: it.was }, name = f.other ? f.base : it.name, text = `从回收站拿回了「${it.name}」${f.other ? `，原来的名字已经有了，现在叫「${name}」` : ""}`;
+    moveFile(from, path.join(dir, f.rel));
+    if (f.other && !it.folder) { const full = path.join(dir, f.rel), file = readJson(full, null); if (file) fs.writeFileSync(full, JSON.stringify({ ...file, name }, null, 2), "utf8"); }
+    // (the page's own button: the AI's list of changes is only what the AI did)
+    if (b.free) { fs.rmSync(box, { recursive: true, force: true }); return { key: keyOf(f.rel), path: f.rel, name, text }; }
     return { key: keyOf(it.was), name: it.name, text, undo: keepUndo(dir, { text, moves: [{ from: relOf(dir, from), to: it.was }] }) };
+  },
+  empty(dir, b) {
+    const root = path.join(dir, ".mcp-trash"), gone = [], stuck = [];
+    for (const id of Array.isArray(b.ids) ? b.ids.map(String) : []) { if (!/^\d{10,16}$/.test(id) || !fs.existsSync(path.join(root, id))) continue; try { fs.rmSync(path.join(root, id), { recursive: true, maxRetries: 3, retryDelay: 60 }); gone.push(id); } catch { stuck.push(id); } }
+    return { gone, stuck };
   },
   async export(dir, b) {
     const full = fileOfKey(b.key, dir), file = readJson(full, null), engines = [].concat(b.engines ?? b.engine ?? []).map(String);

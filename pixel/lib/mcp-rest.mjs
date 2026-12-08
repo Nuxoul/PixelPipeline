@@ -62,7 +62,7 @@ function enlarged({ rgba, w, h }, draw = null, most = 12) {
 const pictureOf = (store, a, v = a.current) => { const ver = versionOf(a, v); if (!ver) throw fail(404, `「${one(a.name)}」没有第 ${v} 版。有：${a.versions.map(x => x.v).join("、")}`); try { return decodePng(fs.readFileSync(path.join(store.assetDir(a.id), ver.file))); } catch { throw fail(422, `「${one(a.name)}」第 ${ver.v} 版的图打不开`); } };
 
 /** both places deleted things go: the page's and ours. [{ id (of the folder), at, name, kind, dir }] newest first */
-function trashOf(ctx) {
+export function trashOf(ctx) {
   const out = [];
   for (const root of [path.join(ctx.DATA_DIR, "mcp", "trash"), ctx.store.paths.trash]) for (const n of fs.existsSync(root) ? fs.readdirSync(root) : []) {
     const m = /^([a-z0-9_-]{4,64})_(\d{10,})$/i.exec(n), dir = path.join(root, n), a = m && readJson(path.join(dir, "asset.json"), null);

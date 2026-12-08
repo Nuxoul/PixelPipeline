@@ -391,6 +391,8 @@ async function handleApi(req, res, url) {
     }
   }
 
+  if (p.startsWith("/api/things/") && await (await import("./lib/things.mjs")).handleThingsApi(req, res, url, ctx)) return;
+
   if (p === "/api/atlas" && m === "POST") {
     const b = await readJsonBody(req);
     return sendJson(res, 200, { ok: true, ...await exportAtlas(b.assetIds, b.options || {}) });

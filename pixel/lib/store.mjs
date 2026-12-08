@@ -156,6 +156,7 @@ export function createStore(dataDir) {
     if (typeof patch.name === "string" && patch.name.trim()) a.name = patch.name.trim().slice(0, 120);
     if (Array.isArray(patch.tags)) a.tags = patch.tags.map(String).filter(Boolean).slice(0, 30);
     if (patch.pivot === "bottom" || patch.pivot === "center") a.pivot = patch.pivot;
+    if (typeof patch.kind === "string" && /^[A-Za-z0-9_-]{0,60}$/.test(patch.kind)) a.kind = patch.kind;
     if (Number.isInteger(patch.current) && a.versions.some(v => v.v === patch.current)) a.current = patch.current;
     // weapon pictures: grip = the point the hand holds, in picture pixels (null clears it)
     if (patch.grip === null) delete a.grip;
@@ -184,6 +185,6 @@ export function createStore(dataDir) {
     readLocalPresets, saveLocalPresets,
     readLocalStyles, saveLocalStyles, saveStyleRef,
     saveRaw, rawPath,
-    assetDir, readAsset, listAssets, createAsset, addVersion, updateAsset, deleteAsset
+    newAssetId: () => newId("a"), assetDir, readAsset, listAssets, createAsset, addVersion, updateAsset, deleteAsset
   };
 }

@@ -138,6 +138,9 @@ function withUrls(id, dir, work) {
   return out;
 }
 
+/** every action id something is kept under, also of actions that were deleted: a new one must not get it (shared/act-ids.js) */
+const usedActs = (dir, asset, work) => [...new Set([...(work.actions || []).map(a => a?.id), ...Object.keys(work.cells || {}).map(k => k.split("|")[0]), ...(asset.animations || []).map(a => a.actionId), ...Object.keys(readJson(path.join(dir, "char", "rig", "rig.json"), {}).anims || {})].filter(Boolean).map(String))];
+
 // keep only plain settings fields (no pictures) in work.json
 function cleanMeta(o, allow) {
   const r = {};
@@ -157,7 +160,8 @@ export async function handleCharacterApi(req, res, url, ctx) {
   const workFile = path.join(dir, "char", "work.json");
 
   if (what === "work" && method === "GET") {
-    sendJson(res, 200, { ok: true, asset, work: withUrls(id, dir, readJson(workFile, {})) });
+    const w = readJson(workFile, {});
+    sendJson(res, 200, { ok: true, asset, work: withUrls(id, dir, w), usedActs: usedActs(dir, asset, w) });
     return true;
   }
 
