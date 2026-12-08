@@ -19,9 +19,13 @@ import { fail, one, find, actionOf, readJson, undoable, picture as motionPicture
 import { readPicture, readable, readableRaw, drawImages, keepPicture, keepClean, picture, pickService, dataUrl, shrink, enlarge, start, waitFor, directionsOf } from "./pictures.mjs";
 import { pixelView, sheetOf } from "./mcp-draw.mjs";
 import { dataUrlToBuffer, encodePng, decodePng, sniffImage } from "./png.mjs";
-import { cutState, cutStand, orderParts, partsOrder, cutParts, figureOf, posesFor, editedByHand, changeAction, cleanPose, revOf } from "./rig-routes.mjs";
+import { cutState, cutStand, orderParts, partsOrder, cutParts, figureOf, posesFor, editedByHand, changeAction, cleanPose, revOf, setSides } from "./rig-routes.mjs";
+import { isMotionKey, readMotion } from "./motion-routes.mjs";
+import * as F from "../shared/feet.js";
+import { autoLook } from "../shared/rig.js";
 import { noteChange } from "./changes.mjs";
-import { isCharacterKind, formFor, genPrompt, cleanupFor } from "../shared/gen-prompt.js";
+import { isCharacterKind, formFor, genPrompt, cleanupFor, drawsFigure, feetFor } from "../shared/gen-prompt.js";
+import { FEET_IF } from "../shared/character.js";
 import { pixelize } from "../shared/pixelize.js";
 import { BUILTIN_PALETTES, parseHexList, hexToRgb } from "../shared/palettes.js";
 import { KINDS, isKind } from "../shared/bodies.js";
@@ -35,6 +39,8 @@ const kindsOf = p => [...p.kinds.filter(k => k.mine), ...p.kinds.filter(k => !k.
 
 // ─── a new picture ─────────────────────────────────────────────────────────────
 
+/** a whole prompt of the AI's own: it may be any view, so the sentence about the feet says "if" */
+const withFeet = (p, kind, text) => (drawsFigure(p, kind) && feetFor(p, kind, "side") ? `${text} ${FEET_IF}` : text);
 /** what is asked for → { kind, form, style, prompt, size } */
 function order(ctx, b) {
   const p = ctx.loadPresets(), kind = choose(kindsOf(p), b.kind, "素材类型", p.kinds.find(k => k.id === "character")), style = choose(ctx.loadStyles(), b.style, "风格"), person = isCharacterKind(p, kind.id);
@@ -42,7 +48,7 @@ function order(ctx, b) {
   // (a skeleton needs a side view: for a character that is the rule here, whatever its kind says)
   const form = formFor(p, kind, { w: int(b.width, 4, 512), h: int(b.height, 4, 512), view: view ?? (person ? "side" : undefined), outline: typeof b.outline === "boolean" ? b.outline : style ? style.outline !== false : undefined, colors: int(b.colors, 2, 64) ?? (style?.colors || undefined), bg });
   const size = b.image_size === undefined ? "1024x1024" : p.imageSizes.includes(b.image_size) ? b.image_size : (() => { throw fail(400, `image_size 要是 ${p.imageSizes.map(s => s || '""').join("、")} 里的一个`); })();
-  const prompt = typeof b.prompt === "string" && b.prompt.trim() ? b.prompt.trim().slice(0, 12000) : genPrompt(p, kind, form, { subject: String(b.subject || "").slice(0, 4000), style });
+  const prompt = typeof b.prompt === "string" && b.prompt.trim() ? withFeet(p, kind, b.prompt.trim().slice(0, 12000)) : genPrompt(p, kind, form, { subject: String(b.subject || "").slice(0, 4000), style });
   return { presets: p, kind, form, style, person, size, prompt };
 }
 const metaOf = (o, b) => ({ kind: o.kind.id, subject: String(b.subject || "").slice(0, 2000), ...o.form, fill: Boolean(o.kind.fill || o.kind.id === "tile"), style: o.style ? { name: o.style.name, palette: o.style.palette } : null });
@@ -146,6 +152,25 @@ function directionsView(ctx, a) {
   const s = directionsOf(ctx, a.id), set = Object.keys(C.DIRECTIONS).filter(d => s.frames[d]?.f), cv = set.length ? C.canvasFor(set.map(d => s.frames[d].f)) : null;
   return { views: s.settings.directions, have: set.map((d, i) => ({ n: i + 1, direction: d, looks: LOOKS[d], mirrored: s.frames[d].mirrored })), ...(cv ? { png: b64(sheetOf({ frames: set.map(d => C.placeFrame(s.frames[d].f, cv).rgba), w: cv.w, h: cv.h, cx: cv.cx, base: cv.base }).png) } : {}) };
 }
+/** 「让 AI 画朝右的定稿（脚朝前）」 of the character page: the side view is drawn again from his design, both feet pointing forward; the skeleton is cut from it */
+async function drawRight(ctx, a, b, now) {
+  if (b.draw.length > 1 || b.pictures) throw fail(400, "right 是骨骼用的站立图，单独画：draw: [\"right\"]。别的方向再画一次");
+  const ver = a.versions.find(v => v.v === a.current) || a.versions.at(-1), im = decodePng(fs.readFileSync(path.join(now.dir, ver.file))), concept = C.frameFromRegion(im.rgba, im.w, im.h), f = now.frames.right?.f, mine = f && !(f.w === concept.w && f.h === concept.h && Buffer.from(f.rgba).equals(Buffer.from(concept.rgba)));
+  const style = choose(ctx.loadStyles(), b.style, "风格"), settings = { ...now.settings, note: typeof b.note === "string" ? b.note : now.settings.note }, prompt = D.directionPrompt("right", { settings, prompts: { ...C.DEFAULT_PROMPTS, ...(now.work.prompts?.version === C.PROMPTS_VERSION ? now.work.prompts : {}) }, style, height: concept.by + 1 }), pick = pickService(ctx, b.service, b.model);
+  if (b.dry === true) return { dry: true, count: 1, service: one(pick.service.name), model: pick.model, prompts: [{ d: "right", prompt }] };
+  if (mine && b.replace_drawn !== true) throw fail(409, "朝右的图是另外画的（不是直接用的定稿），换掉就没有了。先问用户，他同意了再带 replace_drawn: true", { drawn: ["right"] });
+  // (before the order: his own parts are not to get lost afterwards)
+  const cut = f ? await cutState(ctx, a.id) : null;
+  if (cut?.own && b.replace_edited !== true && b.replace_drawn !== true) throw fail(409, "部件是用户自己分过、改过的，换了站立图要重新分。先问他，他同意了再带 replace_drawn: true", { edited: true });
+  return start(async () => {
+    const q = await drawImages(ctx, { prompt, n: 1, size: settings.size === "fit" ? C.sizeForGrid({ cols: 1, rows: 1 }) : settings.size, refImages: [dataUrl(enlarge(D.solidRef(C.placeFrame(concept, C.canvasFor([concept], 4)), settings.bg), 512))], service: pick.service.id, model: pick.model, transparent: settings.bg === "transparent", meta: { subject: `${one(a.name)}：朝右`, kind: a.kind } }), file = q.images[0]?.file;
+    if (!file) throw fail(502, `没画成：${q.errors.join("；")}`);
+    const p = picture(ctx, file), s = C.processStrip(p.rgba, p.w, p.h, { count: 1, rows: 1, cols: 1, ...D.procOpts(settings, C.paletteOf(concept.rgba), concept.by + 1), matchHeight: false }), g = s.frames[0];
+    const r = await replaced(ctx, { replace: a.id, picture: keepClean(ctx, { rgba: g.rgba, w: g.w, h: g.h }, { from: file, kind: a.kind }), replace_edited: true }, { stand: true });
+    return { ...directionsView(ctx, a), id: a.id, name: a.name, rev: r.rev, undo: r.undo, text: r.text, notes: [...(s.warnings || []), ...r.notes], paid: 1, got: [file], errors: [], service: one(pick.service.name), model: pick.model };
+  }, b.wait_ms);
+}
+
 /** new: { direction: { frame, rawFile, prompt, warnings } } → written, with the mirrored ones and as high as the side view */
 async function putDirections(ctx, a, count, fresh) {
   const { dir, work, settings, frames } = directionsOf(ctx, a.id), set = C.DIRECTION_SETS[count], right = frames.right?.f, notes = [], all = { ...fresh };
@@ -189,16 +214,17 @@ function standFile(dir, im) {
 }
 
 /** another picture for something that is there. A character keeps its actions; the parts are cut from the new picture, with his corrections when it has the same size */
-async function replaced(ctx, b) {
+async function replaced(ctx, b, { stand = false } = {}) {
   const a = assetOf(ctx, b.replace);
   if (!a) throw fail(404, `素材库里没有「${one(b.replace).slice(0, 40)}」`);
   const src = cleaned(ctx, b.picture), dir = ctx.store.assetDir(a.id), name = one(a.name), im = { rgba: b.faces === "left" ? C.mirrorFrame({ ...src, ax: 0, by: 0 }).rgba : src.rgba, w: src.w, h: src.h }, f = C.frameFromRegion(im.rgba, im.w, im.h), m = src.meta, work = path.join(dir, "char", "work.json"), person = fs.existsSync(path.join(dir, "char", "dir_right.png")), now = person ? await cutState(ctx, a.id) : null;
   const same = now && f.w === now.stand.w && f.h === now.stand.h, sliced = Boolean(now?.labels), notes = [];
   if (sliced && !same && now.own && b.replace_edited !== true) throw fail(409, `新图的大小不一样（${now.stand.w}×${now.stand.h} → ${f.w}×${f.h}），用户自己分过的部件用不上了，要重新分。先问他，他同意了再带 replace_edited: true`, { edited: true });
   if (now?.rig && !sliced) notes.push("骨骼是用部件图做的，没有跟着换：要换就再用 cut_skeleton");
-  const had = filesIn(dir), info = { id: a.id, name, what: person ? "rig" : "asset", text: `给「${name}」换了一张图` };
+  const had = filesIn(dir), info = { id: a.id, name, what: person ? "rig" : "asset", text: stand ? `给「${name}」画了朝右的定稿（脚朝前）` : `给「${name}」换了一张图` };
   const { n, out } = await undoable(ctx, had, info, async () => {
-    ctx.store.addVersion(a.id, encodePng(im.w, im.h, im.rgba), m.from || null, { w: im.w, h: im.h, params: m.params ? { ...m.params, edited: Boolean(m.edited) } : null, palette: m.palette || C.paletteOf(im.rgba), note: one(b.note || "") });
+    // (stand: only the picture that moves. What he designed stays as it is)
+    if (!stand) ctx.store.addVersion(a.id, encodePng(im.w, im.h, im.rgba), m.from || null, { w: im.w, h: im.h, params: m.params ? { ...m.params, edited: Boolean(m.edited) } : null, palette: m.palette || C.paletteOf(im.rgba), note: one(b.note || "") });
     let cut = null;
     if (person) {
       const s = standFile(dir, im), w = readJson(work, {});
@@ -222,10 +248,12 @@ const deg = v => Math.round(10 * v) / 10, MAX_FRAMES = 60;
 /** halfway between two poses, every angle the short way round */
 function between(a, b) {
   const mid = (p, q) => (p + q) / 2, turn = (p, q) => p + (((q - p) % 360 + 540) % 360 - 180) / 2, keys = (x, y) => [...new Set([...Object.keys(x || {}), ...Object.keys(y || {})])], z = { x: 0, y: 0 };
-  return cleanPose({ x: Math.round(mid(a.x || 0, b.x || 0)), y: Math.round(mid(a.y || 0, b.y || 0)), rot: Object.fromEntries(keys(a.rot, b.rot).map(k => [k, turn(a.rot?.[k] || 0, b.rot?.[k] || 0)])), shift: Object.fromEntries(keys(a.shift, b.shift).map(k => [k, { x: mid((a.shift?.[k] || z).x, (b.shift?.[k] || z).x), y: mid((a.shift?.[k] || z).y, (b.shift?.[k] || z).y) }])), bend: a.bend, size: a.size, weaponBehind: a.weaponBehind });
+  return cleanPose({ x: Math.round(mid(a.x || 0, b.x || 0)), y: Math.round(mid(a.y || 0, b.y || 0)), rot: Object.fromEntries(keys(a.rot, b.rot).map(k => [k, turn(a.rot?.[k] || 0, b.rot?.[k] || 0)])), shift: Object.fromEntries(keys(a.shift, b.shift).map(k => [k, { x: mid((a.shift?.[k] || z).x, (b.shift?.[k] || z).x), y: mid((a.shift?.[k] || z).y, (b.shift?.[k] || z).y) }])), bend: a.bend, size: a.size, weaponBehind: a.weaponBehind, look: a.look, lookOwn: a.lookOwn });
 }
-/** list: [{ pose, from }] (from: which frame of before it is), changed in place */
-function change(list, c, rig, kind) {
+/** which kind of motion an action is, for the feet (shared/feet.js) */
+const feetAct = (ctx, kind, x, t) => (["walk", "idle", "swing", "death"].includes(t) ? t : (t && isMotionKey(t) && readMotion(ctx.DATA_DIR, t, kind.id)?.kind) || x.template || "other");
+/** list: [{ pose, from }] (from: which frame of before it is), changed in place. how: { act, loop } */
+function change(list, c, rig, kind, how) {
   const N = list.length, nth = (v, what = "frame") => { if (!Number.isInteger(v) || v < 1 || v > list.length) throw fail(400, `${what} 要是 1 到 ${list.length}（现在有 ${list.length} 帧）`); return v - 1; }, copy = f => ({ pose: structuredClone(f.pose), from: f.from }), names = () => rig.parts.map(p => p.id).join("、");
   if (!c || typeof c !== "object") throw fail(400, "changes 里每一项都要是 { do: … }");
   switch (c.do) {
@@ -244,16 +272,24 @@ function change(list, c, rig, kind) {
       }
       break;
     }
+    case "feet": {
+      const mode = { auto: "auto", as_drawn: "still", forward: "side" }[c.feet], which = c.frame === undefined || c.frame === "all" ? list.map((_, i) => i) : (Array.isArray(c.frame) ? c.frame : [c.frame]).map(v => nth(v));
+      if (!mode) throw fail(400, "feet 要是 auto、as_drawn 或 forward");
+      if (!F.feetOf(rig).some(f => f.side)) throw fail(400, F.missing(rig).length ? "这个人物还没有朝前的脚：先用 cut_skeleton 的 feet 做" : "这个人物的脚本来就朝前，或者没有脚");
+      const auto = autoLook(rig, list.map(f => f.pose), how);
+      for (const i of which) list[i].pose = F.setMode(rig, list[i].pose, mode, auto[i]);
+      break;
+    }
     case "copy": { const i = nth(c.frame), to = c.to === undefined ? i + 1 : nth(c.to, "to"); if (c.over === true) list[to] = copy(list[i]); else list.splice(to, 0, copy(list[i])); break; }
     case "insert": { const i = nth(c.frame), next = list[i + 1] || list[c.loop === false ? i : 0]; list.splice(i + 1, 0, { pose: between(list[i].pose, next.pose), from: list[i].from }); break; }
     case "delete": { const which = [...new Set((Array.isArray(c.frame) ? c.frame : [c.frame]).map(v => nth(v)))].sort((a, b) => b - a); if (which.length >= N) throw fail(400, "至少要留一帧"); for (const i of which) list.splice(i, 1); break; }
     case "move": { const i = nth(c.frame), to = nth(c.to, "to"), [f] = list.splice(i, 1); list.splice(to, 0, f); break; }
     case "mirror_order": list.reverse(); break;
-    default: throw fail(400, `do 要是 pose、copy、insert、delete、move、mirror_order 里的一个，不是「${String(c.do).slice(0, 30)}」`);
+    default: throw fail(400, `do 要是 pose、feet、copy、insert、delete、move、mirror_order 里的一个，不是「${String(c.do).slice(0, 30)}」`);
   }
   if (list.length > MAX_FRAMES) throw fail(400, `最多 ${MAX_FRAMES} 帧`);
 }
-const poseText = p => ({ ...(p.x || p.y ? { move: [deg(p.x || 0), deg(p.y || 0)] } : {}), turn: Object.fromEntries(Object.entries(p.rot || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => [k, Math.round(v)])), ...(p.shift && Object.keys(p.shift).length ? { shift: Object.fromEntries(Object.entries(p.shift).map(([k, v]) => [k, [deg(v.x), deg(v.y)]])) } : {}), ...(p.weaponBehind ? { weapon_behind: true } : {}) });
+const poseText = p => ({ ...(p.x || p.y ? { move: [deg(p.x || 0), deg(p.y || 0)] } : {}), turn: Object.fromEntries(Object.entries(p.rot || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => [k, Math.round(v)])), ...(p.shift && Object.keys(p.shift).length ? { shift: Object.fromEntries(Object.entries(p.shift).map(([k, v]) => [k, [deg(v.x), deg(v.y)]])) } : {}), ...(p.weaponBehind ? { weapon_behind: true } : {}), ...(p.look && Object.keys(p.look).length ? { feet: "forward" } : {}) });
 
 // ─── routes ────────────────────────────────────────────────────────────────────
 
@@ -347,7 +383,7 @@ const OWN = {
     if (!changes.length && b.fps === undefined && b.loop === undefined) return show(ready, { looked: true });
     if (editedByHand(ready, x.id) && b.replace_edited !== true) throw fail(409, `「${x.name}」的帧是用户自己改过的。先问他，他同意了再带 replace_edited: true`, { edited: true });
     const list = p.poses.map((pose, i) => ({ pose: cleanPose(pose), from: i }));
-    changes.forEach((c, i) => { try { change(list, c, rig, kind); } catch (err) { if (err.status) err.message = `第 ${i + 1} 个改动：${err.message}`; throw err; } });
+    changes.forEach((c, i) => { try { change(list, c, rig, kind, { act: feetAct(ctx, kind, x, old?.template ?? x.template), loop }); } catch (err) { if (err.status) err.message = `第 ${i + 1} 个改动：${err.message}`; throw err; } });
     // (an effect stays with its frame; its frame is gone: with the one that is there now)
     const at = f => { const i = list.findIndex(q => q.from === f); if (i >= 0) return i; const n = list.findIndex(q => q.from > f); return n >= 0 ? n : list.length - 1; }, fx = (old?.fx || []).map(f => ({ ...f, frame: at(f.frame) }));
     const posed = changes.length ? { frames: list.map(q => q.pose), own: true, ai: true } : { frames: p.poses, own: old?.own ?? false, ...(old?.ai ? { ai: true } : {}) }, text = changes.length ? `改了「${x.name}」的帧（${p.poses.length === list.length ? `${list.length} 帧` : `${p.poses.length} → ${list.length} 帧`}）` : `改了「${x.name}」的速度`, info = { id: a.id, name: a.name, what: "action", act: x.id, actName: x.name, text };
@@ -358,11 +394,12 @@ const OWN = {
 
   async directions(ctx, b) {
     const a = find(ctx.store, b.who), now = directionsOf(ctx, a.id), count = b.views === undefined ? (now.settings.directions > 1 ? now.settings.directions : 4) : b.views;
+    if (Array.isArray(b.draw) && b.draw.includes("right")) return drawRight(ctx, a, b, now);
     if (![4, 8].includes(count)) throw fail(400, "views 要是 4 或 8");
     const set = C.DIRECTION_SETS[count], given = b.pictures && typeof b.pictures === "object" ? Object.entries(b.pictures) : [], need = C.directionsToGenerate(set, now.settings.mirror), missing = need.filter(d => !now.frames[d]?.f), draw = Array.isArray(b.draw) ? b.draw : [];
     for (const d of [...given.map(([k]) => k), ...draw]) if (!set.includes(d)) throw fail(400, `没有方向「${String(d).slice(0, 20)}」。${count} 个方向是：${set.join("、")}`);
     if (!now.frames.right?.f) throw fail(400, "这个人物还没有侧面的站立图，先用 save_character 存一张");
-    if ([...given.map(([k]) => k), ...draw].includes("right")) throw fail(400, "right 是骨骼用的站立图：要换它用 save_character 的 replace");
+    if ([...given.map(([k]) => k), ...draw].includes("right")) throw fail(400, "right 是骨骼用的站立图：自己的图用 save_character 的 replace，让出图服务画用 draw: [\"right\"]");
     if (!given.length && !draw.length) return { id: a.id, name: a.name, looked: true, missing, ...directionsView(ctx, a), views: count };
     if (draw.length > 8) throw fail(400, "最多 8 个方向");
     const taken = [...given.map(([k]) => k), ...draw].filter(d => now.frames[d]?.f && !now.frames[d].mirrored);
@@ -413,6 +450,32 @@ const OWN = {
     }, b.wait_ms);
   },
 
+  /** feet that point forward, for a figure whose feet are turned to us. picture: one of a foot from the side; draw: true: by the image service; neither: what it must be like */
+  async feet(ctx, b) {
+    const a = find(ctx.store, b.who), ready = await figureOf(ctx, a.id), { rig, kind } = ready, dir = ctx.store.assetDir(a.id), stand = (await cutState(ctx, a.id)).stand, had = kind.id === "human" ? F.feetOf(rig) : [];
+    if (!had.length) throw fail(400, "这个体型没有脚可以换");
+    const own = had.filter(f => f.side?.own), head = { id: a.id, name: a.name }, view = f => ({ foot: f.id, stands: f.state, forward_picture: f.side ? (f.side.own ? "own" : "automatic") : null });
+    const use = async raw => {
+      const files = filesIn(path.join(dir, "char", "rig")), info = { ...head, what: "rig", text: "换上了朝前的脚" };
+      let sides;
+      try { sides = F.footSides(rig, raw, C.paletteOf(stand.rgba)); } catch (err) { throw fail(422, `${err.message}（${raw.id}）`); }
+      const { n, out } = await undoable(ctx, files, info, async () => ({ rev: await setSides(ctx, a.id, sides, { base: b.base }), files: filesIn(path.join(dir, "char", "rig")).filter(f => !files.includes(f)) }));
+      noteChange({ by: "mcp", ...info, rev: out.rev, undo: n });
+      const now = await figureOf(ctx, a.id), walk = posesFor(ctx, now, "walk");
+      return { ...head, rev: revOf(dir), undo: n, text: info.text, feet: F.feetOf(now.rig).map(view), ...(walk.poses ? { walk: (await motionPicture(ctx, a.id, now, walk)).png } : {}) };
+    };
+    const o = F.footOrder(rig, stand);
+    if (!b.picture && b.draw !== true) return { ...head, rev: revOf(dir), feet: had.map(view), missing: F.missing(rig), order: o.prompt, ref: b64(encodePng(o.refs[0].w, o.refs[0].h, o.refs[0].rgba)) };
+    if (own.length && b.replace_edited !== true) throw fail(409, "朝前的脚是用户自己画的或者换过的。先问他，他同意了再带 replace_edited: true", { edited: true });
+    if (b.picture) return use(picture(ctx, b.picture));
+    const pick = pickService(ctx, b.service, b.model);
+    return start(async () => {
+      const r = await drawImages(ctx, { prompt: o.prompt, n: 1, size: o.size, refImages: o.refs.map(im => dataUrl(enlarge(D.solidRef(im, "transparent"), 512))), service: pick.service.id, model: pick.model, transparent: true, meta: { subject: `${one(a.name)}：朝前的脚`, kind: "prop" } }), im = r.images[0];
+      if (!im) throw fail(502, `没画成：${r.errors.join("；")}`);
+      return { ...await use(picture(ctx, im.file)), made: 1, picture: im.file, service: one(r.service), model: r.model, sheet: b64(im.png) };
+    }, b.wait_ms);
+  },
+
   async cut(ctx, b) {
     const a = find(ctx.store, b.who), now = await cutState(ctx, a.id), { stand } = now, { w, h } = stand, body = b.body;
     if (body !== undefined && !isKind(body)) throw fail(400, `不认识这种体型。有：${KINDS.map(k => `${k.id}（${k.name}：${k.about}）`).join("、")}`);
@@ -442,7 +505,7 @@ const OWN = {
     const { n, out } = await undoable(ctx, had, info, async () => { const r = await cutStand(ctx, a.id, send), keep = { ...(fresh ? {} : Object.fromEntries(parts.map(p => [p.id, p.z]))), ...(z || {}) }; if (Object.keys(keep).length) { r.rev = orderParts(ctx, a.id, keep); r.rig = (await cutState(ctx, a.id)).rig; } return { r, files: filesIn(dir).filter(f => !had.includes(f)) }; });
     noteChange({ by: "mcp", ...info, rev: out.r.rev, undo: n });
     const ready = await figureOf(ctx, a.id), walk = posesFor(ctx, ready, "walk"), move2 = walk.poses ? await motionPicture(ctx, a.id, ready, walk) : null, all = BASIC.characters(ctx).items.find(c => c.id === a.id);
-    return { id: a.id, name: a.name, rev: out.r.rev, undo: n, text, body: kind.id, body_name: kind.name, guessed: now.rig || body ? null : { sure: now.guess.sure, why: now.guess.why }, ...cutView(out.r), warnings: out.r.report.warnings || [], problems: out.r.problems.map(u => placeOf(out.r, u)), actions: (all?.actions || []).map(x => ({ id: x.id, name: x.name, motion_name: x.motion_name })), ...(move2 ? { walk: move2.png } : {}) };
+    return { id: a.id, name: a.name, rev: out.r.rev, undo: n, text, body: kind.id, body_name: kind.name, guessed: now.rig || body ? null : { sure: now.guess.sure, why: now.guess.why }, ...cutView(out.r), warnings: out.r.report.warnings || [], problems: out.r.problems.map(u => placeOf(out.r, u)), feet_out: kind.id === "human" ? F.missing(ready.rig) : [], actions: (all?.actions || []).map(x => ({ id: x.id, name: x.name, motion_name: x.motion_name })), ...(move2 ? { walk: move2.png } : {}) };
   }
 };
 

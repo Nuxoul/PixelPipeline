@@ -1,7 +1,7 @@
 // node pixel/test/moves.test.mjs — how people cut from the standing picture move (shared/rig.js): legs of 20 to 55 % of the height, bare
 // hands, a weapon from the library, big heads; and that the templates of version 2 are still recognised (shared/rig-old.js)
 import { guessJoints, guessLabels, rigFromLabels, ready } from "../shared/slice.js";
-import { renderPose, restInfo, animationFor, posePlacements, canvasForAnimation, handFor, legAngles, TEMPLATE_VERSION } from "../shared/rig.js";
+import { renderPose, restInfo, animationFor, posePlacements, canvasForAnimation, handFor, legAngles, autoLook, sideLook, TEMPLATE_VERSION } from "../shared/rig.js";
 import { oldAnimationFor } from "../shared/rig-old.js";
 import { castFigure } from "./cast-figures.mjs";
 import { chibi, side, gown } from "./slice-figures.mjs";
@@ -14,6 +14,7 @@ const solid = (m, x, y) => { const i = Math.floor(x) - m.x, j = Math.floor(y) - 
 const at = (rig, p) => posePlacements(rig, p).map;
 const V2_SUM = 2422051507;   // the same number came out of animationFor in the rig.js of version 2 (12-08, before the change)
 const V3_SUM = 4018681133;   // … of version 3 (a4ee0fa)
+const V4_SUM = 1428661632;   // … of version 4 (live on 12-08 before the feet pointed forward), with feet
 const ACTS = ["walk", "idle", "swing", "death"];
 const plain = { lower: "none", hat: null, holds: null, shield: false, cape: false, kind: "person", turn: 0.9, back: null, blade: false };
 const person = (seed, H, head, more) => { const g = castFigure(seed, { ...plain, H, head, ...more }); return { name: `头占 ${Math.round(head * 100)}%、高 ${H}`, rig: { ...rigFromLabels(g.f, g.main, g.J).rig, slice: true } }; };
@@ -30,9 +31,13 @@ const legOf = rig => { const m = at(rig, {}), by = restInfo(rig).by + 1; return 
     part("arm_front_upper", 6, 10, [3.5, 1.5], "torso", [2.5, 3.5], 9), part("arm_front_lower", 6, 12, [3.5, 1.5], "arm_front_upper", [2.5, 8.5], 10), part("arm_back_upper", 6, 10, [3.5, 1.5], "torso", [13.5, 3.5], 1), part("arm_back_lower", 6, 12, [3.5, 1.5], "arm_back_upper", [3.5, 8.5], 2),
     part("leg_front_upper", 8, 14, [4.5, 2.5], "torso", [5.5, 18.5], 4.5), part("leg_front_lower", 10, 13, [4.5, 1.5], "leg_front_upper", [3.5, 12.5], 4), part("leg_back_upper", 8, 14, [4.5, 2.5], "torso", [10.5, 18.5], 3.5), part("leg_back_lower", 10, 13, [4.5, 1.5], "leg_back_upper", [5.5, 12.5], 3)
   ] };
+  // … the same with feet of their own
+  const feet = { ...rig, parts: [...rig.parts.filter(p => !/^leg_.*_lower$/.test(p.id)), ...["front", "back"].flatMap((s, i) => [part(`leg_${s}_lower`, 8, 10, [4.5, 1.5], `leg_${s}_upper`, [[3.5, 5.5][i], 12.5], 4 - i), part(`foot_${s}`, 11, 5, [4.5, 1.5], `leg_${s}_lower`, [4.5, 8.5], 3.9 - i)])] };
   const numbers = v => ACTS.flatMap(k => [undefined, { aim: -45, reach: 30 }].map(weapon => oldAnimationFor(rig, k, { weapon, v }))), sum = v => hash([...JSON.stringify(numbers(v), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
   check(sum(2) === V2_SUM, `第 2 版模板的数字没变（${sum(2)}）`);
-  check(TEMPLATE_VERSION === 4 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
+  check(TEMPLATE_VERSION === 5 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
+  const sum4 = hash([...JSON.stringify(ACTS.flatMap(k => [undefined, { aim: -45, reach: 20 }].map(weapon => oldAnimationFor(feet, k, { weapon, v: 4 }))), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
+  check(Boolean(legAngles(feet)) && sum4 === V4_SUM, `第 4 版的数字没变（${sum4}）`);
   check(ACTS.every(k => JSON.stringify(oldAnimationFor(rig, k, { v: 3 })) === JSON.stringify(animationFor(rig, k))), "没有单独的脚的骨骼：动作还是第 3 版的");
   // (a small figure with empty hands breathes as before)
   check(["walk", "swing", "death"].every(k => JSON.stringify(oldAnimationFor(rig, k, { v: 2 }).frames) !== JSON.stringify(animationFor(rig, k).frames)), "走路、攻击、死亡和第 2 版不一样");
@@ -134,6 +139,49 @@ for (const head of [0.45, 0.3]) {
   check(!bad.calm.length, `待机：两只脚平放，一点不动${say(bad.calm)}`);
   check(!bad.lunge.length, `打中那一帧：前腿膝盖在脚上面，后腿差不多伸直、脚跟抬起${say(bad.lunge)}`);
   check(!bad.lie.length, `倒下：膝盖往前软下去，躺平以后腿差不多是直的${say(bad.lie)}`);
+}
+
+// ─── feet: as drawn when he stands, forward when he goes ───
+{
+  /** a foot turned to the viewer gets a longer one that points forward: the ankle and the sole are where they were */
+  const longer = p => { const w = Math.round(p.w * 1.6), low = (() => { for (let y = p.h - 1; y >= 0; y--) for (let x = 0; x < p.w; x++) if (p.rgba[(y * p.w + x) * 4 + 3] >= 128) return y; return p.h - 1; })(), h = low + 1, rgba = new Uint8ClampedArray(w * h * 4), px = Math.floor(p.pivot.x); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (y >= h - Math.max(2, Math.round(0.5 * h)) || Math.abs(x - px) <= 0.3 * p.w) rgba.set([60, 40, 30, 255], (y * w + x) * 4); return { rgba, w, h, pivot: { ...p.pivot } }; };
+  const turned = (rig, ids) => ({ ...rig, parts: rig.parts.map(p => (ids.includes(p.id) ? { ...p, side: longer(p) } : p)) });
+  const some = [["大头短腿", chibi.f], ["正侧面", side.f], ...Array.from({ length: 24 }, (_, i) => [`人 ${i + 1}`, castFigure(i + 1, { holds: null, shield: false }).f])].map(([name, f]) => ofCut(name, f)).filter(v => legAngles(v.rig)).map(({ name, rig }) => ({ name, rig: { ...rig, parts: rig.parts.map(({ side, ...p }) => p) } })), bad = { none: [], rule: [], knee: [], under: [], slide: [], step: [], still: [], err: [] }, J = JSON.stringify;
+  for (const [n, { name, rig }] of some.entries()) {
+    const ids = n % 3 === 2 ? ["foot_front", "foot_back"] : ["foot_front"], two = turned(rig, ids), look = J(sideLook(two)), H = rig.height, by = restInfo(rig).by, o = at(rig, {});
+    if (sideLook(rig) !== null || ACTS.some(id => animationFor(rig, id).frames.some(p => p.look)) || !autoLook(rig, [{}, { x: 3 }], { act: "walk" }).every(l => J(l) === "{}")) bad.none.push(name);
+    if (restInfo(two).by !== by || J(animationFor(two, "idle")) !== J(animationFor(rig, "idle"))) bad.still.push(name);
+    for (const [id, weapon] of [["walk"], ["swing"], ["swing", { aim: -45, reach: 0.4 * H }], ["death"]]) {
+      const an = animationFor(two, id, { weapon }), f = an.frames, has = f.map(p => (p.look ? 1 : 0)), word = has.join(""), map = f.map(p => at(two, p));
+      if (!(id === "walk" ? /^1+$/ : id === "death" ? /^01+$/ : /^0+1+0+$/).test(word) || f.some(p => p.look && J(p.look) !== look) || J(autoLook(two, f, { act: id, loop: an.loop })) !== J(f.map(p => p.look || {}))) bad.rule.push(`${name} ${id} ${word}`);
+      f.forEach((p, i) => {
+        const a = legAngles(two, p), m = map[i];
+        for (const s of ["front", "back"]) {
+          const z = m.get(`foot_${s}`), lo = o.get(`foot_${s}`), up = lo.y + lo.spr.h - z.y - z.spr.h, k = a[s].knee;
+          if (k < -3 || (up <= 0 && ((id === "walk" && k > 25.5) || (id === "swing" && k > 40.5)))) bad.knee.push(`${name} ${id} ${i + 1} ${Math.round(k)}`);
+          if (id !== "death" && up < 0) bad.under.push(`${name} ${id} ${i + 1}`);
+          // the picture changes: the ankle of a foot that stands flat is where it was
+          const was = i && map[i - 1].get(`foot_${s}`);
+          if (id === "swing" && was && was.part.rgba !== z.part.rgba && !was.angle && !z.angle && up <= 0 && lo.y + lo.spr.h - was.y - was.spr.h <= 0 && Math.abs(was.P.x - z.P.x) > 0.01) bad.slide.push(`${name} ${i + 1}`);
+        }
+        if (Math.max(...[...m.values()].filter(v => v.spr.w).map(v => v.y + v.spr.h - 1)) > by) bad.under.push(`${name} ${id} ${i + 1}`);
+      });
+      if (id === "walk") {
+        const go = (r, q) => ["front", "back"].map((s, k) => { const x = [1, 2, 3].map(i => at(r, q[(i + 4 * k) % 8]).get(`foot_${s}`).P.x); return [x[0] - x[1], x[1] - x[2]]; }).flat().join();
+        if (go(two, f) !== go(rig, animationFor(rig, "walk").frames) || new Set(go(two, f).split(",")).size !== 1) bad.step.push(`${name} ${go(two, f)}`);
+      }
+    }
+  }
+  const rig = turned(some[0].rig, ["foot_front"]), cv = canvasForAnimation(rig, [{}, { look: { foot_front: "side" } }]), pic = (r, p) => hash(renderPose(r, p, { canvas: cv }).all.rgba);
+  check(pic(rig, {}) === pic(some[0].rig, {}) && pic(rig, { look: { foot_front: "side" } }) !== pic(rig, {}) && pic(some[0].rig, { look: { foot_front: "side" } }) === pic(some[0].rig, {}), "look 写了才用朝前的脚；没有第二张图就画原来的，不出错");
+  const say = l => (l.length ? `：${l.length} 处，${l.slice(0, 4).join("；")}` : "");
+  check(some.length >= 20 && !bad.none.length, `${some.length} 个人，没有第二张图：一切照旧${say(bad.none)}`);
+  check(!bad.still.length, `待机原样，高度和地线不变${say(bad.still)}`);
+  check(!bad.rule.length, `走路每帧朝前；死亡第一帧原样；攻击从站着原样，中间一直朝前，站定换回来，不来回闪${say(bad.rule)}`);
+  check(!bad.knee.length, `换了长一点的脚，膝盖还是不往后弯、不弯过头${say(bad.knee)}`);
+  check(!bad.under.length, `脚尖脚跟都不陷进地里${say(bad.under)}`);
+  check(!bad.slide.length, `踩着换图的时候脚踝不动${say(bad.slide)}`);
+  check(!bad.step.length, `步子和原来一样长，两只脚都不滑${say(bad.step)}`);
 }
 
 console.log(fails ? `${fails} 项没过` : `全部通过（${((Date.now() - t0) / 1000).toFixed(1)} 秒）`);

@@ -15,6 +15,7 @@
  *   slice: { joints (kind.joints), labels: one letter per pixel of the standing picture, "A" = empty, "B" = kind.parts[0]… }
  *   z: { <part>: drawing order }. Its parts and grip are made from that on the fly: always read partList() / gripNow().
  * anims.<action>.template: one of the kind's own ("walk" …), or a script of the motion library ("preset:…", "mine:…"): rig-motions.js (MOT here).
+ * sides: { <foot>: key }, only when there are some: pictures of forward feet that are his own. Everything about feet is in rig-feet.js (FT here).
  * anims.<action>.fx: effects fired from its frames (only when there are some). Everything about them is in rig-fx.js (FXT here).
  */
 import { h, api, toast, navigate, modal, getPresets, CLIENT } from "./util.js";
@@ -29,6 +30,7 @@ import { KINDS, kindOf, guessKind } from "/shared/bodies.js";
 import { createFx } from "./rig-fx.js";
 import { createMotions, isScript } from "./rig-motions.js";
 import { createFollow } from "./rig-follow.js";
+import { createFeet } from "./rig-feet.js";
 
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -241,8 +243,8 @@ function showNoStand() {
         h("h3", {}, "还差一张朝右站着的图"),
         h("div", { class: "text-2" }, "骨骼是照着人物朝右站着的样子拆的，这个人物现在只有定稿，还没有朝右的图。要先在「人物动画」页把它做出来："),
         h("ol", { class: "rig-steps" },
-          h("li", {}, "定稿本来就是朝右站着的：「生成设置」里方向数选「1 个」，再点「1. 生成方向」，直接用定稿，不花钱。"),
-          h("li", {}, "定稿是正面的，或者朝别的方向：方向数选「4 个」，再点「1. 生成方向」，AI 会画出朝右的图（这一步要花出图的钱）。")),
+          h("li", {}, "定稿本来就是朝右站着的：「生成设置」里方向数选「1 个」，再点「1. 直接用定稿」。"),
+          h("li", {}, "定稿是正面的，或者朝别的方向：也选「1 个」，点「让 AI 画朝右的定稿（脚朝前）」。四个方向都要的话选「4 个」，再点「1. 生成方向」。")),
         h("div", { class: "text-2" }, "做好以后再回到这一页就能接着做骨骼。"),
         h("div", {}, h("button", { class: "btn primary", onclick: () => navigate(`#/character/${S.id}`) }, icon("character", 14), "去人物动画页做朝右的图"))))));
 }
@@ -520,7 +522,7 @@ async function loadDoc() {
     const im = await loadRgba(p.url);
     s.pics.set(p.id, { rgba: im.rgba, w: im.w, h: im.h, blank: new Uint8ClampedArray(im.rgba.length) });
   }
-  const img = await loadRgba(s.data.stand.url);
+  const sides = await FT.load(s, rig.parts), img = await loadRgba(s.data.stand.url);
   if (my !== token) return;
   s.stand = C.frameFromRegion(img.rgba, img.w, img.h);
   const labels = s.data.slice ? labelsFrom(s.data.slice.labels) : null;
@@ -533,7 +535,7 @@ async function loadDoc() {
       ? { slice: { joints: clone(s.data.slice.joints), labels: packLabels(labels) }, z: Object.fromEntries(rig.parts.map(p => [p.id, p.z])) }
       : { parts: rig.parts.map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at || p.pivot, z: p.z })), grip: rig.grip || null }),
     weaponZ: rig.weaponZ ?? R.DEFAULT_WEAPON_Z,
-    weapon: s.data.weapons.some(w => w.id === rig.weapon) ? rig.weapon : null, anims: {}
+    weapon: s.data.weapons.some(w => w.id === rig.weapon) ? rig.weapon : null, anims: {}, ...(sides ? { sides } : {})
   };
   // a fresh skeleton starts with the weapon previewed on the character page
   const known = localStorage.getItem(WEAPON_LS);
@@ -562,6 +564,7 @@ async function loadDoc() {
   s.standAt = doc.slice ? { x: 0, y: 0, canvas: rgbaToCanvas(s.stand.rgba, s.stand.w, s.stand.h) } : alignStand();
   s.saved = docKey();
   s.better = betterCut();
+  FT.news();
 }
 
 /**
@@ -611,7 +614,7 @@ function samePoses(a, b) {
   const map = (u = {}, v = {}, f) => [...new Set([...Object.keys(u), ...Object.keys(v)])].every(k => f(u[k], v[k]));
   return a.length === b.length && a.every((p, i) => {
     const q = b[i];
-    return near(p.x, q.x) && near(p.y, q.y) && Boolean(p.weaponBehind) === Boolean(q.weaponBehind) &&
+    return near(p.x, q.x) && near(p.y, q.y) && Boolean(p.weaponBehind) === Boolean(q.weaponBehind) && Boolean(p.lookOwn) === Boolean(q.lookOwn) && map(p.look || {}, q.look || {}, (u, v) => (u || "") === (v || "")) &&
       map(p.rot, q.rot, near) && map(p.shift || {}, q.shift || {}, (u, v) => near(u?.x, v?.x) && near(u?.y, v?.y)) &&
       map(p.bend || {}, q.bend || {}, (u, v) => near(u?.x, v?.x) && near(u?.fold, v?.fold)) &&
       map(p.size || {}, q.size || {}, (u, v) => SIZE_KEYS.every(k => near(u?.[k], v?.[k])));
@@ -745,15 +748,16 @@ const zNow = (d, p) => (p.id === "held" && (d.z.held === 1.5 || d.z.held === 8.4
 
 /** the document as a rig.js rig (rebuilt only when parts / grip / order changed) */
 function rigNow() {
-  const d = S.doc, key = d.slice ? `${sliceKey()}|${JSON.stringify(d.z)}|${d.weaponZ}` : JSON.stringify([d.parts, d.grip, d.weaponZ]);
+  const d = S.doc, key = (d.slice ? `${sliceKey()}|${JSON.stringify(d.z)}|${d.weaponZ}` : JSON.stringify([d.parts, d.grip, d.weaponZ])) + JSON.stringify(d.sides || 0);
   if (key !== S.rigKey) {
     const cut = d.slice ? cutNow().rig : null;
     S.rigKey = key;
     S.rigRev++;
     S.rig = {
       version: 1, view: "right", ...(d.body === "human" ? {} : { body: d.body }), slice: cut ? true : null, height: cut ? cut.height : S.base.height, weaponZ: d.weaponZ, grip: cut ? cut.grip || null : d.grip,
-      parts: cut ? cut.parts.map(p => ({ ...p, parent: p.parent || null, z: zNow(d, p) })) : d.parts.map(p => ({ ...p, ...S.pics.get(p.id) }))
+      parts: (cut ? cut.parts.map(p => ({ ...p, parent: p.parent || null, z: zNow(d, p) })) : d.parts.map(p => ({ ...p, ...S.pics.get(p.id) }))).map(p => FT.dress(p, Boolean(cut)))
     };
+    S.rig = FT.fill(S.rig, Boolean(cut));
     S.rest = R.restInfo(S.rig);
     S.reach = new Map();
   }
@@ -889,7 +893,7 @@ async function save() {
   if (S.live) endLive();
   const s = S, key = docKey(), d = clone(s.doc), cutKey = d.slice ? sliceKey() : null, cutLabels = d.slice ? labelsNow() : null;
   // everything is taken now: he may go on painting while the server is busy
-  const kind = K(), rig = { version: 1, view: "right", height: rigNow().height, weaponZ: d.weaponZ, grip: gripNow(), parts: partList().map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at, z: p.z })) };
+  const kind = K(), rig = { version: 1, view: "right", height: rigNow().height, weaponZ: d.weaponZ, grip: gripNow(), parts: rigNow().parts.map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at, z: p.z, ...FT.toSave(p, d.sides) })) };
   let refused = null;   // somebody else (an AI, another window) has saved meanwhile
   s.saving = true;
   syncTop();
@@ -909,6 +913,7 @@ async function save() {
     s.rev = r.rev;
     s.data = { ...s.data, rig: r.rig, slice: r.slice ?? s.data.slice };
     s.saved = key;
+    FT.saved(s, d.sides, r.rig.parts);
     return true;
   } catch (err) {
     toast(`保存失败：${err.message}`, "err");
@@ -950,8 +955,8 @@ async function takeDisk(data, { keep = [], onlyClean = false } = {}) {
   setPlaying(false);
   s.data = { ...s.data, rig: data.rig, slice: data.slice ?? s.data.slice, rev: data.rev };
   s.rev = data.rev;
-  edit(d => { d.anims = { ...theirs, ...mine }; if (d.weapon === was.weapon || !keep.length) d.weapon = weapon; if (!keep.length) for (const k of ["slice", "z", "parts", "grip", "weaponZ"]) if (k in was) d[k] = was[k]; });
-  s.saved = JSON.stringify({ ...s.doc, ...Object.fromEntries(["slice", "z", "parts", "grip", "weaponZ"].filter(k => k in was).map(k => [k, was[k]])), weapon, anims: theirs });
+  edit(d => { d.anims = { ...theirs, ...mine }; if (d.weapon === was.weapon || !keep.length) d.weapon = weapon; if (!keep.length) for (const k of ["slice", "z", "parts", "grip", "weaponZ", "sides"]) if (k in was) d[k] = was[k]; else if (k === "sides") delete d.sides; });
+  s.saved = JSON.stringify({ ...s.doc, ...Object.fromEntries(["slice", "z", "parts", "grip", "weaponZ"].filter(k => k in was).map(k => [k, was[k]])), ...(was.sides ? { sides: was.sides } : { sides: undefined }), weapon, anims: theirs });
   fitIfAuto();
   changed();
   return true;
@@ -1556,7 +1561,7 @@ function posePanel() {
       S.doc.weapon ? actBtn("straighten", "摆正", "把剑转到最近的清楚角度", straighten, "ghost") : null,
       isWeapon ? actBtn("reset-part", "归零", "手腕归零，剑顺着前臂", resetPart, "ghost") : null),
     turn) : null;
-  return [isWeapon ? weapon : partBox, body, isWeapon ? null : weapon,
+  return [isWeapon ? weapon : partBox, body, FT.box(), isWeapon ? null : weapon,
     h("div", { class: "rig-group" }, h("div", {}, actBtn("reset-frame", "整帧摆回站立的样子", "这一帧所有部件都回到站着的样子", resetFrame)))];
 }
 
@@ -2646,6 +2651,10 @@ const FXT = createFx({
 
 /** the window 换一个动作… and the scripts behind it (rig-motions.js) */
 const MOT = createMotions({ K, partList, rigNow, weaponNow, weaponHidden, setPlaying, ask, use: useMotion });
+
+/** the kind of motion an action is, for the feet: one of the program's own, or the kind of a script */
+const kindOfAct = act => { const t = S.doc.anims[act]?.template; return t && !isScript(t) ? t : MOT.groupOf(act); };
+const FT = createFeet({ rigNow: () => rigNow(), poseNow: () => poseNow(), framesOf: act => framesOf(act), ownFrames: () => ownFrames(), edit, group, segmented, actBtn, busy, syncs: () => U.syncs, kindOfAct, seen: () => seenList(), setSeen: k => setSeen(k) });
 
 /** what others change while it is open here (rig-follow.js) */
 const FOL = createFollow({ dirty, save, ask, redraw: () => changed(), take: takeDisk, animsOf, actionName: k => S.data.actions.find(a => a.id === k)?.name || k, motionsChanged: () => MOT.reread() });

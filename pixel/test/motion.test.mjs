@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { guessJoints, guessLabels, rigFromLabels, ready } from "../shared/slice.js";
-import { restInfo, handFor, posePlacements, legAngles, renderPose, canvasForAnimation, motionTools } from "../shared/rig.js";
+import { restInfo, handFor, posePlacements, legAngles, renderPose, canvasForAnimation, autoLook, sideLook, motionTools } from "../shared/rig.js";
 import { cleanMotion, motionFrames, checkMotion, motionUnits, MOTION_KINDS } from "../shared/motion.js";
 import { KINDS } from "../shared/bodies.js";
 import { castFigure } from "./cast-figures.mjs";
@@ -59,6 +59,26 @@ check(!weapon.length, `武器一帧都不低于地面${weapon.length ? " " + few
 check(!hits.length, `打中的那一帧，手脚在身体前面${hits.length ? " " + few(hits) : ""}`);
 check(!twice.length && !stills.length, `算两遍一模一样，每个都真的在动${twice.length + stills.length ? " " + few([...twice, ...stills]) : ""}`);
 check(all[all.length >> 1] < 60, `每个动作中间值 ${all[all.length >> 1].toFixed(1)} 毫秒，最慢 ${all.at(-1).toFixed(0)}（第一次画大图）`);
+
+// ─── the feet: as drawn when he stands, forward when he goes ───
+{
+  const J = JSON.stringify, bad = []; let n = 0;
+  for (const { name, rig } of people) {
+    const foot = rig.parts.find(p => p.id === "foot_front");
+    if (!foot || !motionUnits(rig).feet) continue;
+    // (no second picture from the cut: the far foot will do)
+    const far = rig.parts.find(p => p.id === "foot_back"), low = p => { for (let y = p.h - 1; y >= 0; y--) for (let x = 0; x < p.w; x++) if (p.rgba[(y * p.w + x) * 4 + 3] >= 128) return y; return 0; };
+    const two = sideLook(rig) ? rig : { ...rig, parts: rig.parts.map(p => (p === foot ? { ...p, side: { rgba: far.rgba, w: far.w, h: far.h, pivot: { x: Math.floor(far.pivot.x) + p.pivot.x % 1, y: low(far) - low(p) + Math.floor(p.pivot.y) + p.pivot.y % 1 } } } : p)) };
+    n++;
+    for (const m of presets) {
+      const r = motionFrames(two, m), word = r.frames.map(p => (p.look ? 1 : 0)).join(""), was = new Set(checkMotion(rig, motionFrames(rig, m)));
+      if (!(m.kind === "idle" ? /^0+$/ : m.kind === "move" ? /^1+$/ : m.kind === "death" ? /^01+$/ : /^0*1*0*$/).test(word)) bad.push(`${m.name} ${name} ${word}`);
+      bad.push(...checkMotion(two, r).filter(v => !was.has(v)).map(v => `${m.name} ${name} ${v}`));
+      if (J(autoLook(two, r.frames, { act: m.kind, loop: m.loop })) !== J(r.frames.map(p => p.look || {}))) bad.push(`${m.name} ${name} 再算一遍不一样`);
+    }
+  }
+  check(n >= 20 && !bad.length, `${n} 个人 × ${presets.length} 个动作：待机原样，移动朝前，别的动作最多换过去一次、换回来一次；膝盖、地面、脚滑都和原来一样好${bad.length ? " " + few(bad) : ""}`);
+}
 
 // ─── the rules of the script ───
 const base = people.find(p => motionUnits(p.rig).feet && !motionUnits(p.rig).held && p.rig.height > 55).rig, run = (o, rig = base, opts) => { const c = cleanMotion({ format: "motion/1", id: "t", name: "t", kind: "other", frames: 5, ...o }); return { ...c, r: c.motion && motionFrames(rig, c.motion, opts) }; };

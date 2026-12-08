@@ -293,7 +293,7 @@ try {
     const prev = () => json(hero, "char/rig/rig.prev.json");
     check(prev().sheet.raw === was && prev().parts.every(p => has(hero, p.file)), "原来的骨骼留在 rig.prev.json");
     // corrected by hand and saved again
-    check(r.body.slice.v === 5 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
+    check(r.body.slice.v === 6 && r.body.slice.own === false && r.body.rig.slice.own === false, "记下是哪一版自动分的、他没动过");
     r = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] });
     check(r.body.slice.own === false, "原样存一遍：还是没动过");
     // a cut from before there were feet, saved by version 4: it comes back as it was, so the page can still offer the new one
@@ -306,7 +306,21 @@ try {
       check(lab.some(x => x === 14 || x === 15) && was4.v === 4 && again.status === 200 && again.body.slice.v === 4 && again.body.slice.own === false && !again.body.slice.joints.ankle_front && !again.body.rig.parts.some(p => /^foot_/.test(p.id)) && again.body.slice.labels === was4.labels, "没有脚的旧划分原样存一遍：还是第 4 版、没动过、没有脚");
       fs.writeFileSync(file, keep[0]); fs.writeFileSync(png, keep[1]);
       r = await call("POST", `${rigApi}/slice`, { joints: auto, labels: [...lab] });
-      check(r.body.slice.v === 5 && r.body.rig.parts.some(p => p.id === "foot_front" && has(hero, p.file)) && Boolean(r.body.slice.joints.ankle_front), "新切的：脚和脚踝都存下来");
+      check(r.body.slice.v === 6 && r.body.rig.parts.some(p => p.id === "foot_front" && has(hero, p.file)) && Boolean(r.body.slice.joints.ankle_front), "新切的：脚和脚踝都存下来");
+    }
+    // the second picture of a foot: his own one is saved, read, kept when he cuts again, and taken away
+    {
+      const sideFile = "char/rig/part_foot_front_side.png", foot = b => b.rig.parts.find(p => p.id === "foot_front"), plain = b => b.rig.parts.map(({ url, side, ...p }) => p), pic = { w: 6, h: 4, rgba: new Uint8ClampedArray(96).fill(255) }, rig0 = r.body.rig, rev0 = (await view()).rev, put = side => call("PUT", rigApi, { rig: { ...rig0, parts: plain(r.body).map(p => (p.id === "foot_front" && side !== undefined ? { ...p, side } : p)) } });
+      const auto = foot(r.body).side || null, a = await put({ pivot: { x: 2.5, y: 1.5 }, own: true, png: pngUrl(pic) }), s = foot(await view()).side;
+      check(a.status === 200 && s.w === 6 && s.h === 4 && s.own === true && s.pivot.x === 2.5 && /part_foot_front_side\.png\?v=/.test(s.url) && has(hero, sideFile) && (await view()).rev !== rev0, "他自己的朝前的脚：存下来，读得到，版本号变了");
+      await put(undefined); check(foot(await view()).side?.own === true && has(hero, sideFile), "存别的东西没带这张图：还在");
+      const again = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] }), q = foot(again.body);
+      check(q.side?.own === true && q.side.w === 6 && q.side.h - q.side.pivot.y === q.h - q.pivot.y && has(hero, sideFile), "重切一遍：他自己的那张不动，还踩在地上");
+      check((await put({ own: true, png: "data:image/png;base64,AAAA" })).status === 400 && foot(await view()).side?.w === 6, "坏的图：说一声，原来的还在");
+      await put(null); check(!foot(await view()).side && !has(hero, sideFile), "不要了：图和记录都没了");
+      r = await call("POST", `${rigApi}/slice`, { joints: r.body.slice.joints, labels: [...lab] }); check(JSON.stringify(foot(r.body).side?.pivot ?? null) === JSON.stringify(auto?.pivot ?? null), "再切一遍：程序自己做的回来了（本来没有就没有）");
+      const c = cleanAnims({ walk: { template: "walk", frames: [{ look: { foot_front: "side", foot_back: "x", head: "side" }, lookOwn: true }, { look: {}, lookOwn: 1 }] } }).walk.frames;
+      check(JSON.stringify(c[0].look) === '{"foot_front":"side"}' && c[0].lookOwn === true && !("look" in c[1]) && !("lookOwn" in c[1]), "姿势里用哪张脚：只留认识的");
     }
     const mine = [...lab].map(x => (x === 4 || x === 5 ? x + 3 : x)), at = mine.indexOf(6), j = { ...r.body.slice.joints, hip_back: null, knee_back: null, hand_front: { x: 10.5, y: 20.5 } };
     mine[at] = 9;

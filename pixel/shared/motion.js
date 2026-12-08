@@ -10,7 +10,7 @@
  *   motionUnits(rig)                → { L, A, height, robe, parts, …}: the lengths the script counts in, in pixels
  */
 import { normAngle } from "./hands.js";
-import { forwardKinematics, partToWorld, poseFromWorld, restInfo, posePlacements, groundPose, cleanWeaponDir, isRobe, poseTools, templateTools, motionTools } from "./rig.js";
+import { forwardKinematics, partToWorld, poseFromWorld, restInfo, posePlacements, groundPose, cleanWeaponDir, isRobe, withFeet, poseTools, templateTools, motionTools } from "./rig.js";
 
 const { turnThing } = templateTools, { chain, pivotOf, turn: turned, wrapDeg, num, DEG, pxOf, shifts, offGround, notUnder, soleOf, ankleOf, putPart } = poseTools;
 const { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdOf, LOW, heldOf, carryHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection } = motionTools;
@@ -372,7 +372,8 @@ function clear(C, B, fk, A, S, arm, placed) {
   return ways.length ? ways[0].q : arm;
 }
 
-function humanFrames(rig, m, opts) {
+/** only: the numbers of the frames that are needed (the others are null) */
+function humanFrames(rig, m, opts, only = null) {
   const C = figure(rig, opts), P = plan(C, m), strikes = m.needs === "weapon", free = !C.armed && C.held, blade = free && (free.blade || free.pole) ? free : null;
   // a sword drawn in the far hand is swung by the far arm
   const armOf = strikes && blade?.side === "back" ? { near: "far", far: "near" } : { near: "near", far: "far" }, says = m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto");
@@ -387,6 +388,7 @@ function humanFrames(rig, m, opts) {
   });
   cloth(C, m, P, body);
   let frames = body.map((B, i) => {
+    if (only && !only.includes(i)) return null;
     const { f } = B, turnAll = Math.round(f.turn), sh = {};
     for (const s of SIDES) if (C.arm[s]) { const A = C.arm[s], x = (s === "near" ? 1 : -0.45) * Math.sin(f.twist * DEG) * C.wide; sh[A.id] = { x: Math.round(clamp(x, A.can[0], Math.max(A.can[1], s === "near" ? 0.5 * C.wide : 0))) }; }
     const was = body[(i + body.length - 1) % body.length], lag = i || m.loop ? clamp(was.y - B.y, -1, 1) : 0;
@@ -637,13 +639,20 @@ function bodyFrames(rig, m) {
   return { frames, d: 0, plan };
 }
 
+/** … with the feet each frame shows: as drawn where he stands, forward where he goes (rig.js autoLook) */
+function facedFrames(rig, m, opts) {
+  let out = null;
+  const frames = withFeet(rig, { act: m.kind, loop: m.loop }, (r, only) => { const q = humanFrames(r, m, opts, only); out ||= q; return q.frames; });
+  return { ...out, frames };
+}
+
 export function motionFrames(rig, motion, opts = {}) {
   const m = motion && cleaned.has(motion) ? motion : cleanMotion(motion, rig?.body || "human").motion;
   if (!m) return { id: "motion", fps: 8, loop: false, frames: [{ x: 0, y: 0, rot: {} }], hit: [], info: { d: 0, plan: [] } };
   let out;
   if (rig.body) out = bodyFrames(rig, m);
-  else if (m.kind === "death" && heldOf(rig)) { const bare = { ...rig, parts: rig.parts.filter(p => p.id !== "held") }; out = humanFrames(bare, m, opts || {}); out.frames = letGo(rig, bare, out.frames); }
-  else out = humanFrames(rig, m, opts || {});
+  else if (m.kind === "death" && heldOf(rig)) { const bare = { ...rig, parts: rig.parts.filter(p => p.id !== "held") }; out = facedFrames(bare, m, opts || {}); out.frames = letGo(rig, bare, out.frames); }
+  else out = facedFrames(rig, m, opts || {});
   return { id: m.id, fps: m.fps, loop: m.loop, frames: out.frames, hit: [...m.hit], info: { d: out.d, L: out.L || 1, plan: out.plan, kind: m.kind } };
 }
 
@@ -688,11 +697,12 @@ export function checkMotion(rig, result, { script = false } = {}) {
   });
   if (info?.plan && three) for (const [s, k] of [["near", "front"], ["far", "back"]]) {
     // where it stands: the toe, when the heel is or comes up, else the heel
-    const at = i => { const m = drawn[i].map.get(`foot_${k}`), q = soleOf(byId.get(`foot_${k}`), m.angle); return { heel: Math.floor(m.P.x) + q.heel, toe: Math.floor(m.P.x) + q.toe, pitch: -wrapDeg(m.angle) }; };
+    // (ankle: where it would be if this foot were put down flat: what stays when the picture of the foot changes)
+    const at = i => { const m = drawn[i].map.get(`foot_${k}`), q = soleOf(m.part, m.angle), flat = soleOf(m.part, 0), pitch = -wrapDeg(m.angle), x = Math.floor(m.P.x); return { heel: x + q.heel, toe: x + q.toe, pitch, ankle: x - (pitch > 0 ? flat.heel - q.heel : pitch < 0 ? flat.toe - q.toe : 0), pic: m.part.rgba }; };
     for (let i = 0; i < list.length; i++) {
       const j = (i + 1) % list.length, a = info.plan[i], b = info.plan[j];
       if ((!j && !result.loop) || !a.on[s] || !b.on[s]) continue;
-      const p = at(i), q = at(j), e = p.pitch > 0 || q.pitch > 0 ? "heel" : "toe", went = (p.pitch > 0) !== (q.pitch > 0) && p.pitch * q.pitch < 0 ? 0 : q[e] - p[e] + info.d, stepped = !info.d && Math.abs(b.dx[s] - a.dx[s]) > Math.max(1, SHORT * info.L);
+      const p = at(i), q = at(j), e = p.pic !== q.pic ? "ankle" : p.pitch > 0 || q.pitch > 0 ? "heel" : "toe", went = (p.pitch > 0) !== (q.pitch > 0) && p.pitch * q.pitch < 0 ? 0 : q[e] - p[e] + info.d, stepped = !info.d && Math.abs(b.dx[s] - a.dx[s]) > Math.max(1, SHORT * info.L);
       if (Math.abs(went) > Math.max(1, 0.012 * H) && !stepped) say(`第 ${i + 1} 到 ${j + 1} 帧：踩住的${s === "near" ? "近" : "远"}侧脚滑了 ${Math.abs(went)} 像素`);
     }
   }

@@ -58,14 +58,34 @@ export const TOWARD = {
 };
 /** the character as designed: nothing added */
 export const NO_EXTRA_ITEMS = "Do not add any weapon, shield, tool or item that the reference picture does not show.";
+/**
+ * The feet, said once more at the very end of a prompt: models like to turn the near foot toward the viewer, above all when the style or the reference picture does.
+ * A skeleton and a walk need both feet from the side. "" for views where feet do point at us or away
+ */
+const TOES = { left: ["LEFT edge of the picture", "right"], right: ["RIGHT edge of the picture", "left"] };
+export function feetLine(d) {
+  if (TOES[d]) return `FEET, this overrides the art style and the reference picture: BOTH feet, the near one and the far one, are drawn from the side with the toes pointing to the ${TOES[d][0]} and the heel on the ${TOES[d][1]}. No foot is turned toward the viewer, no toes or shoe tips face us, even if the reference picture shows a foot that way.`;
+  if (MIRROR_OF[d] || Object.values(MIRROR_OF).includes(d)) return `FEET: the toes of BOTH feet point the way the body faces, ${TOWARD[d]}, neither foot is turned another way.`;
+  return "";
+}
+/** styles with a half turned face (both eyes visible): "pure profile" would contradict them, only the body from the hips down is strict */
+export const isTurned = text => /three[- ]?quarter|\b3\/4\b|both eyes|四分之三|两只眼睛|双眼/i.test(text || "") && !/top[- ]?down|俯视/i.test(text || "");
+const TURNED = side => `SIDE VIEW facing ${side}, the head and chest turned slightly toward the viewer as the style says, but the hips, knees and the toes of BOTH feet point to the ${side} edge of the picture (no foot turned toward the viewer)`;
+/** the words for a view, in this style */
+export const viewWords = (d, style = null) => (TOES[d] && isTurned(style?.prefix) ? TURNED(d.toUpperCase()) : (DIRECTIONS[d] || DIRECTIONS.right).prompt);
+/** the same for a picture that may or may not be a figure seen from the side */
+export const FEET_IF = "If this is a character or creature seen from the side (also half turned to the side, with both eyes visible): BOTH feet are drawn from the side with the toes pointing the way it faces, no foot is turned toward the viewer.";
+/** standing still the feet stay as he designed them */
+export const FEET_STILL = "The feet stand still and look exactly as in the reference picture in every frame.";
+
 /** the {direction} of an animation prompt: the view, kept in every frame, and where the motion goes */
 const KEEP_VIEW = {
   down: "do not turn the character sideways or around", up: "do not turn the character sideways or around",
   left: "the character stays in profile, do not turn it toward or away from the viewer", right: "the character stays in profile, do not turn it toward or away from the viewer"
 };
-export function actionDirection(d) {
-  const v = DIRECTIONS[d] || DIRECTIONS.right;
-  return `${v.prompt}. Keep this exact view in EVERY frame — ${KEEP_VIEW[d] || "do not turn the character to another angle"}; attacks and movement go ${TOWARD[d] || TOWARD.right}. ${NO_EXTRA_ITEMS}`;
+export function actionDirection(d, { still = false, style = null } = {}) {
+  const v = viewWords(d, style);
+  return `${still ? v.replace(/, knees and the toes of BOTH feet point to the (\w+) edge of the picture \(no foot turned toward the viewer\)/, " and knees point to the $1 edge of the picture") : v}. Keep this exact view in EVERY frame — ${(isTurned(style?.prefix) ? null : KEEP_VIEW[d]) || "do not turn the character to another angle"}; attacks and movement go ${TOWARD[d] || TOWARD.right}. ${NO_EXTRA_ITEMS}`;
 }
 
 export const PROMPTS_VERSION = 4;

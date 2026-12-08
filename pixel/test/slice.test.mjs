@@ -1,6 +1,6 @@
 // node pixel/test/slice.test.mjs — standing picture → rig without AI (shared/slice.js), on made-up figures whose parts are known
 import { castFigure } from "./cast-figures.mjs";
-import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf, ready } from "../shared/slice.js";
+import { SLICE_PARTS, SLICE_JOINTS, guessJoints, guessLabels, cleanLabels, rigFromLabels, checkCut, pieceAt, handOf, ready, footState, sideFoot } from "../shared/slice.js";
 import { PART_IDS } from "../shared/parts.js";
 import { frameFromRegion } from "../shared/character.js";
 import { renderPose, restInfo, animationFor, forwardKinematics, posePlacements, partToWorld, canvasForAnimation, handFor, bakeAnimation } from "../shared/rig.js";
@@ -157,6 +157,38 @@ function motion(name, rig, H, up = 2) {
   // an ankle moved by hand: the line between shin and foot goes with it, nothing else changes
   const up = { ...J, ankle_front: { x: J.ankle_front.x, y: J.ankle_front.y - 3 } }, l = guessLabels(f, up), n = (q, id) => q.filter(v => v === L[id]).length, leg = v => /^(leg|foot)_front/.test(SLICE_PARTS[v - 1]?.id || ""), others = l.every((v, i) => v === full[i] || (leg(v) && leg(full[i]))) && Math.abs(n(l, "leg_front_upper") - n(full, "leg_front_upper")) <= 3;
   check(n(l, "foot_front") > n(full, "foot_front") && others, `拖脚踝：脚和小腿的分界跟着走，别的不变（脚 ${n(full, "foot_front")} → ${n(l, "foot_front")} 像素）`);
+}
+
+// ─── feet that point at us get a second picture that points forward ───
+{
+  const people = Array.from({ length: 40 }, (_, k) => castFigure(53000 + k, { kind: "person", lower: "none", turn: 1, apart: 0.2, shield: false, holds: null, boots: "boot", H: [48, 64, 110][k % 3] })), bad = [];
+  let turned = 0;
+  for (const g of people) {
+    const J = guessJoints(g.f), lab = guessLabels(g.f, J), was = rigFromLabels(g.f, lab, J).rig, st = footState(was), near = was.parts.find(p => p.id === "foot_front");
+    if (st.foot_front !== "forward" || st.foot_back !== "forward") continue;
+    if (was.parts.some(p => p.side)) bad.push(`${g.seed}：两只脚都朝前还多做了一张`);
+    // the same person with the near foot turned to us: no toes in front of the shin
+    const f = { ...g.f, rgba: g.f.rgba.slice() }, l = lab.slice();
+    let made = null;
+    for (let from = Math.ceil(J.ankle_front.x + near.w); from > J.ankle_front.x + 1; from--) {
+      for (let i = 0; i < l.length; i++) if (l[i] === L.foot_front && i % f.w >= from) { f.rgba.fill(0, i * 4, i * 4 + 4); l[i] = 0; }
+      f.rgba = f.rgba.slice(); made = rigFromLabels(f, l, J);
+      if (footState(made.rig).foot_front === "out") break;
+    }
+    const { rig, report } = made, p = rig.parts.find(q => q.id === "foot_front"), s = p.side;
+    if (footState(rig).foot_front !== "out") continue;
+    turned++;
+    if (report.match !== 1 || restDiff(rig, f)) bad.push(`${g.seed}：站着不是原图`);
+    if (!s) { bad.push(`${g.seed}：没有朝前的图`); continue; }
+    if (s.h - s.pivot.y !== p.h - p.pivot.y || s.pivot.x % 1 !== 0.5) bad.push(`${g.seed}：脚踝和脚底对不上`);
+    if (s.w - s.pivot.x <= p.w - p.pivot.x) bad.push(`${g.seed}：脚尖没有伸到前面`);
+    // a big picture of a foot, as the AI draws it
+    const K = 9, big = { w: s.w * K, h: s.h * K, rgba: new Uint8ClampedArray(s.w * s.h * K * K * 4) }; for (let y = 0; y < big.h; y++) for (let x = 0; x < big.w; x++) { const i = (Math.floor(y / K) * s.w + Math.floor(x / K)) * 4; big.rgba.set(s.rgba.subarray(i, i + 4), (y * big.w + x) * 4); }
+    const own = sideFoot(rig, "foot_front", big, { own: true });
+    if (!own || own.own !== true || own.h - own.pivot.y !== p.h - p.pivot.y || own.w > 1.8 * s.w || own.w < 0.55 * s.w) bad.push(`${g.seed}：大图缩出来不对（${own?.w}×${own?.h}，应该和 ${s.w}×${s.h} 差不多）`);
+  }
+  check(turned >= 5 && !bad.length, `近侧脚对着我们的 ${turned} 个人：多一张朝前的，脚踝、脚底对得上，站着不变；本来就朝前的不多做${bad.length ? `\n     ${bad.slice(0, 8).join("\n     ")}` : ""}`);
+  check(sideFoot(rigFromLabels(chibi.f, guessLabels(chibi.f), guessJoints(chibi.f)).rig, "foot_front", { rgba: new Uint8ClampedArray(400), w: 10, h: 10 }) === null, "空的图做不出脚：null");
 }
 
 // ─── the rig ───

@@ -40,6 +40,7 @@ function made(r) {
 
 const CHANGES = `"changes" is a list, done one after the other (frame numbers as they are at that moment):
 { "do": "pose", "frame": 3 or [3, 4] or "all", "turn": { "arm_front_upper": -20 }, "move": [x, y] (the whole figure), "shift": { "head": [0, -1] } (one part), "weapon_behind": true } adds to what is there; with "set": true these are the new values
+{ "do": "feet", "frame": 3 or [3, 4] or "all", "feet": "auto" (standing: as drawn, moving: forward) | "as_drawn" | "forward" }
 { "do": "insert", "frame": 2 } a new frame halfway between 2 and 3 · { "do": "copy", "frame": 2, "to": 5 } (with "over": true in the place of 5) · { "do": "delete", "frame": 4 } · { "do": "move", "frame": 4, "to": 1 } · { "do": "mirror_order" } backwards`;
 
 export const CHARACTER_TOOLS = [
@@ -119,11 +120,19 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     inputSchema: obj({
       character: WHO, body: { type: "string", enum: ["human", "dragon", "beast", "flyer", "slime", "snake", "spider"], description: "default: what it looks like. human = anything with head, arms and two legs" },
       paint: { type: "array", items: { type: "object" }, description: 'give pixels to another part: [{ "part": "arm_front_lower", "box": [x0, y0, x1, y1] or "pixels": [[x, y], …] }]. front = near side' }, joints: { type: "object", description: '{ "knee_front": [x, y] }' },
-      order: { type: "object", description: '{ "arm_back_upper": 3 }: higher = nearer to the viewer' }, parts_sheet: str('people only, when cutting goes wrong: a picture with all parts drawn apart; "draw" = the image service draws it; "order" = show what it must be like'), restart: yes("cut by itself again, forget corrections"), job: WORD, nothing_new: yes("only show how it is cut now"), replace_edited: AGREED
+      order: { type: "object", description: '{ "arm_back_upper": 3 }: higher = nearer to the viewer' }, parts_sheet: str('people only, when cutting goes wrong: a picture with all parts drawn apart; "draw" = the image service draws it; "order" = show what it must be like'), feet: str('when both feet are turned to the viewer: "draw" = the image service draws one that points forward, used when he moves; or a picture of one; "order" = show what it must be like'), restart: yes("cut by itself again, forget corrections"), job: WORD, nothing_new: yes("only show how it is cut now"), replace_edited: AGREED
     }, ["character"]),
     async run(s, a, signal) {
+      if (a.feet || a.job) {
+        const r = a.job ? s.saw(await s.pixel("/api/mcp/generated", { body: { job: a.job }, signal })) : await change(s, "feet", a.character, { ...(a.feet === "draw" ? { draw: true } : a.feet === "order" ? {} : { picture: a.feet }), replace_edited: a.replace_edited === true }, signal);
+        const state = r.feet?.map(f => `${f.foot}: stands ${f.stands === "out" ? "turned to the viewer" : "pointing forward"}${f.forward_picture ? `, has a forward picture (${f.forward_picture})` : ""}`).join("; ");
+        if (r.running) return `It is still being drawn (${r.seconds} seconds so far), it goes on by itself. Call cut_skeleton { "character": "${a.character}", "job": "${r.job}" } to wait.`;
+        if (r.feet && r.order) return { text: `"${r.name}", ${state}.${r.missing.length ? "" : " Nothing is missing."}\nA picture of ONE foot from the side, toes to the right, from the ankle down, nothing else. The text for an image model, the reference picture is below:\n${r.order}\nBring it in with import_image, then cut_skeleton with "feet": its name.`, images: [r.ref] };
+        if (r.feet) return { text: `${r.made ? `1 picture made (${r.model}, ${r.service}): ${r.picture}. ` : ""}Done, "${r.name}": ${r.text}. ${state}. Standing he keeps his own feet, moving they point forward; single frames: edit_frames.\nThe last picture shows him walking. To take it back: undo_last.`, images: [...(r.sheet ? [r.sheet] : []), ...(r.walk ? [r.walk] : [])] };
+        a.was = r;   // (a job of the other kind: a parts sheet)
+      }
       if (a.parts_sheet || a.job) {
-        const r = a.job ? s.saw(await s.pixel("/api/mcp/generated", { body: { job: a.job }, signal })) : await change(s, "parts", a.character, { ...(a.parts_sheet === "draw" ? { draw: true } : a.parts_sheet === "order" ? {} : { picture: a.parts_sheet }), replace_edited: a.replace_edited === true }, signal);
+        const r = a.was ? a.was : a.job ? s.saw(await s.pixel("/api/mcp/generated", { body: { job: a.job }, signal })) : await change(s, "parts", a.character, { ...(a.parts_sheet === "draw" ? { draw: true } : a.parts_sheet === "order" ? {} : { picture: a.parts_sheet }), replace_edited: a.replace_edited === true }, signal);
         if (r.running) return `The parts sheet is still being drawn (${r.seconds} seconds so far), it goes on by itself. Call cut_skeleton { "character": "${a.character}", "job": "${r.job}" } to wait.`;
         if (r.order) return { text: `A parts sheet is one picture (${r.size}) with every part of the figure drawn apart, in this order and these places. The text for an image model, the reference picture is below:\n${r.order}\nDraw it, bring it in with import_image, then cut_skeleton with "parts_sheet": its r… name.`, images: [r.ref] };
         const paid = r.paid ? `1 picture made (${r.model}, ${r.service}). ` : "", warn = r.warnings?.length ? `\n${r.warnings.map(w => `- ${w}`).join("\n")}` : "";
@@ -134,7 +143,7 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
       if (r.none) return { text: `"${r.name}" has no skeleton yet. Its standing picture is ${r.size.join("x")}; it looks like: ${r.body} (${r.body_name}). Call cut_skeleton without nothing_new.`, images: [r.png] };
       const unsure = r.guessed && !r.guessed.sure ? ` (guessed, not sure: ${r.guessed.why}; another one: "body")` : "";
       return {
-        text: `"${r.name}": ${look ? "cut as" : `${r.text}, as`} ${r.body} (${r.body_name})${unsure}.\nFirst picture: the figure, and beside it the same in parts: numbers = parts, white dots = joints, ruler = places.\nParts: ${r.parts.map(p => `${p.n} ${p.id} (${p.name}) [${p.box.join(",")}]${p.z === null ? "" : ` z${p.z}`}`).join("; ")}${r.missing.length ? `\nNot in this picture: ${r.missing.map(p => p.id).join(", ")}` : ""}\nJoints: ${Object.entries(r.joints).map(([k, v]) => `${k} ${v.join(",")}`).join("; ")}${r.problems.length ? `\nPerhaps wrong, look there:\n${r.problems.map(p => `- ${p.text} [${p.box.join(",")}]`).join("\n")}` : "\nThe checker found nothing doubtful. Look yourself all the same."}${r.warnings?.length ? `\n${r.warnings.map(w => `- ${w}`).join("\n")}` : ""}${look ? "" : `\n${r.walk ? "Second picture: walking. " : ""}Something moves with the wrong part: cut_skeleton again with "paint". Actions: ${r.actions.map(x => `${x.id}/${one(x.name)}${x.motion_name ? ` = ${one(x.motion_name)}` : ""}`).join(", ")}. Next: look at the others, set_action for another motion, then export. To take it back: undo_last.`}`,
+        text: `"${r.name}": ${look ? "cut as" : `${r.text}, as`} ${r.body} (${r.body_name})${unsure}.\nFirst picture: the figure, and beside it the same in parts: numbers = parts, white dots = joints, ruler = places.\nParts: ${r.parts.map(p => `${p.n} ${p.id} (${p.name}) [${p.box.join(",")}]${p.z === null ? "" : ` z${p.z}`}`).join("; ")}${r.missing.length ? `\nNot in this picture: ${r.missing.map(p => p.id).join(", ")}` : ""}\nJoints: ${Object.entries(r.joints).map(([k, v]) => `${k} ${v.join(",")}`).join("; ")}${r.problems.length ? `\nPerhaps wrong, look there:\n${r.problems.map(p => `- ${p.text} [${p.box.join(",")}]`).join("\n")}` : "\nThe checker found nothing doubtful. Look yourself all the same."}${r.warnings?.length ? `\n${r.warnings.map(w => `- ${w}`).join("\n")}` : ""}${look ? "" : `\n${r.walk ? "Second picture: walking. " : ""}${r.feet_out?.length ? `The feet are turned to the viewer (${r.feet_out.join(", ")}) and there is no forward one to walk with: cut_skeleton with "feet": "draw" makes it. ` : ""}Something moves with the wrong part: cut_skeleton again with "paint". Actions: ${r.actions.map(x => `${x.id}/${one(x.name)}${x.motion_name ? ` = ${one(x.motion_name)}` : ""}`).join(", ")}. Next: look at the others, set_action for another motion, then export. To take it back: undo_last.`}`,
         images: [r.png, ...(r.walk ? [r.walk] : [])]
       };
     }
@@ -152,7 +161,7 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     }
   },
   {
-    name: "directions", description: "Front, back and other views of a character (4 or 8, left is mirrored). Without pictures and draw: shows what there is. The skeleton moves only the side views, draw_animation the others. 四方向 / 八方向。",
+    name: "directions", description: "Front, back and other views of a character (4 or 8, left is mirrored). Without pictures and draw: shows what there is. draw right: the side view anew from the design, both feet pointing forward. The skeleton moves only the side views, draw_animation the others. 四方向 / 八方向。",
     inputSchema: obj({
       character: WHO, views: { type: "integer", enum: [4, 8] }, pictures: { type: "object", description: '{ "down": "c…" }: your own pictures. down = front, up = back' },
       draw: { type: "array", items: { type: "string" }, description: 'e.g. ["down", "up"] by the image service, one picture each' }, note: WORD, style: WORD, service: WORD, model: WORD,

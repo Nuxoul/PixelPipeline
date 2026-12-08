@@ -597,11 +597,11 @@ async function stepsFromRaws(rawFiles, stand) {
   return C.stepWalk(steps, stand);
 }
 
-async function generateDirections() {
+/** one direction only (side view): the concept itself, or draw: the AI turns it to the right, with both feet pointing forward */
+async function generateDirections({ draw = false } = {}) {
   if (!S || S.busy) return;
-  if (!ensurePicked()) return;
   const set = dirSet();
-  if (set.length === 1) {               // side view only: the concept is the direction
+  if (set.length > 1 || draw) { if (!ensurePicked()) return; } else {
     S.dirs.right = { frame: C.cloneFrame(S.concept), status: "done", mirrored: false, warnings: [], fromConcept: true };
     drawAll(); scheduleSave(); return;
   }
@@ -612,7 +612,7 @@ async function generateDirections() {
   drawAll();
   const prompt = S.prompts.directionsOverride?.trim() || directionsPrompt();
   try {
-    if (S.settings.dirMode === "sheet") {
+    if (S.settings.dirMode === "sheet" && list.length > 1) {
       const r = await runGenerate({ prompt, refFrame: S.concept, count: list.length, grid: { cols: list.length, rows: 1 }, match: false });
       list.forEach((d, i) => { S.dirs[d] = { frame: r.frames[i], rawFile: r.rawFile, status: "done", mirrored: false, warnings: r.warnings, prompt }; });
     } else {
@@ -648,7 +648,7 @@ async function generateDirections() {
       const src = mirrorSource(d);
       if (src && S.dirs[src]?.frame) S.dirs[d] = { frame: C.mirrorFrame(S.dirs[src].frame), status: "done", mirrored: true, warnings: [] };
     }
-    toast(`方向做好了（${list.length} 个${S.settings.mirror ? "，左边是镜像的" : ""}）`, "ok");
+    toast(set.length === 1 ? "朝右的定稿画好了" : `方向做好了（${list.length} 个${S.settings.mirror ? "，左边是镜像的" : ""}）`, "ok");
   } catch (err) {
     for (const d of set) S.dirs[d] = { ...(S.dirs[d] || {}), status: "error", error: err.message };
     if (!/abort/i.test(err.message)) toast(`生成方向失败：${err.message}`, "err");
@@ -789,7 +789,7 @@ function stopAll() {
 
 // ─── page ──────────────────────────────────────────────────────────────────────
 
-let progressEl = null, countEl = null, dirsEl = null, gridEl = null, stepperEl = null, settingsMetaEl = null, actionsMetaEl = null;
+let dirBtnsEl = null, progressEl = null, countEl = null, dirsEl = null, gridEl = null, stepperEl = null, settingsMetaEl = null, actionsMetaEl = null;
 
 function progress(t) { if (progressEl) progressEl.textContent = t; }
 
@@ -857,7 +857,7 @@ async function renderCharacter(el, id) {
   countEl = h("span", { class: "tag" });
   progressEl = h("span", { class: "char-progress" });
   el.append(h("div", { class: "card char-bar" },
-    h("button", { class: "btn", onclick: generateDirections }, icon("character", 14), "1. 生成方向"),
+    dirBtnsEl = h("span", { class: "char-bar-dirs" }),
     h("button", { class: "btn primary", onclick: () => generateAll() }, icon("sparkle", 14), "2. 生成全部动画"),
     h("button", { class: "btn ghost", onclick: () => { if (confirm("把所有动画都重新生成一遍？会按格子数重新花钱。（骨骼做的格子不动）")) generateAll({ redo: true }); } }, icon("refresh", 14), "全部重做"),
     h("button", { class: "btn ghost danger", onclick: stopAll }, icon("stop", 13), "停止"),
@@ -1031,7 +1031,20 @@ function updateSummaries() {
   }
 }
 
+/** 「1.」 of the bar: with one direction there are two ways to get it */
+function drawDirButtons() {
+  if (!dirBtnsEl) return;
+  const one = dirSet().length === 1, mode = one ? "1" : "n";
+  if (dirBtnsEl.dataset.mode === mode) return;
+  dirBtnsEl.dataset.mode = mode;
+  dirBtnsEl.replaceChildren(...(one
+    ? [h("button", { class: "btn", "data-act": "dir-concept", title: "定稿就是朝右站着的：原样拿来用。骨骼动画动起来的时候，脚会自动换成朝前的", onclick: () => generateDirections() }, icon("character", 14), "1. 直接用定稿"),
+       h("button", { class: "btn", "data-act": "dir-draw", title: "照着定稿重新画一张朝右站着的，两只脚的脚尖都朝前", onclick: () => generateDirections({ draw: true }) }, icon("sparkle", 14), "让 AI 画朝右的定稿（脚朝前）")]
+    : [h("button", { class: "btn", "data-act": "dirs", onclick: () => generateDirections() }, icon("character", 14), "1. 生成方向")]));
+}
+
 function updateStepper() {
+  drawDirButtons();
   if (!S || !stepperEl) return;
   const dirs = dirSet();
   const dirDone = dirs.filter(d => Boolean(S.dirs[d]?.frame)).length;

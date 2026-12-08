@@ -244,6 +244,11 @@ details.char-fold > summary .fold-meta {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-md);
 }
+.char-bar-dirs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .char-bar-sep {
   width: 1px;
   height: 20px;

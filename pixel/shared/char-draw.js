@@ -16,10 +16,12 @@ import * as HD from "./hands.js";
 
 export const withStyle = (style, text) => (style?.prefix ? `${style.prefix.trim()} ${text}` : text);
 export const bgPrompt = settings => C.BACKGROUNDS[settings.bg] || C.BACKGROUNDS.transparent;
-export const directionPrompt = (d, { settings, prompts, style = null, height }) => withStyle(style, C.buildPrompt(prompts.direction, { view: `${C.DIRECTIONS[d].prompt}. ${C.NO_EXTRA_ITEMS}`, bg: bgPrompt(settings), note: settings.note, height }));
-export const directionsPrompt = (list, { settings, prompts, style = null, height }) => withStyle(style, C.buildPrompt(prompts.directions, {
-  count: list.length, list: list.map((d, i) => `${i + 1}) ${C.DIRECTIONS[d].prompt}`).join(", "), bg: bgPrompt(settings), note: [C.NO_EXTRA_ITEMS, settings.note].filter(Boolean).join(" "), height
-}));
+/** the last word is about the feet, whatever the style, his own template or his notes say */
+const withFeet = (text, d) => [text, C.feetLine(d)].filter(Boolean).join(" ");
+export const directionPrompt = (d, { settings, prompts, style = null, height }) => withFeet(withStyle(style, C.buildPrompt(prompts.direction, { view: `${C.viewWords(d, style)}. ${C.NO_EXTRA_ITEMS}`, bg: bgPrompt(settings), note: settings.note, height })), d);
+export const directionsPrompt = (list, { settings, prompts, style = null, height }) => [withStyle(style, C.buildPrompt(prompts.directions, {
+  count: list.length, list: list.map((d, i) => `${i + 1}) ${C.viewWords(d, style)}`).join(", "), bg: bgPrompt(settings), note: [C.NO_EXTRA_ITEMS, settings.note].filter(Boolean).join(" "), height
+})), ...list.map((d, i) => (d === "left" || d === "right" ? `View ${i + 1}: ${C.feetLine(d)}` : ""))].filter(Boolean).join(" ");
 export function solidRef(img, bg) {
   const c = { magenta: [255, 0, 255], green: [0, 255, 0] }[bg] || [255, 255, 255], out = img.rgba.slice();
   for (let i = 0; i < out.length; i += 4) { const a = out[i + 3] / 255; for (let k = 0; k < 3; k++) out[i + k] = out[i + k] * a + c[k] * (1 - a); out[i + 3] = 255; }
@@ -31,13 +33,17 @@ export const mirrorSource = (d, set, mirror) => (mirror && C.MIRROR_OF[d] && set
 // ─── the cells: one action in one view ─────────────────────────────────────────
 
 const words = (...list) => list.filter(s => s?.trim()).join(" ");
-export const stepPrompt = (d, legs, { settings, prompts, style = null, height, extra = "" }) => withStyle(style, C.buildPrompt(prompts.step || C.DEFAULT_PROMPTS.step, { view: `${C.DIRECTIONS[d].prompt}. ${C.NO_EXTRA_ITEMS}`, legs, bg: bgPrompt(settings), note: words(settings.note, extra), height }));
-export const stripPrompt = (a, d, { settings, prompts, style = null, height }) => withStyle(style, C.buildPrompt(prompts.strip, { count: a.frames, layout: C.layoutWords(C.gridFor(a.frames, settings.layout)), action: a.prompt, direction: C.actionDirection(d), bg: bgPrompt(settings), note: settings.note, height }));
+export const stepPrompt = (d, legs, { settings, prompts, style = null, height, extra = "" }) => withFeet(withStyle(style, C.buildPrompt(prompts.step || C.DEFAULT_PROMPTS.step, { view: `${C.viewWords(d, style)}. ${C.NO_EXTRA_ITEMS}`, legs, bg: bgPrompt(settings), note: words(settings.note, extra), height })), d);
+const isStill = a => /^(idle|stand)/i.test(String(a.id || "")) || /待机|站立/.test(String(a.name || ""));
+export function stripPrompt(a, d, { settings, prompts, style = null, height }) {
+  const still = isStill(a), text = withStyle(style, C.buildPrompt(prompts.strip, { count: a.frames, layout: C.layoutWords(C.gridFor(a.frames, settings.layout)), action: a.prompt, direction: C.actionDirection(d, { still, style }), bg: bgPrompt(settings), note: settings.note, height }));
+  return still ? `${text} ${C.FEET_STILL}` : withFeet(text, d);
+}
 /** guided pose: picture 1 = the standing picture with the legs as coloured lines, picture 2 = the standing picture */
 export function stepOrder(d, i, stand, o) {
   const poses = C.stepPoses(d), pose = poses[i], bob = C.stepBob(i, poses.length);
   if (!pose.guide) return { prompt: stepPrompt(d, pose.legs, o), refs: [C.placeFrame(stand, C.canvasFor([stand], 4))], bob };
-  return { prompt: withStyle(o.style, C.guidePrompt({ view: C.DIRECTIONS[d].prompt, height: stand.by + 1, bg: bgPrompt(o.settings), note: words(o.settings.note, o.extra) })), refs: [C.walkGuide(stand, d, i), C.placeFrame(stand, C.canvasFor([stand], 6))], bob };
+  return { prompt: withFeet(withStyle(o.style, C.guidePrompt({ view: C.viewWords(d, o.style), height: stand.by + 1, bg: bgPrompt(o.settings), note: words(o.settings.note, o.extra) })), d), refs: [C.walkGuide(stand, d, i), C.placeFrame(stand, C.canvasFor([stand], 6))], bob };
 }
 export function cutStep(raw, stand, bob, settings, palette) { const o = procOpts(settings, palette, stand.by + 1); return C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors, bob }); }
 /** first guesses: the hand at waist height; a swinging action (攻击) turns the weapon with the arm */

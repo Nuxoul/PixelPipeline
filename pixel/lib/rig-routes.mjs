@@ -50,6 +50,7 @@ import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { generateImages } from "./ai.mjs";
 import { readPicture, readableRaw } from "./pictures.mjs";
 import * as R from "../shared/rig.js";
+import { missing, withSides } from "../shared/feet.js";
 import * as P from "../shared/parts.js";
 import { kindOf, isKind, guessKind } from "../shared/bodies.js";
 import * as C from "../shared/character.js";
@@ -108,6 +109,10 @@ const RIG_JSON = "char/rig/rig.json";
 const PREV_JSON = "char/rig/rig.prev.json";
 const LABELS_PNG = "char/rig/labels.png";
 const partRel = pid => `char/rig/part_${pid}.png`;
+/** the second picture of a part (docs/脚的朝向.md): only feet have one, the foot pointing forward */
+const sideRel = pid => `char/rig/part_${pid}_side.png`, HAS_SIDE = /^foot_(front|back)$/;
+/** every picture of these parts */
+const partFiles = parts => (parts || []).flatMap(p => (p.side ? [partRel(p.id), sideRel(p.id)] : [partRel(p.id)]));
 const readRig = dir => readJson(path.join(dir, RIG_JSON), null);
 
 /** what the skeleton is like now, as a short number: its file (without the time it was saved) and its pictures. null = there is none */
@@ -115,7 +120,7 @@ export function revOf(dir) {
   const rig = readRig(dir);
   if (!rig) return null;
   const h = createHash("sha1").update(JSON.stringify({ ...rig, updatedAt: 0 }));
-  for (const f of [LABELS_PNG, ...(rig.parts || []).map(p => partRel(p.id))]) { h.update(f); try { h.update(fs.readFileSync(path.join(dir, f))); } catch { /* not there */ } }
+  for (const f of [LABELS_PNG, ...partFiles(rig.parts)]) { h.update(f); try { h.update(fs.readFileSync(path.join(dir, f))); } catch { /* not there */ } }
   return h.digest("hex").slice(0, 16);
 }
 
@@ -134,10 +139,11 @@ export function loadRigPictures(dir, rig) {
   for (const p of rig?.parts || []) {
     const f = path.join(dir, partRel(p.id));
     if (!PART_ID.test(p.id || "") || !fs.existsSync(f)) continue;
-    const im = decodePng(fs.readFileSync(f));
     // see-through pixels would mix differently once the body is split in two layers: a pixel is there or it isn't
-    for (let i = 3; i < im.rgba.length; i += 4) im.rgba[i] = im.rgba[i] >= 128 ? 255 : 0;
-    parts.push({ ...p, rgba: im.rgba, w: im.w, h: im.h });
+    const read = file => { const im = decodePng(fs.readFileSync(file)); for (let i = 3; i < im.rgba.length; i += 4) im.rgba[i] = im.rgba[i] >= 128 ? 255 : 0; return im; };
+    const im = read(f), { side, ...q } = p, sf = path.join(dir, sideRel(p.id));
+    parts.push({ ...q, rgba: im.rgba, w: im.w, h: im.h });
+    if (side && HAS_SIDE.test(p.id) && fs.existsSync(sf)) { const at = read(sf); parts.at(-1).side = { ...side, rgba: at.rgba, w: at.w, h: at.h }; }
   }
   return { ...rig, parts };
 }
@@ -222,7 +228,7 @@ function rigView(ctx, id) {
   }
   return {
     ok: true, rev: revOf(dir),
-    rig: rig && { ...rig, parts: (rig.parts || []).map(p => ({ ...p, url: fileUrl(id, partRel(p.id), dir) })) },
+    rig: rig && { ...rig, parts: (rig.parts || []).map(p => ({ ...p, url: fileUrl(id, partRel(p.id), dir), ...(p.side ? { side: { ...p.side, url: fileUrl(id, sideRel(p.id), dir) } } : {}) })) },
     stand,
     actions: actionsOf(store, asset, work),
     weapons: weaponsList(store),
@@ -234,7 +240,7 @@ function rigView(ctx, id) {
 
 const point = (v, d) => ({ x: r3(num(v?.x, -4096, 4096, d.x)), y: r3(num(v?.y, -4096, 4096, d.y)) });
 
-/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, size {}, weaponBehind */
+/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, size {}, weaponBehind, look { foot: "side" }, lookOwn (he chose that himself) */
 export function cleanPose(p) {
   const o = { x: r3(num(p?.x, -4096, 4096, 0)), y: r3(num(p?.y, -4096, 4096, 0)), rot: {} };
   if (p?.rot && typeof p.rot === "object") {
@@ -265,6 +271,8 @@ export function cleanPose(p) {
     if (Object.keys(s).length) o.size = s;
   }
   if (p?.weaponBehind) o.weaponBehind = true;
+  if (p?.look && typeof p.look === "object") { const e = Object.entries(p.look).filter(([k, v]) => HAS_SIDE.test(k) && v === "side"); if (e.length) o.look = Object.fromEntries(e); }
+  if (p?.lookOwn === true) o.lookOwn = true;
   return o;
 }
 
@@ -344,17 +352,29 @@ function saveRigFromBody(ctx, dir, b, old) {
     if (!size) throw fail(400, `部件 ${pid} 没有图（新部件要带 png）`);
     const { w, h } = size;
     if (!(w > 0 && h > 0) || w > MAX_PART || h > MAX_PART) throw fail(400, `部件 ${pid} 的图是 ${w}×${h}，最大 ${MAX_PART}×${MAX_PART}`);
-    list.push({ p, pid, png, w, h });
+    // the second picture: side.png = a new one, without png = as it is (here), null = none any more, not given = whatever there is
+    let side = null;
+    const had = old?.parts?.find(q => q.id === pid)?.side, want = p.side === undefined ? had : p.side;
+    if (want && typeof want === "object" && HAS_SIDE.test(pid)) {
+      let pic = null, at = null;
+      if (src && want.png) { try { pic = at = ctx.pngFromDataUrl(want.png); } catch { throw fail(400, `部件 ${pid} 朝前的图读不出来（要是 PNG）`); } }
+      else if (fs.existsSync(path.join(dir, sideRel(pid)))) at = pngSize(fs.readFileSync(path.join(dir, sideRel(pid))));
+      if (at && (!(at.w > 0 && at.h > 0) || at.w > MAX_PART || at.h > MAX_PART)) throw fail(400, `部件 ${pid} 朝前的图是 ${at.w}×${at.h}，最大 ${MAX_PART}×${MAX_PART}`);
+      if (at) side = { w: at.w, h: at.h, pivot: point(want.pivot, had?.pivot || { x: at.w / 2, y: at.h / 2 }), ...(want.own ? { own: true } : {}), buf: pic?.buf || null };
+    }
+    list.push({ p, pid, png, w, h, side });
   }
   if (!list.some(({ p }) => !p.parent)) throw fail(400, `没有根部件（${own ? kind.info.get(kind.root).name : "躯干"}不能挂在别的部件上）`);
   fs.mkdirSync(path.join(dir, "char", "rig"), { recursive: true });
-  const parts = list.map(({ p, pid, png, w, h }) => {
+  const parts = list.map(({ p, pid, png, w, h, side: second }) => {
     if (png) fs.writeFileSync(path.join(dir, partRel(pid)), png.buf);
+    const { buf, ...side } = second || {};
+    if (buf) fs.writeFileSync(path.join(dir, sideRel(pid)), buf);
     const pivot = point(p.pivot, { x: w / 2, y: h / 2 });
     const parent = typeof p.parent === "string" && PART_ID.test(p.parent) && p.parent !== pid ? p.parent : null;
-    return { id: pid, w, h, pivot, parent, at: point(p.at, parent ? { x: 0, y: 0 } : pivot), z: Number.isFinite(+p.z) ? +p.z : ((own ? kind.info.get(pid) : P.PART_SPEC[pid])?.z ?? 5), file: partRel(pid) };
+    return { id: pid, w, h, pivot, parent, at: point(p.at, parent ? { x: 0, y: 0 } : pivot), z: Number.isFinite(+p.z) ? +p.z : ((own ? kind.info.get(pid) : P.PART_SPEC[pid])?.z ?? 5), file: partRel(pid), ...(second ? { side: { ...side, file: sideRel(pid) } } : {}) };
   });
-  const keep = new Set(parts.map(p => `part_${p.id}.png`));
+  const keep = new Set(partFiles(parts).map(f => path.basename(f)));
   for (const f of fs.readdirSync(path.join(dir, "char", "rig"))) if (/^part_[a-z0-9_]+\.png$/.test(f) && !keep.has(f)) fs.rmSync(path.join(dir, "char", "rig", f), { force: true });
   const g = base.grip;
   const grip = g && typeof g === "object" && PART_ID.test(g.part || "") && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { part: g.part, x: r3(+g.x), y: r3(+g.y) } : null;
@@ -411,7 +431,10 @@ function replaceRig(dir, next, old, { sheet = null, slice = null, report = null 
     const parts = (old.parts || []).map(p => {
       const from = path.join(dir, partRel(p.id)), rel = `char/rig/prev/part_${p.id}.png`;
       if (fs.existsSync(from)) fs.copyFileSync(from, path.join(dir, rel));
-      return { ...p, file: rel };
+      if (!p.side) return { ...p, file: rel };
+      const second = `char/rig/prev/part_${p.id}_side.png`;
+      if (fs.existsSync(path.join(dir, sideRel(p.id)))) fs.copyFileSync(path.join(dir, sideRel(p.id)), path.join(dir, second));
+      return { ...p, file: rel, side: { ...p.side, file: second } };
     });
     const prev = { ...old, parts };
     if (sheetWas) prev.sheet = sheetWas;   // (the way back to the AI sheet stays, however often he changes his mind)
@@ -421,10 +444,17 @@ function replaceRig(dir, next, old, { sheet = null, slice = null, report = null 
     }
     writeJson(path.join(dir, PREV_JSON), prev);
   }
+  // a forward foot he chose or drew himself stays, whatever is cut again
+  const his = new Map();
+  if (!other) for (const p of old?.parts || []) if (p.side?.own && HAS_SIDE.test(p.id)) { try { his.set(p.id, { ...p.side, buf: fs.readFileSync(path.join(dir, sideRel(p.id))) }); } catch { /* not there */ } }
   for (const f of fs.readdirSync(rdir)) if (/^(part_[a-z0-9_]+|labels)\.png$/.test(f)) fs.rmSync(path.join(rdir, f), { force: true });
-  const parts = next.parts.map(({ rgba, ...p }) => {
+  const parts = next.parts.map(({ rgba, side: made, ...p }) => {
     fs.writeFileSync(path.join(dir, partRel(p.id)), encodePng(p.w, p.h, rgba));
-    return { ...p, file: partRel(p.id) };
+    const own = his.get(p.id), { rgba: pic, ...m } = made || {};
+    if (own) fs.writeFileSync(path.join(dir, sideRel(p.id)), own.buf); else if (made) fs.writeFileSync(path.join(dir, sideRel(p.id)), encodePng(m.w, m.h, pic));
+    // (on the ground, also when the ankle is somewhere else now)
+    const side = own ? { w: own.w, h: own.h, pivot: { x: own.pivot.x, y: r3(own.h - (p.h - p.pivot.y)) }, own: true } : made ? m : null;
+    return { ...p, file: partRel(p.id), ...(side ? { side: { ...side, file: sideRel(p.id) } } : {}) };
   });
   if (slice) {
     const px = new Uint8ClampedArray(slice.labels.length * 4);
@@ -538,12 +568,25 @@ function bakeOne(rig, poses, { aim, shift }) {
   return { frames, hands, cv };
 }
 
+/**
+ * A skeleton saved before there were forward feet: made here from what it has, like the page does (shared/feet.js). Not written: reading changes no file, so an open page
+ * never finds it changed. The page's next save writes them
+ */
+function forwardFeet(dir, rigJson, rig, kind) {
+  if (kind.id !== "human") return rig;
+  try {
+    if (!missing(rig).length) return rig;
+    const stand = rigJson.slice ? loadStand(dir) : null, s = stand && loadSlice(dir, rigJson, stand);
+    return withSides(rig, s ? kind.rigFromLabels(stand, s.labels, s.joints).rig : null);
+  } catch (err) { console.error(err); return rig; }
+}
+
 /** what baking starts from: the skeleton with its pictures and the weapon in its hand */
 function readyToBake(ctx, dir, b = {}) {
   const { store } = ctx;
   const rigJson = readRig(dir);
   if (!rigJson) throw fail(400, loadStand(dir) ? "还没有骨骼，先把站立图切成部件" : NO_STAND);
-  const rig = loadRigPictures(dir, rigJson), kind = kindOf(rigJson);
+  const kind = kindOf(rigJson), rig = forwardFeet(dir, rigJson, loadRigPictures(dir, rigJson), kind);
   if (!rig.parts.length) throw fail(400, "骨骼的部件图都不见了");
   // the weapon: only for clean angles (snap) and for the templates' shapes (never below the feet line)
   const wid = !kind.hands ? null : b.weapon !== undefined ? weaponIdOf(b.weapon) : rigJson.weapon;
@@ -616,6 +659,10 @@ function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
   const script = isMotionKey(tpl) && (!poses || an.own === false) ? readMotion(ctx.DATA_DIR, tpl, kind.id) : null;
   if (script) {
     try { const t = motionFrames(rig, script, { weapon: weapon || undefined }); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
+  }
+  // an action nobody changed by hand, saved before the feet could point forward: the template as it is now, when it has the same frames
+  if (poses && an.own === false && TEMPLATES.has(tpl) && (an.v || 1) < kind.templateVersion && rig.parts.some(p => p.side)) {
+    try { const t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); if (t.frames.length === poses.length) poses = t.frames; } catch (err) { console.error(err); }
   }
   if (!poses && tpl && TEMPLATES.has(tpl)) {
     let t;
@@ -751,6 +798,24 @@ export function orderParts(ctx, id, z, { base } = {}) {
   if (!rig) throw fail(400, "还没有骨骼");
   sameAsSeen(id, dir, base);
   writeJson(path.join(dir, RIG_JSON), { ...rig, parts: rig.parts.map(p => (Number.isFinite(z[p.id]) ? { ...p, z: r3(num(z[p.id], -100, 100, p.z)) } : p)), updatedAt: new Date().toISOString() });
+  return revOf(dir);
+}
+/** the forward feet, for somebody else than the page: { foot_front: { rgba, w, h, pivot, own } | null }. null = his own one away, what the program makes of the standing picture is back. → rev */
+export async function setSides(ctx, id, sides, { base } = {}) {
+  const dir = ctx.store.assetDir(id), rig = readRig(dir);
+  if (!rig) throw fail(400, "还没有骨骼");
+  sameAsSeen(id, dir, base);
+  let made = null;
+  if (rig.slice && Object.entries(sides).some(([k, v]) => v === null && HAS_SIDE.test(k))) { const now = await cutState(ctx, id); if (now.labels) made = now.kind.rigFromLabels(now.stand, now.labels, now.joints).rig; }
+  const parts = rig.parts.map(p => {
+    if (!HAS_SIDE.test(p.id) || sides[p.id] === undefined) return p;
+    const s = sides[p.id] || made?.parts.find(q => q.id === p.id)?.side, { side: _, ...q } = p, file = path.join(dir, sideRel(p.id));
+    if (!s) { fs.rmSync(file, { force: true }); return q; }
+    if (!(s.w > 0 && s.h > 0 && s.w <= MAX_PART && s.h <= MAX_PART) || s.rgba?.length !== s.w * s.h * 4) throw fail(400, `${p.id} 朝前的图不对`);
+    fs.writeFileSync(file, encodePng(s.w, s.h, s.rgba));
+    return { ...q, side: { w: s.w, h: s.h, pivot: point(s.pivot, { x: s.w / 2, y: s.h / 2 }), ...(s.own ? { own: true } : {}), file: sideRel(p.id) } };
+  });
+  writeJson(path.join(dir, RIG_JSON), { ...rig, parts, updatedAt: new Date().toISOString() });
   return revOf(dir);
 }
 export async function cutStand(ctx, id, b) {
