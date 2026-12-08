@@ -2648,4 +2648,4 @@ const FXT = createFx({
 const MOT = createMotions({ K, partList, rigNow, weaponNow, weaponHidden, setPlaying, ask, use: useMotion });
 
 /** what others change while it is open here (rig-follow.js) */
-const FOL = createFollow({ dirty, save, ask, take: takeDisk, animsOf, actionName: k => S.data.actions.find(a => a.id === k)?.name || k, motionsChanged: () => MOT.reread() });
+const FOL = createFollow({ dirty, save, ask, redraw: () => changed(), take: takeDisk, animsOf, actionName: k => S.data.actions.find(a => a.id === k)?.name || k, motionsChanged: () => MOT.reread() });

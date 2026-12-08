@@ -194,7 +194,10 @@ export async function renderStyleManager(el) {
       fileInp.value = "";
     });
 
+    /** the list as it is now: an AI (MCP) or another window may have added something since, and the whole list is written */
+    const fresh = async () => { styles = (await api("/api/styles")).styles; };
     async function save() {
+      try { await fresh(); } catch (e) { return toast(`没存上：${e.message}`, "err"); }
       const me = { ...st, name: name.value.trim() || "未命名风格", prefix: prefix.value.trim(), palette: parseHexList(palTa.value), colors: +colors.value || 0, outline: outline.checked };
       const target = scope.value;
       const inPlace = !isNew && wasScope === target;        // edited where it was: keep its place in the list
@@ -214,6 +217,7 @@ export async function renderStyleManager(el) {
     }
     async function remove() {
       if (!confirm(`删除风格「${st.name}」？`)) return;
+      try { await fresh(); } catch (e) { return toast(`没删掉：${e.message}`, "err"); }
       styles = await api(`/api/styles/${st.scope}`, { method: "PUT", body: { styles: styles.filter(s => s.scope === st.scope && s.id !== st.id) } }).then(r => r.styles);
       editor.innerHTML = ""; drawList();
     }

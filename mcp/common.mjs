@@ -20,4 +20,4 @@ export const parsed = v => { if (typeof v !== "string") return v; try { return J
 
 /** effects are named by him, too */
 export const one = s => String(s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029"]+/g, " ").trim().slice(0, 60);
-export const str = description => ({ type: "string", description }), WHO = str("name or id, as in list_characters"), ACT = str('action id or name, e.g. "attack" or "攻击"'), obj = (properties, required = []) => ({ type: "object", properties, ...(required.length ? { required } : {}) }), READ = { readOnlyHint: true };
+export const str = description => ({ type: "string", description }), WHO = str("name or id"), ACT = str("id or name, e.g. attack"), obj = (properties, required = []) => ({ type: "object", properties, ...(required.length ? { required } : {}) }), READ = { readOnlyHint: true };

@@ -289,7 +289,7 @@ async function handleApi(req, res, urlObj) {
 
   try {
     // PixelPipeline: engine export + helpers
-    if (pathname.startsWith("/api/pp/") && await handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir: PROJECTS_DIR, buildServerRegistry })) return;
+    if (pathname.startsWith("/api/pp/") && await handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir: PROJECTS_DIR, buildServerRegistry, encodeFramesToMp4 })) return;
 
     if (pathname === "/api/fs/tree" && method === "GET") {
       ensureProjectsDir();

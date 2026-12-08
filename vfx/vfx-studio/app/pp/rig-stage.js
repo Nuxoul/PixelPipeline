@@ -13,6 +13,7 @@ import { drawStageBackdrop } from "../../sdk/stage/scenes.js";
 import { effectMarks } from "../../sdk/export/pp-clip.js";
 import { findHitFrames } from "../../sdk/export/engine-export.js";
 import { watchLife, tabsBack } from "./restart.js";
+import { followFiles } from "./follow.js";
 
 const LOCAL = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 
@@ -38,6 +39,7 @@ export async function start(hooks) {
   if (new URLSearchParams(location.search).has("pp-ai")) setTimeout(() => document.getElementById("btn-ai-config")?.click(), 300);
   const q = new URLSearchParams(location.search), ask = Object.fromEntries(["key", "id", "act", "fx", "px"].map(k => [k, q.get(`pp-${k}`) || ""]));
   watchLife(hooks);
+  followFiles(hooks);
   const back = await tabsBack(hooks);   // (loaded again after a restart: the same tabs)
   return ask.key && LOCAL.test(ask.px) ? open(ask) : back;
 }

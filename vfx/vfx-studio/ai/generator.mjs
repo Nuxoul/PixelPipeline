@@ -30,7 +30,7 @@ const SUBSKILLS_DIR = path.resolve(STUDIO_DIR, "../.agents/skills/craft-pixel-vf
  * PixelPipeline: a module is saved under the name that it gives itself, and that comes from the AI: "../../../app/main" would have been written over the page's own script.
  * A plain name, and for a new one not the name of something he already has. → what is wrong with it, for the AI
  */
-const PLAIN_NAME = /^[a-z0-9_-]{1,80}$/i;
+export const PLAIN_NAME = /^[a-z0-9_-]{1,80}$/i;
 export function nameProblem(kind, id, wanted, isEdit) {
   if (id === wanted) return null;
   if (typeof id !== "string" || !PLAIN_NAME.test(id) || isEdit || fs.existsSync(path.join(GENERATED_DIR, kind, `${id}.js`))) return `The asset's id must be exactly "${wanted}"`;
@@ -174,7 +174,7 @@ export function hasBackupSnapshot(kind, id) {
   return fs.existsSync(backupPathFor(kind, id));
 }
 
-function saveBackupSnapshot(kind, id, source) {
+export function saveBackupSnapshot(kind, id, source) { // PixelPipeline: export
   const dir = path.join(HISTORY_DIR, kind);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(backupPathFor(kind, id), source, "utf8");
@@ -220,7 +220,7 @@ export function readGeneratedManifest() {
   }
 }
 
-function writeGeneratedManifest(manifest) {
+export function writeGeneratedManifest(manifest) { // PixelPipeline: export
   fs.mkdirSync(GENERATED_DIR, { recursive: true });
   const tmp = `${MANIFEST_PATH}.tmp.${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2), "utf8");
@@ -317,7 +317,7 @@ function readSubskill(name) {
   return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "";
 }
 
-function normalizeImportsToSdkWeb(code) {
+export function normalizeImportsToSdkWeb(code) { // PixelPipeline: export
   return code.replace(
     /(from\s+["'])(?:\.\.\/\.\.\/sdk\/core\/|\.\.\/\.\.\/core\/|\/sdk\/core\/)([a-zA-Z0-9_-]+\.js)(["'])/g,
     "$1/sdk/core/$2$3"
@@ -377,7 +377,8 @@ function formatSketchBlueprint(sketchContext) {
   return lines.join("\n");
 }
 
-function buildPromptForTarget(targetKind, userPrompt, uniqueId, { mode = "fast", existingCode = "", customAudio = false, sketchContext = null } = {}) {
+export function buildPromptForTarget( // PixelPipeline: export (pp-assets.mjs)
+  targetKind, userPrompt, uniqueId, { mode = "fast", existingCode = "", customAudio = false, sketchContext = null } = {}) {
   if (targetKind === "palette") {
     return {
       isJson: true,

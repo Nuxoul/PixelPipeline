@@ -283,6 +283,8 @@ export function cleanAnims(src) {
     };
     // own: changed by hand (false = exactly what the template gave); v: the template version it comes from (rig.js TEMPLATE_VERSION)
     if (typeof a.own === "boolean") out[id].own = a.own;
+    // … by another AI (edit_frames), not by him. The page doesn't send it back: once he has saved, they count as his
+    if (a.own === true && a.ai === true) out[id].ai = true;
     if (Number.isInteger(a.v) && a.v > 0 && a.v < 1000) out[id].v = a.v;
     const { list } = cleanFx(a.fx, { count: out[id].frames.length });
     if (list.length) out[id].fx = list;
@@ -580,7 +582,7 @@ export function drawPoses({ rig, weapon, aim }, poses) {
 export function editedByHand(ready, act) {
   const an = ready.rigJson.anims?.[act];
   if (!an?.frames?.length || an.own === false) return false;
-  if (an.own === true) return true;
+  if (an.own === true) return an.ai !== true;
   try { const t = TEMPLATES.has(an.template) && ready.kind.animationFor(ready.rig, an.template, { weapon: ready.weapon || undefined }); return !t || JSON.stringify(t.frames.map(cleanPose)) !== JSON.stringify(an.frames.map(cleanPose)); } catch { return true; }
 }
 
@@ -733,6 +735,24 @@ export async function cutState(ctx, id) {
   const cut = loadSlice(dir, rig, stand);
   return { dir, stand, kind, rig, guess: rig ? null : guessKind(stand), joints: cut?.joints || null, labels: cut?.labels || null, own: cut?.own ?? null };
 }
+/** the AI's parts sheet, for somebody else than the page: what to order (one paid picture), and cutting the picture that came */
+export function partsOrder(ctx, id) {
+  const dir = ctx.store.assetDir(id), stand = loadStand(dir);
+  if (!stand) throw fail(400, NO_STAND);
+  onlyPeople(dir);
+  const ref = P.refPicture(stand);
+  return { prompt: P.partsPrompt({ view: C.DIRECTIONS.right.prompt, height: stand.by + 1, bg: C.BACKGROUNDS.transparent, joints: lastSheet(dir)?.report?.joints || null }), size: P.PARTS_SIZE, ref: dataUrl(ref.rgba, ref.w, ref.h) };
+}
+export function cutParts(ctx, id, raw, { base } = {}) { const dir = ctx.store.assetDir(id); onlyPeople(dir); sameAsSeen(id, dir, base); const r = recut(ctx, id, dir, raw); if (r.status !== 200) throw fail(r.status, r.body.error || "部件图切不开"); return { rejected: Boolean(r.body.rejected), report: r.body.report, rev: revOf(dir) }; }
+
+/** which part is in front: { part: number } (higher = nearer). Nothing else changes */
+export function orderParts(ctx, id, z, { base } = {}) {
+  const dir = ctx.store.assetDir(id), rig = readRig(dir);
+  if (!rig) throw fail(400, "还没有骨骼");
+  sameAsSeen(id, dir, base);
+  writeJson(path.join(dir, RIG_JSON), { ...rig, parts: rig.parts.map(p => (Number.isFinite(z[p.id]) ? { ...p, z: r3(num(z[p.id], -100, 100, p.z)) } : p)), updatedAt: new Date().toISOString() });
+  return revOf(dir);
+}
 export async function cutStand(ctx, id, b) {
   const dir = ctx.store.assetDir(id), kind = kindFor(dir, b);
   await kind.ready();
@@ -804,14 +824,13 @@ export async function handleRigApi(req, res, url, ctx) {
     if (!service) throw fail(400, "先在「设置」里加一个 AI 服务");
     sameAsSeen(id, dir, b.base);
     const model = b.model || service.models?.[0];
-    const prompt = P.partsPrompt({ view: C.DIRECTIONS.right.prompt, height: stand.by + 1, bg: C.BACKGROUNDS.transparent, joints: lastSheet(dir)?.report?.joints || null });
-    const ref = P.refPicture(stand);
+    const { prompt, ref } = partsOrder(ctx, id);
     const ac = new AbortController();
     res.on("close", () => { if (!res.writableEnded) ac.abort(); });
     const t0 = Date.now();
     const r = await generateImages({
       service, model, prompt, n: 1, size: P.PARTS_SIZE,
-      refImages: [dataUrl(ref.rgba, ref.w, ref.h)],
+      refImages: [ref],
       extra: { background: "transparent", output_format: "png" }, signal: ac.signal
     });
     const img = r.images?.[0];

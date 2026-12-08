@@ -13,12 +13,16 @@
  *   POST /api/pp/mcp/try         { form, change? }        → the clip, problems, hints; nothing is saved
  *   POST /api/pp/mcp/save        { form, change?, replace?: { key, rev } } → { ok, item, rev, undo }
  *   GET / POST /api/pp/mcp/undo  the last change / take back { undo }
+ *   GET / POST /api/pp/mcp/assets/… effect modules (code) written by another AI (pp-assets.mjs)
+ *   GET / POST /api/pp/mcp/files/…  files, folders, shapes, export, MP4 (pp-files.mjs)
  * Skeleton motions by AI, for the pixel workbench too (docs/动作库-接口约定.md; ai/pp-motion.mjs). It uses the AI channel set up in this workbench; keys stay here:
  *   GET  /api/pp/ai/motion       → { ok, ready, channel, model, label, why }
  *   POST /api/pp/ai/motion       { text, kind, body, facts, examples, from, before, tries, parts } → lines of JSON: { type: "progress", stage, chars },
  *                                { type: "ping" }, at last { type: "result", ok, json, problem, text, model } or { type: "result", ok: false, status, error }.
  *                                Hanging up stops the model
  */
+import { handleFiles } from "./pp-files.mjs";
+import { handleAssets } from "./pp-assets.mjs";
 import { handleAiAssets } from "./ai/pp-sandbox/routes.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -110,7 +114,7 @@ function isInside(parent, child) {
   return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-export async function handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir, buildServerRegistry }) {
+export async function handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir, buildServerRegistry, encodeFramesToMp4 }) {
   if (await handleAiAssets({ req, res, pathname, method, readJsonBody, sendJson, projectsDir })) return true;
   if (pathname === "/api/pp/export/engine" && method === "POST") {
     const body = await readJsonBody(req);
@@ -185,7 +189,9 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
       if (!ownOrigin(req)) throw Object.assign(new Error("别的网页不能用"), { status: 403 });
       if (method === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] || "")) throw Object.assign(new Error("要用 JSON"), { status: 415 });
       const b = method === "POST" ? (await readJsonBody(req, 512 * 1024)) || {} : null;
-      const out = what === "GET guide" ? await guide(projectsDir) : what === "GET effect" ? effectForm(key, projectsDir) : what === "POST try" ? await tryForm(b, projectsDir) : what === "POST save" ? await saveForm(b, projectsDir) : what === "GET undo" ? { last: lastUndo(projectsDir) } : what === "POST undo" ? undoForm(b, projectsDir) : null;
+      const files = pathname.startsWith("/api/pp/mcp/files/") ? await handleFiles(method, pathname.slice("/api/pp/mcp/files/".length), b || Object.fromEntries(new URL(req.url, "http://127.0.0.1").searchParams), projectsDir, { encodeFramesToMp4 }) : null;
+      const assets = pathname.startsWith("/api/pp/mcp/assets/") ? await handleAssets(method, pathname.slice("/api/pp/mcp/assets/".length), b || Object.fromEntries(new URL(req.url, "http://127.0.0.1").searchParams), projectsDir) : null;
+      const out = files || assets ? files || assets : what === "GET guide" ? await guide(projectsDir) : what === "GET effect" ? effectForm(key, projectsDir) : what === "POST try" ? await tryForm(b, projectsDir) : what === "POST save" ? await saveForm(b, projectsDir) : what === "GET undo" ? { last: lastUndo(projectsDir) } : what === "POST undo" ? undoForm(b, projectsDir) : null;
       if (!out) return false;
       sendJson(res, 200, { ok: true, ...out });
     } catch (err) {

@@ -147,7 +147,8 @@ const entry = (ctx, n) => readJson(path.join(undoDir(ctx), String(n), "entry.jso
 export async function undoable(ctx, files, info, make) {
   const n = (entries(ctx).at(-1) || 0) + 1, dir = path.join(undoDir(ctx), String(n)), rel = f => path.relative(ctx.DATA_DIR, f).replace(/\\/g, "/");
   fs.mkdirSync(dir, { recursive: true });
-  const kept = files.map((f, i) => { const had = fs.existsSync(f); if (had) fs.copyFileSync(f, path.join(dir, `f${i}`)); return { file: rel(f), had }; });
+  let kept;
+  try { kept = files.map((f, i) => { const had = fs.existsSync(f); if (had) fs.copyFileSync(f, path.join(dir, `f${i}`)); return { file: rel(f), had }; }); } catch (err) { fs.rmSync(dir, { recursive: true, force: true }); throw ["EPERM", "EBUSY", "EACCES"].includes(err.code) ? fail(423, "文件正被别的程序占着，什么都没改，等一下再试") : err; }
   let out;
   try { out = await make(); } catch (err) {
     kept.forEach((k, i) => { const f = path.join(ctx.DATA_DIR, k.file); if (k.had) { if (sha(f) !== sha(path.join(dir, `f${i}`))) fs.copyFileSync(path.join(dir, `f${i}`), f); } else fs.rmSync(f, { force: true }); });
@@ -161,6 +162,9 @@ export async function undoable(ctx, files, info, make) {
   for (const k of own.slice(0, Math.max(0, own.length - KEEP))) fs.rmSync(path.join(undoDir(ctx), String(k)), { recursive: true, force: true });
   return { n, out };
 }
+
+/** folders that a taken-back new character leaves empty */
+function bare(ctx, d) { const top = ctx.store.paths.library; while (d.startsWith(top + path.sep)) { try { fs.rmdirSync(d); } catch { return; } d = path.dirname(d); } }
 
 function undo(ctx, b) {
   const all = entries(ctx);
@@ -176,8 +180,8 @@ function undo(ctx, b) {
   if (moves.some(m => !fs.existsSync(m.to) || fs.existsSync(m.from))) throw fail(409, "后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
   const asLeft = e.files.every(k => sha(at(k)) === k.after), rigFile = e.files.findIndex(k => k.file.endsWith("char/rig/rig.json"));
   if (moves.length && !asLeft) throw fail(409, "后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
-  for (const m of moves.reverse()) { fs.mkdirSync(path.dirname(m.from), { recursive: true }); fs.renameSync(m.to, m.from); }
-  if (asLeft) e.files.forEach((k, i) => { if (k.had) fs.copyFileSync(path.join(dir, `f${i}`), at(k)); else fs.rmSync(at(k), { force: true }); });
+  for (const m of moves.reverse()) { fs.mkdirSync(path.dirname(m.from), { recursive: true }); try { fs.renameSync(m.to, m.from); } catch (err) { throw ["EPERM", "EBUSY", "EACCES"].includes(err.code) ? fail(423, "文件正被别的程序占着，没有撤回，等一下再试") : err; } }
+  if (asLeft) e.files.forEach((k, i) => { if (k.had) fs.copyFileSync(path.join(dir, `f${i}`), at(k)); else { fs.rmSync(at(k), { force: true }); bare(ctx, path.dirname(at(k))); } });
   else if (rigFile >= 0 && e.act && e.files.length === 1) {
     // he saved the character since: only this action, when nobody touched it
     const now = readJson(at(e.files[rigFile]), {}), before = readJson(path.join(dir, `f${rigFile}`), {}), same = JSON.stringify(now.anims?.[e.act] || null) === JSON.stringify(e.actAfter || null);

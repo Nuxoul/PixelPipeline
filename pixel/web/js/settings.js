@@ -225,7 +225,7 @@ async function presetsCard() {
     for (const k of p.myKinds) body.append(h("div", { class: "preset-row row center" },
       h("span", { class: "grow" }, h("b", {}, k.name), " ", h("span", { class: "muted xs mono" }, `${k.size?.join("×")} · ${k.colors} 色`)),
       h("button", { class: "btn xs ghost danger", onclick: async () => {
-        p.myKinds = p.myKinds.filter(x => x !== k);
+        p.myKinds = (await getPresets(true)).myKinds.filter(x => x.id !== k.id);   // (as it is now: an AI may have added one since)
         Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } }));
         draw();
       } }, "删除")));

@@ -189,6 +189,7 @@ export async function newEffect({ from = null, name = "" } = {}, projectsDir) {
 // It sends the short form (ai/pp-effect-form.mjs): known fields, numbers in their limits, assets that exist here. A file is made from that, never taken over from
 // outside, so nothing can come in with it: no path, no code, no asset that isn't there.
 
+export const textRev = text => sha(text);
 const revOf = full => sha(fs.readFileSync(full)), EXAMPLES = ["attack_crescent", "projectile_fireball", "status_burn_aura", "impact_hit_burst"];
 
 let measured = null;
@@ -231,8 +232,28 @@ export async function tryForm({ form, change = null } = {}, projectsDir) {
   return { ...b, name: file.name, form: formOf(file), problems, hints: lookIssues(measureLook(frames, r.render.width, r.render.height), undefined, "the effect"), front: png(b.w * b.count, b.h, b.front), back: b.back && png(b.w * b.count, b.h, b.back), frames: r.project.clip.frameCount };
 }
 
+const IN_USE = new Set(["EPERM", "EBUSY", "EACCES"]);
+/** an error of the file system → one he can read */
+export const inUse = err => (err.status || !IN_USE.has(err.code) ? err : fail(423, "文件正被别的程序占着，什么都没改，等一下再试"));
+/** renames a file or folder, never over another one. Windows: a virus scanner holds new files for a moment, so it tries again for a while */
+export function moveFile(from, to) {
+  // (大小写 only: on Windows the new name "is there" already, it is the same file)
+  if (fs.existsSync(to) && !(from !== to && from.toLowerCase() === to.toLowerCase() && fs.statSync(from).ino === fs.statSync(to).ino)) throw fail(409, "那里已经有一个同名的了");
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  for (let i = 0; ; i++) try { fs.renameSync(from, to); return; } catch (err) { if (!IN_USE.has(err.code) || i >= 5) throw inUse(err); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60); }
+}
+/** moves: [{ from, to }], then writes: [{ file, text | null = delete }]: all of it or nothing */
+export function allOrNothing(moves, writes) {
+  const back = [];
+  try {
+    for (const m of moves) { moveFile(m.from, m.to); back.push(() => moveFile(m.to, m.from)); }
+    for (const w of writes) { const was = fs.existsSync(w.file) ? fs.readFileSync(w.file) : null; back.push(() => { if (was === null) fs.rmSync(w.file, { force: true }); else if (!fs.existsSync(w.file) || !fs.readFileSync(w.file).equals(was)) fs.writeFileSync(w.file, was); }); if (w.text === null) fs.rmSync(w.file); else fs.writeFileSync(w.file, w.text, "utf8"); }
+  } catch (err) { for (const f of back.reverse()) try { f(); } catch (e) { console.error(e); } throw inUse(err); }
+}
+
 const undoAt = projectsDir => path.join(projectsDir, ".mcp-undo"), numbers = dir => { try { return fs.readdirSync(dir).filter(f => /^\d+\.json$/.test(f)).map(f => parseInt(f, 10)).sort((a, b) => a - b); } catch { return []; } };
-function keepUndo(projectsDir, e) {
+/** e: { text, key, before, after } one effect, or { text, files: [{ rel, before: text | null, after: textRev }], moves: [{ from, to }] } (pp-files.mjs; rel: where it is now) */
+export function keepUndo(projectsDir, e) {
   const dir = undoAt(projectsDir), n = (numbers(dir).at(-1) || 0) + 1;
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${n}.json`), JSON.stringify({ n, at: new Date().toISOString(), ...e }));
@@ -269,10 +290,21 @@ export async function saveForm({ form, change = null, replace = null } = {}, pro
 }
 
 /** the last change of saveForm that can be taken back: { n, at, text } or null */
-export const lastUndo = projectsDir => { const dir = undoAt(projectsDir), n = numbers(dir).at(-1); if (!n) return null; const e = readJson(path.join(dir, `${n}.json`), null); return e && { n: e.n, at: e.at, text: e.text }; };
+export const lastUndo = projectsDir => { const dir = undoAt(projectsDir), n = numbers(dir).at(-1); if (!n) return null; const e = readJson(path.join(dir, `${n}.json`), null); return e && { n: e.n, at: e.at, text: e.text, moves: e.moves || [], changed: e.files ? e.files.map(f => f.rel) : e.key ? [e.key.replace(/^file:/, "")] : [] }; };
 export function undoForm({ undo } = {}, projectsDir) {
   const dir = undoAt(projectsDir), file = path.join(dir, `${Number(undo)}.json`), e = Number.isInteger(undo) ? readJson(file, null) : null;
   if (!e) throw fail(404, "这次改动已经撤回过，或者太久了，撤不了");
+  if (e.files || e.moves) {
+    const at = rel => path.join(projectsDir, rel), files = e.files || [], moves = e.moves || [];
+    const there = m => fs.existsSync(at(m.from)) && m.from.toLowerCase() !== m.to.toLowerCase();
+    let changed;
+    try { changed = files.some(f => !fs.existsSync(at(f.rel)) || revOf(at(f.rel)) !== f.after) || moves.some(m => !fs.existsSync(at(m.to)) || there(m)); } catch (err) { throw inUse(err); }
+    if (changed) throw fail(409, "后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
+    const undone = [...moves].reverse(), was = rel => undone.reduce((r, m) => (r === m.to ? m.from : r.startsWith(`${m.to}/`) ? m.from + r.slice(m.to.length) : r), rel);
+    allOrNothing(undone.map(m => ({ from: at(m.to), to: at(m.from) })), files.map(f => ({ file: at(was(f.rel)), text: f.before })));
+    fs.rmSync(file, { force: true });
+    return { text: `撤回了：${e.text}`, at: e.at };
+  }
   const full = fileOfKey(e.key, projectsDir);
   if (revOf(full) !== e.after) throw fail(409, "这个特效后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
   if (e.before === null) fs.rmSync(full); else fs.writeFileSync(full, e.before, "utf8");

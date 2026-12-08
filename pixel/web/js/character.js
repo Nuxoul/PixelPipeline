@@ -10,6 +10,7 @@ import { stylePicker } from "./styles.js";
 import { icon } from "./icons.js";
 import { pixelize } from "/shared/pixelize.js";
 import * as C from "/shared/character.js";
+import * as D from "/shared/char-draw.js";
 import * as HD from "/shared/hands.js";
 import * as FX from "/shared/fx.js";
 import * as V from "./fx-clips.js";
@@ -154,7 +155,7 @@ const noHands = c => isRig(c) && Boolean(c.noHands);
 const speedOf = (a, c) => (isRig(c) ? { fps: c.fps || a.fps, loop: c.loop ?? a.loop } : a);
 const openRig = a => navigate(`#/rig/${S.id}${a ? `?act=${encodeURIComponent(a.id)}` : ""}`);
 const dirSet = () => C.DIRECTION_SETS[S.settings.directions] || C.DIRECTION_SETS[4];
-const mirrorSource = d => (S.settings.mirror && C.MIRROR_OF[d] && dirSet().includes(C.MIRROR_OF[d]) ? C.MIRROR_OF[d] : null);
+const mirrorSource = d => D.mirrorSource(d, dirSet(), S.settings.mirror);
 const genDirs = () => C.directionsToGenerate(dirSet(), S.settings.mirror);
 
 function allFrames() {
@@ -379,8 +380,10 @@ function watchOthers() {
     for (const [k, m] of Object.entries(work.cells || {})) if (m.mode === "rig" && m.url) { const cell = await cellFrom(k, m, s); if (S !== s) return; s.cells[k] = cell; }
     // (taken back: the cell that was baked is gone)
     if (c.what === "undo") for (const k of Object.keys(s.cells)) if (isRig(s.cells[k]) && !work.cells?.[k]) delete s.cells[k];
+    // (when a weapon is seen: this page saves its list of actions by itself)
+    if (c.by === "mcp") for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (mine && a.weapon) mine.weapon = a.weapon; }
     drawAll();
-    if (c.by === "mcp" && ["bake", "undo"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
+    if (c.by === "mcp" && ["bake", "undo", "actions"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
   });
 }
 
@@ -537,29 +540,15 @@ async function saveAnimations() {
 
 // ─── generation ────────────────────────────────────────────────────────────────
 
-function bgPrompt() {
-  return C.BACKGROUNDS[S.settings.bg] || C.BACKGROUNDS.transparent;
-}
+const bgPrompt = () => D.bgPrompt(S.settings);
 
 // the chosen style template goes in front of every prompt
-function withStyle(text) {
-  const st = S.style?.get();
-  return st?.prefix ? `${st.prefix.trim()} ${text}` : text;
-}
+const withStyle = text => D.withStyle(S.style?.get(), text), promptSetup = () => ({ settings: S.settings, prompts: S.prompts, style: S.style?.get(), height: S.concept.by + 1 });
 
-function directionsPrompt() {
-  const list = genDirs();
-  return withStyle(C.buildPrompt(S.prompts.directions, {
-    count: list.length,
-    list: list.map((d, i) => `${i + 1}) ${C.DIRECTIONS[d].prompt}`).join(", "),
-    bg: bgPrompt(), note: [C.NO_EXTRA_ITEMS, S.settings.note].filter(Boolean).join(" "), height: S.concept.by + 1
-  }));
-}
+const directionsPrompt = () => D.directionsPrompt(genDirs(), promptSetup());
 
 // one direction on its own (dirMode "each")
-function directionPrompt(d) {
-  return withStyle(C.buildPrompt(S.prompts.direction, { view: `${C.DIRECTIONS[d].prompt}. ${C.NO_EXTRA_ITEMS}`, bg: bgPrompt(), note: S.settings.note, height: S.concept.by + 1 }));
-}
+const directionPrompt = d => D.directionPrompt(d, promptSetup());
 
 const gridOf = a => C.gridFor(a.frames, S.settings.layout);
 
@@ -580,20 +569,11 @@ function ensurePicked() {
   return p;
 }
 
-const procOpts = refHeight => ({ palette: S.settings.keepPalette ? S.palette : null, colors: S.settings.keepPalette ? 0 : 16, refHeight, matchHeight: S.settings.matchHeight !== false });
+const procOpts = refHeight => D.procOpts(S.settings, S.palette, refHeight);
 
 // reference picture on a solid background: for the edit endpoints a transparent area means "draw here",
 // which makes the model keep the reference pose
-function solidRef(img) {
-  const c = { magenta: [255, 0, 255], green: [0, 255, 0] }[S.settings.bg] || [255, 255, 255];
-  const out = img.rgba.slice();
-  for (let i = 0; i < out.length; i += 4) {
-    const a = out[i + 3] / 255;
-    for (let k = 0; k < 3; k++) out[i + k] = out[i + k] * a + c[k] * (1 - a);
-    out[i + 3] = 255;
-  }
-  return enlargeToDataUrl(out, img.w, img.h, 512);
-}
+function solidRef(img) { const f = D.solidRef(img, S.settings.bg); return enlargeToDataUrl(f.rgba, f.w, f.h, 512); }
 
 // match: scale the poses to refFrame's height (animations); directions are evened out among themselves instead
 async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows: 1 }, match = true }) {

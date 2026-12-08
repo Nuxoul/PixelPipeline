@@ -35,6 +35,7 @@ export function createFollow(R) {
     if (!S?.doc) return;
     if (c.what === "motion" && c.by === "mcp") { R.motionsChanged(); toast(`AI 刚${c.text}`, "ok"); return; }
     if (!c.reset && c.id !== S.id) return;
+    if (c.what === "actions" || c.what === "undo") { const s = S; api(`/api/character/${s.id}/work`).then(({ work }) => { if (S === s) { s.work = work; R.redraw(); } }).catch(() => null); if (c.what === "actions") { toast(`AI 刚${c.text}`, "ok"); return; } }
     if (c.by === "mcp" && c.rev && c.rev === S.rev) { if (c.what === "bake") toast(`AI 刚${c.text}`, "ok"); return; }
     if (c.rev && c.rev === S.rev) return;
     news.push(c);

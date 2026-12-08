@@ -118,7 +118,7 @@
 ## 让别的 AI 来用（MCP，2026-12-08）
 
 约定见 `MCP-接口约定.md`。上游文件没有改。`pp-routes.mjs` 多了 `/api/pp/mcp/`：`guide`、`effect`（读）、`try`（画出来不存）、`save`（新文件，或者改他的、要和读到时一样）、`undo`；活在 `sdk/export/pp-effects.mjs` 里。撤回用的旧文件在 `projects/.mcp-undo/`（最近 20 次）。
-写特效模块代码的工具没有给 MCP：原因和现在的情况写在约定第 1 节。
+写特效模块代码的工具 2026-12-08 下午也开放了（`effect_code`）：`pp-assets.mjs`，走保护进程；`generator.mjs` 为它多导出了几个函数（标了 `PixelPipeline: export`）。
 
 ## AI 写的特效代码关起来跑（2026-12-08）
 
@@ -161,3 +161,13 @@ Node 24 没有「不许上网」的开关，网络是靠空的世界和 `lock.mj
 | `vfx-studio/app/index.html`（上游，1 行） | 图标；第一次打开时从原来的浏览器拿小设置（`/pp-shared/first.js`） |
 | `vfx-studio/app/pp/restart.js`、`restart.css`（我们的，新） | 「工作台有更新」那一条；重启前把没存完的存掉，刷新后原来的标签都在 |
 | `vfx-studio/app/pp/rig-stage.js`（我们的） | `start()` 里调上面两样 |
+
+## 特效的文件给别的 AI 用（2026-12-08）
+
+| 文件 | 改了什么 |
+|---|---|
+| `vfx-studio/pp-files.mjs`（我们的，新） | `/api/pp/mcp/files/…`：列出、新建、文件夹、改名、挪、删（进 `projects/.mcp-trash/`）、拿回来、导出到引擎、MP4、曲线形状。只认名字，出不了 `projects/`，从不盖掉同名的 |
+| `sdk/export/pp-effects.mjs`（我们的） | 撤回也管挪文件和几个文件一起改；`moveFile`、`allOrNothing`：要么全成要么不动，文件被别的程序占着就说明白（Windows 上先等一会儿再试） |
+| `pp-routes.mjs`（我们的） | 上面那些地址 |
+| `server.mjs`（上游，1 处，标了 `PixelPipeline`） | 把 `encodeFramesToMp4` 交给 `pp-routes.mjs`。MP4 要电脑上有 ffmpeg，没有就说没有 |
+| `app/pp/follow.js`（我们的，新）、`app/pp/rig-stage.js` | 页面跟上 AI 的改动：开着的标签跟着改名、挪走、关掉，不会把旧文件又存回来；他没存完的不动 |

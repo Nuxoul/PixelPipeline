@@ -2,15 +2,24 @@
 import { h, api, toast, navigate, session } from "./util.js";
 import { loadRgba, drawScaled, fitScale, rgbaToDataUrl } from "./imageio.js";
 import { icon } from "./icons.js";
+import { follow } from "./changes.js";
 
 const fileUrl = (a, f) => `/data/library/${a.id}/${f}?t=${encodeURIComponent(a.updatedAt)}`;
 const currentVersion = a => a.versions.find(v => v.v === a.current) || a.versions.at(-1);
-let timers = [];
+let timers = [], unfollow = null;
 
-export function leave() { timers.forEach(clearInterval); timers = []; }
+export function leave() { timers.forEach(clearInterval); timers = []; unfollow?.(); unfollow = null; }
 
 export async function render(el, { arg }) {
   leave();
+  // an AI (MCP) renamed, deleted, restored something: shown at once, but not under his hands
+  let typed = false;
+  el.addEventListener("input", () => { typed = true; });
+  unfollow = follow(c => {
+    if (c.by !== "mcp" || !["asset", "undo", "bake"].includes(c.what) || !c.text) return;
+    toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
+    if (!typed && !document.querySelector(".modal-mask, .is-picking") && !el.querySelector(".cleanup") && (!arg || c.id === arg)) navigate(location.hash);
+  });
   if (arg) return detail(el, arg);
   const q = h("input", { class: "inp", placeholder: "搜名字、标签、描述…", value: session.libraryQuery || "" });
   const clearSearchBtn = h("button", { class: "search-clear hidden", type: "button", title: "清空搜索", onclick: () => { q.value = ""; clearSearchBtn.classList.add("hidden"); load(); q.focus(); } }, icon("close", 12));
