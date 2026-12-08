@@ -229,7 +229,7 @@ const OWN = [
   },
   {
     name: "bake", description: "Turns actions of the skeleton into finished animation frames and saves them with the character; export reads those. export does it by itself. 烘成动画。",
-    inputSchema: obj({ character: WHO, actions: { type: "array", items: { type: "string" }, description: "default: all" }, replace_drawn: { type: "boolean", description: "only after the user agreed: drawn or paid frames" } }, ["character"]),
+    inputSchema: obj({ character: WHO, actions: { type: "array", items: { type: "string" }, description: "default: all" }, replace_drawn: { type: "boolean", description: "only after the user agreed: frames that were drawn" } }, ["character"]),
     async run(s, a, signal) {
       const r = await change(s, "bake", a.character, { actions: a.actions, replace_drawn: a.replace_drawn === true }, signal);
       return `Done, "${r.name}": ${r.text} (facing right and left).${r.left_alone.length ? ` Left as they are, because they were drawn and not made from the skeleton: ${r.left_alone.join(", ")}.` : ""}${r.warnings.length ? `\n${r.warnings.map(w => `- ${w}`).join("\n")}` : ""}\nThe character now has: ${r.animations.map(x => `${x.id} (${x.frames} frames)`).join(", ")}. Next, if wanted: export.`;

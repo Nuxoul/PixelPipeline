@@ -3,20 +3,20 @@
  * The same prompts, the same cleaning and the same cutting as on the pages: shared/gen-prompt.js, pixelize.js, the kinds of body.
  *   GET  making                     what can be chosen: kinds, views, styles, palettes, services (names only, never a key), the last pictures
  *   POST generate  { subject, kind?, style?, view?, width?, height?, colors?, outline?, background?, image_size?, references?: [picture | asset | data URL], count?, service?, model?, prompt?, dry? }
- *                  COSTS HIM MONEY. → { images, … }, or { job, running } after 45 s: the service goes on, nothing is lost.  POST generated { job } waits on
+ *                  → { images, … }, or { job, running } after 45 s: the service goes on, nothing is lost.  POST generated { job } waits on
  *   POST import    { png: data URL | pixels: { rows, colors }, subject?, kind?, style? } → a picture, cleaned when it is real pixels already
  *   POST cleanup   { picture, … }   → { picture: c…, png }; on a cleaned one: paint, mirror. Where a picture is asked for, the name of an asset will do, too
  *   POST save      { picture, name, kind?, tags?, faces? }   → an asset; a character also gets its standing picture: ready for the skeleton
  *                  { picture, replace: asset }   a new version of something that is there; a character keeps its motions, its parts are cut from the new picture
- *   POST parts     { who, picture? | draw: true (ONE PAID PICTURE), service?, model?, replace_edited?, base? } → parts from a parts sheet instead of the standing picture
+ *   POST parts     { who, picture? | draw: true, service?, model?, replace_edited?, base? } → parts from a parts sheet instead of the standing picture
  *   POST frames    { who, action, changes?: [{ do, frame, … }], fps?, loop?, replace_edited?, base? } → the frames of an action, posed one by one; without changes: how they are
- *   POST directions { who, views: 4 | 8, pictures?: { down: picture }, draw?: [directions] (EACH ONE PAID PICTURE), replace_drawn?, note?, style?, service?, model?, dry? } → front, back … of a character
+ *   POST directions { who, views: 4 | 8, pictures?: { down: picture }, draw?: [directions], replace_drawn?, note?, style?, service?, model?, dry? } → front, back … of a character
  *   GET  cut?who=  POST cut { who, body?, paint?: [{ part, box | pixels }], joints?: { id: [x, y] | null }, restart?, replace_edited?, base? } → the skeleton, with a picture
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fail, one, find, actionOf, readJson, undoable, picture as motionPicture, GET as BASIC } from "./mcp-routes.mjs";
-import { readPicture, readable, readableRaw, drawImages, keepPicture, keepClean, picture, pickService, dataUrl, shrink, enlarge } from "./pictures.mjs";
+import { readPicture, readable, readableRaw, drawImages, keepPicture, keepClean, picture, pickService, dataUrl, shrink, enlarge, start, waitFor, directionsOf } from "./pictures.mjs";
 import { pixelView, sheetOf } from "./mcp-draw.mjs";
 import { dataUrlToBuffer, encodePng, decodePng, sniffImage } from "./png.mjs";
 import { cutState, cutStand, orderParts, partsOrder, cutParts, figureOf, posesFor, editedByHand, changeAction, cleanPose, revOf } from "./rig-routes.mjs";
@@ -64,28 +64,6 @@ function reference(ctx, v) {
   return dataUrl(p.clean ? enlarge(p, 768) : shrink(p, 1024));
 }
 const styleRefs = (ctx, st) => (st?.refs || []).flatMap(f => { try { return [dataUrl(shrink(readPicture(fs.readFileSync(path.join(ctx.styleRefDir(st.scope), f))), 1024))]; } catch { return []; } });
-
-const jobs = new Map(), WAIT_MS = 45000;
-let jobN = 0;
-/** → its result, or that it still runs */
-/** something paid for, not tied to the connection: what comes is kept, also when the other side has hung up */
-function start(run, wait) {
-  for (const [k, j] of jobs) if (j.over && Date.now() - j.at > 3600e3) jobs.delete(k);
-  const id = `g${++jobN}`, j = { at: Date.now(), over: false };
-  j.end = run(j).then(v => { j.result = v; }).catch(err => { j.error = err.more ? err : fail(502, `出图没成：${err.message}`); }).finally(() => { j.over = true; });
-  jobs.set(id, j);
-  return waitFor(id, Number(wait) > 0 ? Number(wait) : WAIT_MS);
-}
-async function waitFor(id, wait = WAIT_MS) {
-  const j = jobs.get(id);
-  if (!j) throw fail(404, `没有「${String(id).slice(0, 20)}」这次出图。出好的图在 making 的 pictures 里`);
-  let timer;
-  await Promise.race([j.end, new Promise(ok => { timer = setTimeout(ok, Math.min(WAIT_MS, wait)); })]);
-  clearTimeout(timer);
-  if (!j.over) return { job: id, running: true, seconds: Math.round((Date.now() - j.at) / 1000) };
-  if (j.error) throw j.error;
-  return j.result;
-}
 
 // ─── cleaning ──────────────────────────────────────────────────────────────────
 
@@ -162,16 +140,8 @@ function kept(ctx, im, meta, notes = [], { grid = null, info = null } = {}) {
 
 // ─── front, back and the others ────────────────────────────────────────────────
 
-/** as the character page has it, for a character nobody has set up there */
-const SETTINGS = { v: 3, directions: 1, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
 const LOOKS = { down: "to the viewer (front)", up: "away (back)", left: "left", right: "right", down_right: "front, half right", down_left: "front, half left", up_right: "back, half right", up_left: "back, half left" };
 
-/** what there is: { dir, work, settings, frames: { direction: frame } } */
-function directionsOf(ctx, id) {
-  const dir = ctx.store.assetDir(id), work = readJson(path.join(dir, "char", "work.json"), {}), frames = {};
-  for (const [d, m] of Object.entries(work.directions || {})) { const f = m?.file && path.join(dir, m.file); if (f && fs.existsSync(f)) { const im = decodePng(fs.readFileSync(f)); frames[d] = { f: C.frameFromRegion(im.rgba, im.w, im.h), mirrored: Boolean(m.mirrored) }; } }
-  return { dir, work, settings: { ...SETTINGS, ...(work.settings || {}) }, frames };
-}
 function directionsView(ctx, a) {
   const s = directionsOf(ctx, a.id), set = Object.keys(C.DIRECTIONS).filter(d => s.frames[d]?.f), cv = set.length ? C.canvasFor(set.map(d => s.frames[d].f)) : null;
   return { views: s.settings.directions, have: set.map((d, i) => ({ n: i + 1, direction: d, looks: LOOKS[d], mirrored: s.frames[d].mirrored })), ...(cv ? { png: b64(sheetOf({ frames: set.map(d => C.placeFrame(s.frames[d].f, cv).rgba), w: cv.w, h: cv.h, cx: cv.cx, base: cv.base }).png) } : {}) };
@@ -396,7 +366,7 @@ const OWN = {
     if (!given.length && !draw.length) return { id: a.id, name: a.name, looked: true, missing, ...directionsView(ctx, a), views: count };
     if (draw.length > 8) throw fail(400, "最多 8 个方向");
     const taken = [...given.map(([k]) => k), ...draw].filter(d => now.frames[d]?.f && !now.frames[d].mirrored);
-    if (taken.length && b.replace_drawn !== true) throw fail(409, `已经有${taken.map(d => `「${C.DIRECTIONS[d].name}」`).join("")}了（可能花过钱），换掉就没有了。先问用户，他同意了再带 replace_drawn: true`, { drawn: taken });
+    if (taken.length && b.replace_drawn !== true) throw fail(409, `已经有${taken.map(d => `「${C.DIRECTIONS[d].name}」`).join("")}了，换掉就没有了。先问用户，他同意了再带 replace_drawn: true`, { drawn: taken });
     const ver = a.versions.find(v => v.v === a.current) || a.versions.at(-1), im = decodePng(fs.readFileSync(path.join(now.dir, ver.file))), concept = C.frameFromRegion(im.rgba, im.w, im.h), style = choose(ctx.loadStyles(), b.style, "风格"), settings = { ...now.settings, note: typeof b.note === "string" ? b.note.slice(0, 1000) : now.settings.note };
     const o = { settings, prompts: { ...C.DEFAULT_PROMPTS, ...(now.work.prompts?.version === C.PROMPTS_VERSION ? now.work.prompts : {}) }, style, height: concept.by + 1 }, orders = draw.map(d => ({ d, prompt: D.directionPrompt(d, o) }));
     const fresh = Object.fromEntries(given.map(([d, v]) => { const p = cleaned(ctx, v); return [d, { frame: C.frameFromRegion(p.rgba, p.w, p.h), rawFile: p.meta.from || null, warnings: [] }]; }));
@@ -450,7 +420,7 @@ const OWN = {
     if (b.replace_edited !== true) {
       if (fresh && now.own) throw fail(409, "部件是用户自己分过、改过的，重新分就没有了。先问他，他同意了再带 replace_edited: true", { edited: true });
       if (other && own) throw fail(409, "有动作的帧是用户自己改过的，换体型就没有了。先问他，他同意了再带 replace_edited: true", { edited: true });
-      if (now.rig && !now.rig.slice) throw fail(409, "现在的骨骼是另外做的部件（AI 部件图，花过钱），不是从站立图切的，重新切就换掉了。先问用户，他同意了再带 replace_edited: true", { edited: true });
+      if (now.rig && !now.rig.slice) throw fail(409, "现在的骨骼是另外做的部件（AI 部件图），不是从站立图切的，重新切就换掉了。先问用户，他同意了再带 replace_edited: true", { edited: true });
     }
     await kind.ready();
     const z = b.order && typeof b.order === "object" ? b.order : null, parts = now.rig?.parts || [];

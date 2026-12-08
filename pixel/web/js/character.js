@@ -114,39 +114,7 @@ async function uploadConcept(f) {
 // ─── state ─────────────────────────────────────────────────────────────────────
 
 const DEFAULT_SETTINGS = { v: 3, directions: 1, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
-// action prompts of the first version → the pose-list prompts (work saved before 12-07 afternoon)
-const OLD_ACTION_PROMPTS = {
-  "a walking cycle: legs alternate, arms swing, body bobs slightly": "walk",
-  "a melee attack: wind up, strike forward, follow through, return to stance": "attack",
-  "a death animation: gets hit, staggers, falls down and lies still on the ground in the last frame": "death",
-  "an idle breathing loop: standing still, subtle up-and-down breathing motion": "idle"
-};
-// stored = what was saved for this character / on this computer (its own version number decides)
-function migrateSettings(stored, defaults) {
-  const st = { ...defaults, ...stored };
-  const v = stored.v || (Object.keys(stored).length ? 1 : DEFAULT_SETTINGS.v);
-  if (v < 2) Object.assign(st, { bg: "transparent", size: "fit", layout: "grid", dirMode: "each", matchHeight: true });
-  // 12-07 mistake: old settings got v 2 without the new defaults; the old default pair magenta + 1536x1024 → new defaults
-  if (v < 3 && st.bg === "magenta" && st.size === "1536x1024") Object.assign(st, { bg: "transparent", size: "fit" });
-  st.v = DEFAULT_SETTINGS.v;
-  return st;
-}
-function migrateActions(list) {
-  return list.map(a => {
-    const id = OLD_ACTION_PROMPTS[a.prompt] || (C.PREVIOUS_ACTION_PROMPTS[a.id]?.includes(a.prompt) ? a.id : null);
-    const def = id && C.DEFAULT_ACTIONS.find(x => x.id === id);
-    let out = def ? { ...a, prompt: def.prompt } : a;
-    // 12-07: walking is made from the standing picture + two steps; one cycle keeps the old duration
-    if (!out.make) {
-      const make = C.actionMake(out);
-      if (make === "steps" && !out.steps) out = { ...out, frames: C.STEP_FRAMES, fps: Math.max(3, Math.round((out.fps || 8) * C.STEP_FRAMES / Math.max(1, out.frames || C.STEP_FRAMES))) };
-      if (make === "breathe") out = { ...out, frames: C.BREATHE_FRAMES };
-      out = { ...out, make };
-      delete out.steps;
-    }
-    return out;
-  });
-}
+const migrateSettings = (stored, defaults) => D.migrateSettings(stored, defaults), migrateActions = D.migrateActions;
 const key = (actionId, dir) => `${actionId}|${dir}`;
 // baked by the skeleton editor (骨骼, rig.js): its frames, layers and hands are only changed there
 const isRig = c => c?.mode === "rig" && Boolean(c.frames?.length);
@@ -226,16 +194,7 @@ function standHeight(d, st = S) {
   const m = C.MIRROR_OF[d], src = st.settings.mirror && m && st.dirs[m]?.frame ? m : d;
   return (st.dirs[src]?.frame || st.concept).by + 1;
 }
-/** first guesses: the hand at waist height; a swinging action (攻击) turns the weapon with the arm */
-function guessHands(frames, d, a, st = S) {
-  const swing = a && C.actionWeapon(a) === "swing", h0 = swing ? standHeight(d, st) : 0;
-  return frames.map(f => {
-    const h = HD.guessHand(f, d);
-    const ang = swing ? HD.armAngle(h, d, h0) : null;
-    // a flipped (mirrored) hand points at angle + 180 on screen
-    return ang === null ? h : { ...h, angle: HD.normAngle(h.flip ? ang - 180 : ang) };
-  });
-}
+const guessHands = (frames, d, a, st = S) => D.guessHands(frames, d, a, standHeight(d, st));
 /** make cell.hands line up with cell.frames: keep the ones there are, guess the missing ones */
 function fitHands(cell, d, a, st = S) {
   if (noHands(cell)) return (cell.hands = []);
@@ -377,13 +336,23 @@ function watchOthers() {
     if (S !== s || !(c.reset || c.id === s.id)) return;
     const { work } = await api(`/api/character/${s.id}/work`).catch(() => ({}));
     if (S !== s || !work) return;
-    for (const [k, m] of Object.entries(work.cells || {})) if (m.mode === "rig" && m.url) { const cell = await cellFrom(k, m, s); if (S !== s) return; s.cells[k] = cell; }
+    // (drawn by an AI or taken back: those cells too. What is being generated here stays)
+    const drawn = k => c.by === "mcp" && (c.cells?.includes(k) || (c.what === "undo" && !s.saveTimer)) && s.cells[k]?.status !== "running";
+    if (c.by === "mcp" && ["cells", "undo"].includes(c.what)) for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (!mine) s.actions.push(migrateActions([{ ...a }])[0]); else if (c.act === a.id) Object.assign(mine, a); }
+    for (const [k, m] of Object.entries(work.cells || {})) if (m.url && (m.mode === "rig" || drawn(k))) {
+      const cell = await cellFrom(k, m, s);
+      if (S !== s) return;
+      const old = s.cells[k];
+      // (its window may be open: the same lists, filled again)
+      if (old?.frames && !isRig(old) && !isRig(cell)) { old.frames.splice(0, Infinity, ...cell.frames); old.hands?.splice(0, Infinity, ...(cell.hands || [])); s.cells[k] = Object.assign(old, { ...cell, frames: old.frames, hands: old.hands || cell.hands }); } else s.cells[k] = cell;
+    }
     // (taken back: the cell that was baked is gone)
-    if (c.what === "undo") for (const k of Object.keys(s.cells)) if (isRig(s.cells[k]) && !work.cells?.[k]) delete s.cells[k];
+    if (c.what === "undo") for (const k of Object.keys(s.cells)) if ((isRig(s.cells[k]) || drawn(k)) && !work.cells?.[k]) delete s.cells[k];
+    if (c.by === "mcp" && c.what === "undo" && c.act && !(work.actions?.length ? work.actions : s.kindActions || C.DEFAULT_ACTIONS).some(x => x.id === c.act) && !Object.keys(s.cells).some(k => k.startsWith(`${c.act}|`))) s.actions = s.actions.filter(x => x.id !== c.act);
     // (when a weapon is seen: this page saves its list of actions by itself)
     if (c.by === "mcp") for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (mine && a.weapon) mine.weapon = a.weapon; }
     drawAll();
-    if (c.by === "mcp" && ["bake", "undo", "actions"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
+    if (c.by === "mcp" && ["bake", "undo", "actions", "cells"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
   });
 }
 
@@ -540,10 +509,8 @@ async function saveAnimations() {
 
 // ─── generation ────────────────────────────────────────────────────────────────
 
-const bgPrompt = () => D.bgPrompt(S.settings);
-
 // the chosen style template goes in front of every prompt
-const withStyle = text => D.withStyle(S.style?.get(), text), promptSetup = () => ({ settings: S.settings, prompts: S.prompts, style: S.style?.get(), height: S.concept.by + 1 });
+const promptSetup = () => ({ settings: S.settings, prompts: S.prompts, style: S.style?.get(), height: S.concept.by + 1 });
 
 const directionsPrompt = () => D.directionsPrompt(genDirs(), promptSetup());
 
@@ -551,17 +518,11 @@ const directionsPrompt = () => D.directionsPrompt(genDirs(), promptSetup());
 const directionPrompt = d => D.directionPrompt(d, promptSetup());
 
 const gridOf = a => C.gridFor(a.frames, S.settings.layout);
-
-/** prompt of one walking step (legs = one of C.stepLegs(d)); extra = this cell's own additions */
-function stepPrompt(d, legs, extra = "") {
-  const ref = S.dirs[mirrorSource(d) || d]?.frame || S.concept;
-  return withStyle(C.buildPrompt(S.prompts.step || C.DEFAULT_PROMPTS.step, { view: `${C.DIRECTIONS[d].prompt}. ${C.NO_EXTRA_ITEMS}`, legs, bg: bgPrompt(), note: [S.settings.note, extra].filter(s => s?.trim()).join(" "), height: ref.by + 1 }));
-}
-
-function stripPrompt(a, d) {
-  const ref = S.dirs[mirrorSource(d) || d]?.frame || S.concept;
-  return withStyle(C.buildPrompt(S.prompts.strip, { count: a.frames, layout: C.layoutWords(gridOf(a)), action: a.prompt, direction: C.actionDirection(d), bg: bgPrompt(), note: S.settings.note, height: ref.by + 1 }));
-}
+/** the prompts of a cell are about the view it is drawn from (the source of a mirrored one); extra = this cell's own additions */
+const cellSetup = (d, extra = "") => ({ ...promptSetup(), height: (S.dirs[mirrorSource(d) || d]?.frame || S.concept).by + 1, extra });
+/** prompt of one walking step (legs = one of C.stepLegs(d)) */
+const stepPrompt = (d, legs, extra = "") => D.stepPrompt(d, legs, cellSetup(d, extra));
+const stripPrompt = (a, d) => D.stripPrompt(a, d, cellSetup(d));
 
 function ensurePicked() {
   const p = S.picker.get();
@@ -600,13 +561,13 @@ async function runGenerate({ prompt, refFrame, count, grid = { cols: count, rows
 }
 
 // one walking step: its own request, edited from the standing direction picture, fitted to it
-async function runStep({ prompt, stand, bob = 1, refPictures = null }) {
+async function runStep({ prompt, stand, bob, refPictures }) {
   const p = ensurePicked();
   if (!p) throw new Error("没选模型");
   const ac = new AbortController();
   S.aborts.add(ac);
   try {
-    const refs = (refPictures || [C.placeFrame(stand, C.canvasFor([stand], 4))]).map(solidRef);
+    const refs = refPictures.map(solidRef);
     const extra = S.settings.bg === "transparent" && p.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {};
     const r = await generateImages({
       serviceId: p.serviceId, model: p.model, prompt, n: 1,
@@ -614,8 +575,7 @@ async function runStep({ prompt, stand, bob = 1, refPictures = null }) {
       refImages: refs, extra, signal: ac.signal
     });
     const raw = await loadRgba(r.images[0].url);
-    const o = procOpts(stand.by + 1);
-    return { ...C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors, bob }), rawFile: r.images[0].file };
+    return { ...D.cutStep(raw, stand, bob, S.settings, S.palette), rawFile: r.images[0].file };
   } finally {
     S.aborts.delete(ac);
   }
@@ -623,12 +583,7 @@ async function runStep({ prompt, stand, bob = 1, refPictures = null }) {
 
 /** one step; drawn wrong (another view / another character) → one more try, the better of the two is kept */
 async function makeStep(d, i, extra, stand) {
-  const poses = C.stepPoses(d), pose = poses[i], bob = C.stepBob(i, poses.length);
-  // guided pose: picture 1 = the standing picture with the legs as coloured lines, picture 2 = the standing picture
-  const prompt = pose.guide
-    ? withStyle(C.guidePrompt({ view: C.DIRECTIONS[d].prompt, height: stand.by + 1, bg: bgPrompt(), note: [S.settings.note, extra].filter(s => s?.trim()).join(" ") }))
-    : stepPrompt(d, pose.legs, extra);
-  const refPictures = pose.guide ? [C.walkGuide(stand, d, i), C.placeFrame(stand, C.canvasFor([stand], 6))] : null;
+  const { prompt, refs: refPictures, bob } = D.stepOrder(d, i, stand, cellSetup(d, extra));
   const r = await runStep({ prompt, stand, bob, refPictures });
   if (!r.bad || S?.stop) return r;
   const again = await runStep({ prompt, stand, bob, refPictures }).catch(err => { if (/abort/i.test(err.message)) throw err; return null; });
@@ -637,12 +592,8 @@ async function makeStep(d, i, extra, stand) {
 
 /** the walk from two step pictures already on disk (「重新整理」: no new requests) */
 async function stepsFromRaws(rawFiles, stand) {
-  const o = procOpts(stand.by + 1);
   const steps = [];
-  for (const [i, f] of rawFiles.entries()) {
-    const raw = await loadRgba(`/data/raw/${f}`);
-    steps.push(C.stepFrame(raw.rgba, raw.w, raw.h, stand, { palette: o.palette, colors: o.colors, bob: C.stepBob(i, rawFiles.length) }));
-  }
+  for (const [i, f] of rawFiles.entries()) steps.push(D.cutStep(await loadRgba(`/data/raw/${f}`), stand, C.stepBob(i, rawFiles.length), S.settings, S.palette));
   return C.stepWalk(steps, stand);
 }
 
@@ -713,7 +664,7 @@ function deriveMirrors(actionId) {
     if (!src) continue;
     const c = S.cells[key(actionId, src)];
     if (isRig(c) || isRig(S.cells[key(actionId, d)])) continue;   // both sides are baked
-    if (c?.frames?.length) S.cells[key(actionId, d)] = { frames: c.frames.map(C.mirrorFrame), hands: handsOf(c, src, S.actions.find(x => x.id === actionId)).map(HD.mirrorHand), status: "done", mirrored: true, warnings: [], rawFile: c.rawFile, rows: c.rows || 1, ...(c.mode ? { mode: c.mode, rawFiles: c.rawFiles } : {}) };
+    if (c?.frames?.length) S.cells[key(actionId, d)] = D.mirroredCell(c, handsOf(c, src, S.actions.find(x => x.id === actionId)));
   }
 }
 

@@ -9,6 +9,9 @@
  *   picture(ctx, id)                 one of them: { id, rgba, w, h, meta, clean } (clean: it is real pixels already)
  *   keepClean(ctx, { rgba, w, h }, meta) → id
  *   dataUrl(im), shrink(im, max), enlarge(im, target)
+ *   start(run, wait)                 paid work that goes on when the other side hangs up: run(job) → result; → the result, or { job, running, seconds } after `wait` ms.
+ *                                    waitFor(job) waits on (POST /api/mcp/generated does, for every job)
+ *   SETTINGS, directionsOf(ctx, id)  the character page's settings and the standing pictures there are: { dir, work, settings, frames: { direction: { f, mirrored } } }
  * A generated or imported picture is data/raw/r….png (like the page's), what is known about it data/mcp/pictures/<name>.json; cleaned ones are data/mcp/pictures/c….png.
  */
 import fs from "node:fs";
@@ -18,8 +21,10 @@ import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { decodeJpeg } from "./jpeg.mjs";
 import { webpToPng } from "./webp.mjs";
 import { generateImages } from "./ai.mjs";
+import { frameFromRegion } from "../shared/character.js";
 
 const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
+const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
 const dirOf = ctx => { const d = path.join(ctx.DATA_DIR, "mcp", "pictures"); fs.mkdirSync(d, { recursive: true }); return d; };
 const ID = /^[rc]\d{8}_[0-9a-f]{8}(\.(png|jpg|webp|gif))?$/, MAX_SIDE = 8192, KEEP = 400;
 
@@ -131,4 +136,40 @@ export async function drawImages(ctx, { prompt, n = 1, size = "1024x1024", refIm
   const files = r.images.map(im => { const file = ctx.store.saveRaw(im.buf, im.ext); note(ctx, file, { ...meta, finalPrompt: prompt, source }); return file; }), images = [];
   for (const original of files) { try { const file = await readableRaw(ctx, original), p = readPicture(fs.readFileSync(path.join(ctx.store.paths.raw, file))); images.push({ file, w: p.w, h: p.h, png: small(p) }); } catch (err) { errors.push(`${original}：${err.message}`); images.push({ file: original, unreadable: true }); } }
   return { images, service: pick.service.name, model: pick.model, asked, got: images.length, errors, note: r.note || "" };
+}
+
+// ─── paid work that outlives the connection ────────────────────────────────────
+
+const jobs = new Map(), WAIT_MS = 45000;
+let jobN = 0;
+/** → its result, or that it still runs */
+/** something paid for, not tied to the connection: what comes is kept, also when the other side has hung up */
+export function start(run, wait) {
+  for (const [k, j] of jobs) if (j.over && Date.now() - j.at > 3600e3) jobs.delete(k);
+  const id = `g${++jobN}`, j = { at: Date.now(), over: false };
+  j.end = run(j).then(v => { j.result = v; }).catch(err => { j.error = err.more ? err : fail(502, `出图没成：${err.message}`); }).finally(() => { j.over = true; });
+  jobs.set(id, j);
+  return waitFor(id, Number(wait) > 0 ? Number(wait) : WAIT_MS);
+}
+export async function waitFor(id, wait = WAIT_MS) {
+  const j = jobs.get(id);
+  if (!j) throw fail(404, `没有「${String(id).slice(0, 20)}」这次出图。出好的图在 making 的 pictures 里`);
+  let timer;
+  await Promise.race([j.end, new Promise(ok => { timer = setTimeout(ok, Math.min(WAIT_MS, wait)); })]);
+  clearTimeout(timer);
+  if (!j.over) return { job: id, running: true, seconds: Math.round((Date.now() - j.at) / 1000) };
+  if (j.error) throw j.error;
+  return j.result;
+}
+
+// ─── the views of a character ──────────────────────────────────────────────────
+
+/** as the character page has it, for a character nobody has set up there */
+export const SETTINGS = { v: 3, directions: 1, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
+
+/** what there is: { dir, work, settings, frames: { direction: frame } } */
+export function directionsOf(ctx, id) {
+  const dir = ctx.store.assetDir(id), work = readJson(path.join(dir, "char", "work.json"), {}), frames = {};
+  for (const [d, m] of Object.entries(work.directions || {})) { const f = m?.file && path.join(dir, m.file); if (f && fs.existsSync(f)) { const im = decodePng(fs.readFileSync(f)); frames[d] = { f: frameFromRegion(im.rgba, im.w, im.h), mirrored: Boolean(m.mirrored) }; } }
+  return { dir, work, settings: { ...SETTINGS, ...(work.settings || {}) }, frames };
 }

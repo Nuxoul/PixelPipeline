@@ -205,19 +205,19 @@ function bakeFiles(ctx, id, acts) {
 
 /**
  * What 「保存到素材」 does on the character page, for baked actions only: the other animations of the asset stay as they were saved. All animations of an asset
- * share one canvas: when a new one doesn't fit, all of them are put onto a bigger one.
+ * share one canvas: when a new one doesn't fit, all of them are put onto a bigger one. views: drawn cells of these views instead (mcp-cells.mjs)
  */
-function intoAsset(ctx, id, acts) {
+export function intoAsset(ctx, id, acts, { views = null } = {}) {
   const { store } = ctx, dir = store.assetDir(id), asset = store.readAsset(id), work = readJson(path.join(dir, "char", "work.json"), {}), names = new Map(actionsOf(ctx, id).map(a => [a.id, a.name])), defs = new Map((work.actions || []).map(a => [a.id, a]));
   const pic = f => { const im = decodePng(fs.readFileSync(path.join(dir, f))); return im; }, cut = (im, c) => C.framesFromStrip(im.rgba, im.w, im.h, c.frameW, c.count, c.cx, c.base);
-  const fresh = new Set(acts.flatMap(a => [`${a}_right`, `${a}_left`])), items = [];
+  const sides = views || ["right", "left"], fresh = new Set(acts.flatMap(a => sides.map(d => `${a}_${d}`))), items = [];
   for (const a of asset.animations || []) if (!fresh.has(a.id)) items.push({ a, old: true, all: cut(pic(a.file), a), ...(a.layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, cut(pic(a.layers[l]), a)])) } : {}) });
   const order = [...names.keys()];
-  for (const act of acts) for (const d of ["right", "left"]) {
+  for (const act of acts) for (const d of sides) {
     const c = work.cells?.[`${act}|${d}`];
-    if (c?.mode !== "rig" || !c.file) continue;
+    if (!c?.file || (c.mode !== "rig" && !views)) continue;
     const hide = defs.has(act) && C.actionWeapon(defs.get(act)) === "hide";
-    items.push({ a: { id: `${act}_${d}`, name: `${act}_${d}`, action: String(names.get(act) || act).slice(0, 40), actionId: act, direction: d, directionName: C.DIRECTIONS[d].name, fps: c.fps, loop: c.loop !== false, file: `anim_${act}_${d}.png`, count: c.count }, cell: c, hide, all: cut(pic(c.file), c), ...(c.layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, cut(pic(c.layers[l]), c)])) } : {}) });
+    items.push({ a: { id: `${act}_${d}`, name: `${act}_${d}`, action: String(names.get(act) || act).slice(0, 40), actionId: act, direction: d, directionName: C.DIRECTIONS[d].name, fps: c.fps ?? defs.get(act)?.fps ?? 8, loop: c.mode === "rig" ? c.loop !== false : Boolean(defs.get(act)?.loop), file: `anim_${act}_${d}.png`, count: c.count }, cell: c, hide, all: cut(pic(c.file), c), ...(c.layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, cut(pic(c.layers[l]), c)])) } : {}) });
   }
   const was = items.find(i => i.old)?.a, need = C.canvasFor(items.flatMap(i => i.all), 1), one = items.filter(i => i.old).every(i => ["frameW", "frameH", "cx", "base"].every(k => i.a[k] === was[k]));
   // (the old canvas when everything fits on it: then nothing else changes)
@@ -366,7 +366,7 @@ export const POST = {
     const a = find(ctx.store, b.who), ready = await figureOf(ctx, a.id), all = actionsOf(ctx, a.id), has = x => { try { return Boolean(posesFor(ctx, ready, x.id).poses); } catch { return false; } }, list = Array.isArray(b.actions) && b.actions.length ? b.actions.map(q => actionOf(ctx, a.id, q)) : all.filter(has);
     if (!list.length) throw fail(400, "这个人物还没有能烘的动作");
     const state = Object.fromEntries(await Promise.all(list.map(async x => [x.id, await bakedState(ctx, a.id, ready, x.id)]))), drawn = list.filter(x => state[x.id] === "drawn"), given = Array.isArray(b.actions) && b.actions.length;
-    if (drawn.length && given && b.replace_drawn !== true) throw fail(409, `${drawn.map(x => `「${x.name}」`).join("")}现在是另外画的帧（AI 生成的要花钱，或者他自己画的），烘了就换掉了。先问用户，他同意了再带 replace_drawn: true`, { drawn: drawn.map(x => x.id) });
+    if (drawn.length && given && b.replace_drawn !== true) throw fail(409, `${drawn.map(x => `「${x.name}」`).join("")}现在是另外画的帧（AI 生成的，或者他自己画的），烘了就换掉了。先问用户，他同意了再带 replace_drawn: true`, { drawn: drawn.map(x => x.id) });
     const todo = list.filter(x => state[x.id] !== "drawn" || b.replace_drawn === true), acts = todo.map(x => x.id);
     if (!acts.length) throw fail(409, `这些动作现在都是另外画的帧，没有动。要换成骨骼烘的：先问用户，再带 actions 和 replace_drawn: true`, { drawn: drawn.map(x => x.id) });
     const text = `把${todo.map(x => `「${x.name}」`).join("")}烘成了动画`, info = { id: a.id, name: a.name, what: "bake", act: acts.length === 1 ? acts[0] : null, actName: acts.length === 1 ? todo[0].name : null, text };

@@ -22,6 +22,7 @@ import { ATLAS_TARGETS } from "../shared/atlas.js";
 import { encodePng, decodePng } from "./png.mjs";
 import { actionsFor, figureOf, posesFor, bakedState, revOf, sameAsSeen } from "./rig-routes.mjs";
 import { noteChange } from "./changes.mjs";
+import { POST as CELLS } from "./mcp-cells.mjs";
 
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
 const writeJson = (file, obj) => { const tmp = `${file}.tmp${process.pid}`; try { fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), "utf8"); move(tmp, file); } catch (e) { const err = ["EPERM", "EBUSY", "EACCES"].includes(e.code) ? fail(423, "文件正被别的程序占着，什么都没改，等一下再试") : e; fs.rmSync(tmp, { force: true }); throw err; } };
@@ -141,6 +142,7 @@ function weaponPicture(store, a) {
 }
 
 export const POST = {
+  ...CELLS,
   async asset(ctx, b) {
     const a = findAsset(ctx.store, b.who), patch = {}, said = [];
     if (given(b.name)) { patch.name = one(b.name); if (!patch.name) throw fail(400, "名字是空的"); said.push(`「${one(a.name)}」改名叫「${patch.name}」`); }

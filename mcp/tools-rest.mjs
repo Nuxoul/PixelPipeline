@@ -1,16 +1,29 @@
 /**
- * Tools of the MCP server for the library and everything around it: weapons, export, atlas, styles, the files of the VFX workbench (tools.mjs has the others).
- * The work is done in pixel/lib/mcp-rest.mjs and vfx/vfx-studio/pp-files.mjs. Several things share a tool with an "action": every client pays for the list.
+ * Tools of the MCP server for the library and everything around it: weapons, export, atlas, styles, the files of the VFX workbench, animations drawn by the image service
+ * (tools.mjs has the others).
+ * The work is done in pixel/lib/mcp-rest.mjs, mcp-cells.mjs and vfx/vfx-studio/pp-files.mjs. Several things share a tool with an "action": every client pays for the list.
  */
 import { no, change, q, one, str, WHO, ACT, obj } from "./common.mjs";
 
-const pick = (values, description) => ({ type: "string", enum: values, description }), int = description => ({ type: "integer", description }), words = description => ({ type: "array", items: { type: "string" }, description }), bool = description => ({ type: "boolean", description });
+const pick = (values, description) => ({ type: "string", enum: values, description }), int = description => ({ type: "integer", ...(description ? { description } : {}) }), words = description => ({ type: "array", items: { type: "string" }, description }), bool = description => ({ type: "boolean", ...(description ? { description } : {}) });
 const ANY = str("name or id from library"), UNDO = "To take it back: undo_last.";
 const need = (a, ...names) => { for (const n of names) if (a[n] === undefined || a[n] === null || a[n] === "") throw no(`action "${a.action}" needs "${n}"`); };
 const line = x => `- ${x.id}: "${x.name}", ${x.kind || "no kind"}${x.size ? `, ${x.size.join("x")}` : ""}${x.tags.length ? `, tags: ${x.tags.join(" ")}` : ""}${x.versions > 1 ? `, version ${x.version} of ${x.versions}` : ""}${x.animations ? `, ${x.animations} animations` : ""}${x.skeleton ? ", skeleton" : ""}`;
 const notes = w => (w?.length ? `\nNote:\n${w.map(x => `- ${x}`).join("\n")}` : "");
 const pass = (a, ...names) => Object.fromEntries(names.filter(n => a[n] !== undefined).map(n => [n, a[n]]));
 
+const CELLS = `An action in one view is a cell. Frames are counted from 1. The skeleton already moves the side views: this is for the other views, and for what it can't do.
+Views: "right" is the side. Others need a standing picture first (directions). "left" is the mirror image of "right" and comes along.
+How an action is made ("make"):
+- steps: a walk. Each pose is one picture: 2 for front and back, 4 for the side and the diagonals (step, passing, step, passing). The prompt is fixed, "note" adds words.
+- strip: all frames in one picture. "describe": the poses in order, e.g. "a jump. Poses in order: crouching, pushing off with stretched legs, highest point with bent knees, falling, landing in a crouch". "frames": 4 to 8 work best.
+- breathe: standing and breathing, made here, no picture needed.
+A new action: "on" is its English id, with "name" (for the user, Chinese), "describe", "frames", "fps", "loop".
+draw: uses the image service the user set up. "dry": true only shows the prompts. Frames that are drawn already are only replaced with "replace_drawn": true, after he agreed.
+A wrong pose is drawn once more by itself; still wrong: "step": 2 draws only that one. A service that failed in the middle: the answer names the pictures that came, send them back as "pictures": ["r…", "", "r…", "r…"], only the empty ones are drawn.
+cut: without "pictures" it cuts the ones it was made of again ("frames": another number). With "pictures": ["r…"] (from import_image or generate_image) it takes yours: one for strip, 2 or 4 for steps.
+edit: "order": [1, 2, 2, 4] leaves out, repeats and sorts frames. "shift": { "3": [1, 0] } moves frame 3 right / up by pixels. "pictures": { "3": "c…" } puts a cleaned picture (cleanup_image) in its place.
+  "hands": { "3": { "x": 6, "y": 14, "angle": -45, "behind": false, "flip": false } }, "all" instead of a number for every frame, or "guess". "fps", "loop".`;
 /** the files of the effects workbench (pp-files.mjs) */
 const files = (s, signal) => ({ get: (n, o = {}) => s.vfx(`/api/pp/mcp/files/${n}?${q(o)}`, { signal }), post: (n, body) => s.vfx(`/api/pp/mcp/files/${n}`, { body, signal }) });
 const SHAPE = `A shape: { name, frames (4 to 240, default 24), curves: 1 to 12 }. The canvas is 128 x 128, y goes down, the figure stands in the middle. A curve:
@@ -114,6 +127,26 @@ export const REST_TOOLS = [
       if (a.action === "shape_delete") need(a, "id");
       const r = await post("shape", a.action === "shape_delete" ? { id: a.id, remove: true } : pass(a, "id", "name", "frames", "curves"));
       return `Done: ${r.text}.${r.id ? ` Its id: ${r.id}.` : ""} ${UNDO}`;
+    }
+  },
+  {
+    name: "draw_animation", description: "Animations drawn by the user's image service instead of moved by the skeleton: for other views than the side, or what a skeleton can't do. action: guide (first); look; draw; cut (your own or earlier pictures); edit (frames, hands, speed). AI 画的动画。",
+    inputSchema: obj({ action: pick(["guide", "look", "draw", "cut", "edit"]), character: WHO, on: ACT, view: str("right (default), down = front, up = back, …"), describe: str("the poses in order, English"), make: pick(["strip", "steps", "breathe"]), name: str("of a new action"), frames: int("strip"), fps: int(), loop: bool(), step: int("draw only this pose of a walk again"), note: str("more words"), prompt: str("instead of the usual one"), style: { type: "string" }, service: { type: "string" }, model: { type: "string" }, dry: bool("only show the prompts"), pictures: { description: "see guide" }, order: { type: "array", items: { type: "integer" } }, shift: { type: "object" }, hands: { description: "see guide" }, replace_drawn: bool("the user agreed"), job: str("wait for it") }, ["action"]),
+    async run(s, a, signal) {
+      if (a.action === "guide") return CELLS;
+      need(a, "character");
+      const hands = r => (r.hands.length ? `\nHands (pink cross; x to the right of the middle of the feet, y up, angle the weapon points, 90 = down): ${r.hands.map(h => `${h.frame}: ${h.x}, ${h.y}, ${h.angle}°${h.behind ? " behind" : ""}`).join("; ")}` : ""), about = r => `${r.frames} frames, ${r.fps} a second${r.loop ? ", loops" : ""}`;
+      if (a.action === "look") {
+        const r = s.saw(await s.pixel("/api/mcp/cells", { body: { who: a.character, ...pass(a, "view"), ...(a.on ? { action: a.on } : {}) }, signal })), c = r.cell;
+        if (c) return { text: `"${c.action_name}" (${c.action}), ${c.view}: ${about(c)}, ${c.state}.${c.describe ? `\nDescribed as: ${c.describe}` : ""}${c.note ? `\nNote: ${c.note}` : ""}${c.pictures.length ? `\nMade of: ${c.pictures.join(", ")}` : ""}${notes(c.warnings)}${hands(c)}`, images: [c.png] };
+        return `"${r.name}", views: ${r.views.join(", ")}${r.missing.length ? ` (no standing picture yet: ${r.missing.join(", ")}, see directions)` : ""}\n${r.actions.map(x => `- ${x.id} "${x.name}": ${x.make}, ${x.frames} frames, ${x.fps} fps; ${Object.entries(x.cells).map(([d, v]) => `${d} ${v}`).join(", ")}`).join("\n")}`;
+      }
+      const { action, character, on, job, ...rest } = a;
+      if (!job) need(a, "on");
+      const r = job ? s.saw(await s.pixel("/api/mcp/generated", { body: { job }, signal })) : await change(s, `cell_${action}`, character, { action: on, ...rest }, signal);
+      if (r.running) return `Still being drawn (${r.seconds} seconds so far), it goes on by itself. Call draw_animation { "action": "draw", "character": "${character}", "job": "${r.job}" } to wait.`;
+      if (r.dry) return `Nothing was drawn. It would be ${r.count} picture${r.count === 1 ? "" : "s"}${r.count ? ` with ${r.model} of "${r.service}":\n${r.prompts.map(p => `${p.name}: ${p.prompt}`).join("\n\n")}` : ""}`;
+      return { text: `${r.made ? `${r.made} picture${r.made === 1 ? "" : "s"} made (${r.model}, ${r.service}): ${r.got.join(", ")}. ` : ""}Done: ${r.text}: ${about(r)}${r.mirrored.length ? `; ${r.mirrored.join(", ")} mirrored` : ""}. It is in the asset, export takes it along.${r.wrong?.length ? `\nDrawn wrong, the standing picture is there instead: pose ${r.wrong.join(", ")}. "step": ${r.wrong[0]} with "replace_drawn" draws only that one again.` : ""}${notes(r.warnings)}${hands(r)}\nCheck the picture: same figure in every frame, same size, nothing cut off. ${UNDO}`, images: [r.png] };
     }
   }
 ];

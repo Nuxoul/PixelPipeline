@@ -33,9 +33,9 @@ const cleanedText = c => `Cleaned into real pixels as "${c.picture}": ${c.w}x${c
 const next = person => (person ? "Check the cleaned picture: exactly ONE figure, whole body, standing, seen from the side, facing RIGHT, both legs and both arms visible, no background left. Not good: cleanup_image with other settings. Good: save_character." : "Not good: cleanup_image with other settings. Good: save_character (it also saves other assets).");
 
 function made(r) {
-  if (r.running) return `The image service is still drawing (${r.seconds} seconds so far). It is paid for and goes on by itself. Call generate_image { "job": "${r.job}" } to wait for it: that costs nothing. Do NOT order it again.`;
+  if (r.running) return `The image service is still drawing (${r.seconds} seconds so far). It goes on by itself. Call generate_image { "job": "${r.job}" } to wait for it, don't start it again.`;
   const images = r.images.flatMap(i => (i.png ? [i.png] : [])), few = r.got < r.asked ? ` Only ${r.got} of ${r.asked} came.` : "";
-  return { text: `Used: ${r.asked} paid picture${r.asked === 1 ? "" : "s"} (${r.model}, ${r.service}, ${r.seconds} s).${few}\n${r.images.map(i => `- ${i.picture}${i.w ? `: ${i.w}x${i.h}` : ""}${i.unreadable ? " (kept, but can't be read here)" : ""}`).join("\n")}${r.errors.length ? `\nErrors: ${r.errors.join("; ")}` : ""}${r.note ? `\n${r.note}` : ""}\n${r.cleaned ? `${cleanedText(r.cleaned)} (second picture, with a ruler)\n${next(r.character)}` : r.cleaned_error ? `It couldn't be cleaned by itself: ${r.cleaned_error}` : "Pick the best one and call cleanup_image with its name."}`, images: [...images, ...(r.cleaned ? [r.cleaned.png] : [])] };
+  return { text: `${r.asked} picture${r.asked === 1 ? "" : "s"} made (${r.model}, ${r.service}, ${r.seconds} s).${few}\n${r.images.map(i => `- ${i.picture}${i.w ? `: ${i.w}x${i.h}` : ""}${i.unreadable ? " (kept, but can't be read here)" : ""}`).join("\n")}${r.errors.length ? `\nErrors: ${r.errors.join("; ")}` : ""}${r.note ? `\n${r.note}` : ""}\n${r.cleaned ? `${cleanedText(r.cleaned)} (second picture, with a ruler)\n${next(r.character)}` : r.cleaned_error ? `It couldn't be cleaned by itself: ${r.cleaned_error}` : "Pick the best one and call cleanup_image with its name."}`, images: [...images, ...(r.cleaned ? [r.cleaned.png] : [])] };
 }
 
 const CHANGES = `"changes" is a list, done one after the other (frame numbers as they are at that moment):
@@ -82,7 +82,7 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
       if (!a.subject && !a.prompt) throw no('generate_image: say in "subject" what to draw.');
       const { job: _, references, ...rest } = a, refs = references?.map(r => (/^[rc]\d{8}_/.test(r) || !/[\\/]|^data:/.test(r) ? r : given(r)));
       const r = await s.pixel("/api/mcp/generate", { body: { ...rest, ...(refs ? { references: refs } : {}) }, signal, ms: MINUTES });
-      if (a.dry) return `Nothing was ordered. It would make ${r.count} picture${r.count === 1 ? "" : "s"} (paid) with ${r.model} of "${r.service}", ${r.size}, ${r.references} reference pictures. The prompt:\n${r.prompt}`;
+      if (a.dry) return `Nothing was ordered. It would make ${r.count} picture${r.count === 1 ? "" : "s"} with ${r.model} of "${r.service}", ${r.size}, ${r.references} reference pictures. The prompt:\n${r.prompt}`;
       return made(r);
     }
   },
@@ -124,9 +124,9 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     async run(s, a, signal) {
       if (a.parts_sheet || a.job) {
         const r = a.job ? s.saw(await s.pixel("/api/mcp/generated", { body: { job: a.job }, signal })) : await change(s, "parts", a.character, { ...(a.parts_sheet === "draw" ? { draw: true } : a.parts_sheet === "order" ? {} : { picture: a.parts_sheet }), replace_edited: a.replace_edited === true }, signal);
-        if (r.running) return `The parts sheet is still being drawn (${r.seconds} seconds so far), it is paid for and goes on by itself. Call cut_skeleton { "character": "${a.character}", "job": "${r.job}" } to wait: that costs nothing.`;
+        if (r.running) return `The parts sheet is still being drawn (${r.seconds} seconds so far), it goes on by itself. Call cut_skeleton { "character": "${a.character}", "job": "${r.job}" } to wait.`;
         if (r.order) return { text: `A parts sheet is one picture (${r.size}) with every part of the figure drawn apart, in this order and these places. The text for an image model, the reference picture is below:\n${r.order}\nDraw it, bring it in with import_image, then cut_skeleton with "parts_sheet": its r… name.`, images: [r.ref] };
-        const paid = r.paid ? `Used: 1 paid picture (${r.model}, ${r.service}). ` : "", warn = r.warnings?.length ? `\n${r.warnings.map(w => `- ${w}`).join("\n")}` : "";
+        const paid = r.paid ? `1 picture made (${r.model}, ${r.service}). ` : "", warn = r.warnings?.length ? `\n${r.warnings.map(w => `- ${w}`).join("\n")}` : "";
         if (r.rejected) return { text: `${paid}The parts on ${r.picture} don't look like the figure, so they were NOT used; the skeleton is as it was.${warn}`, images: r.sheet ? [r.sheet] : [] };
         return { text: `${paid}Done, "${r.name}": ${r.text}, ${r.match}% like the standing picture. Sheet: ${r.picture}.${warn}\nThe last picture shows it walking. To take it back: undo_last.`, images: [...(r.sheet ? [r.sheet] : []), ...(r.walk ? [r.walk] : [])] };
       }
@@ -152,7 +152,7 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     }
   },
   {
-    name: "directions", description: "Front, back and other views of a character (4 or 8, left is mirrored). Without pictures and draw: shows what there is. The skeleton moves only the side views. 四方向 / 八方向。",
+    name: "directions", description: "Front, back and other views of a character (4 or 8, left is mirrored). Without pictures and draw: shows what there is. The skeleton moves only the side views, draw_animation the others. 四方向 / 八方向。",
     inputSchema: obj({
       character: WHO, views: { type: "integer", enum: [4, 8] }, pictures: { type: "object", description: '{ "down": "c…" }: your own pictures. down = front, up = back' },
       draw: { type: "array", items: { type: "string" }, description: 'e.g. ["down", "up"] by the image service, one picture each' }, note: WORD, style: WORD, service: WORD, model: WORD,
@@ -160,10 +160,10 @@ Image services: ${m.services.length ? m.services.map(x => `"${x.name}"${x.ready 
     }, ["character"]),
     async run(s, a, signal) {
       const { character, job, ...rest } = a, r = job ? s.saw(await s.pixel("/api/mcp/generated", { body: { job }, signal })) : await change(s, "directions", character, rest, signal), have = v => v.have.map(x => `${x.n} = ${x.direction}, looks ${x.looks}${x.mirrored ? " (mirrored)" : ""}`).join("; ");
-      if (r.running) return `Still being drawn (${r.seconds} seconds so far), paid for, goes on by itself. Call directions { "character": "${character}", "job": "${r.job}" } to wait: that costs nothing.`;
-      if (r.dry) return `Nothing was ordered. It would be ${r.count} paid picture${r.count === 1 ? "" : "s"} with ${r.model} of "${r.service}":\n${r.prompts.map(p => `${p.d}: ${p.prompt}`).join("\n\n")}`;
-      if (r.looked) return { text: `"${r.name}" has: ${have(r)}.\nFor ${r.views} views still missing: ${r.missing.join(", ") || "nothing"}${r.missing.length ? ` (each is one picture: "draw", paid, or "pictures", your own)` : ""}.`, images: r.png ? [r.png] : [] };
-      return { text: `${r.paid ? `Used: ${r.paid} paid picture${r.paid === 1 ? "" : "s"} (${r.model}, ${r.service}): ${r.got.join(", ")}. ` : ""}Done: ${r.text}.${r.errors?.length ? `\nDidn't work: ${r.errors.join("; ")}` : ""}${notes(r)}\nPicture: ${have(r)}. Check that every view is the same figure and really looks that way. To take it back: undo_last.`, images: [r.png] };
+      if (r.running) return `Still being drawn (${r.seconds} seconds so far), it goes on by itself. Call directions { "character": "${character}", "job": "${r.job}" } to wait.`;
+      if (r.dry) return `Nothing was ordered. It would be ${r.count} picture${r.count === 1 ? "" : "s"} with ${r.model} of "${r.service}":\n${r.prompts.map(p => `${p.d}: ${p.prompt}`).join("\n\n")}`;
+      if (r.looked) return { text: `"${r.name}" has: ${have(r)}.\nFor ${r.views} views still missing: ${r.missing.join(", ") || "nothing"}${r.missing.length ? ` (each is one picture: "draw", or "pictures", your own)` : ""}.`, images: r.png ? [r.png] : [] };
+      return { text: `${r.paid ? `${r.paid} picture${r.paid === 1 ? "" : "s"} made (${r.model}, ${r.service}): ${r.got.join(", ")}. ` : ""}Done: ${r.text}.${r.errors?.length ? `\nDidn't work: ${r.errors.join("; ")}` : ""}${notes(r)}\nPicture: ${have(r)}. Check that every view is the same figure and really looks that way. To take it back: undo_last.`, images: [r.png] };
     }
   },
   {
