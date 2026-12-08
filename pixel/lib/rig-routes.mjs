@@ -55,6 +55,8 @@ import { defaultGrip, weaponAim, normAngle, mirrorHand, handToFrame, weaponMatri
 import { contentBounds, crop } from "../shared/pixelize.js";
 import { cleanFx, moveFx, bakeFx, mirrorFx } from "../shared/fx.js";
 import { clipsFor, dropCopies } from "./fx-routes.mjs";
+import { isMotionKey, readMotion } from "./motion-routes.mjs";
+import { motionFrames } from "../shared/motion.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TEAM_PRESETS = path.join(HERE, "..", "presets", "presets.json");
@@ -250,7 +252,8 @@ export function cleanAnims(src) {
   for (const [k, a] of Object.entries(src).slice(0, 40)) {
     const id = cleanId(k);
     if (!id || !a || typeof a !== "object") continue;
-    const template = TEMPLATES.has(a.template) ? a.template : null;
+    // (also when the script of a "mine:" isn't there any more: the frames that were saved go on)
+    const template = TEMPLATES.has(a.template) || isMotionKey(a.template) ? a.template : null;
     out[id] = {
       template,
       fps: num(a.fps, 1, 60, 8),
@@ -283,7 +286,7 @@ function fxForKind(old, next, kind) {
   const out = {};
   for (const [act, a] of Object.entries(old || {})) {
     if (!a.fx?.length) continue;
-    const tpl = a.template || TEMPLATE_OF[act] || null;
+    const tpl = (isMotionKey(a.template) ? null : a.template) || TEMPLATE_OF[act] || null;   // (a script is for one kind of body)
     let t = null;
     try { t = tpl && kind.animationFor(next, tpl, {}); } catch (err) { console.error(err); }
     out[act] = t ? { template: tpl, fps: t.fps, loop: t.loop, frames: t.frames.map(cleanPose), own: false, v: kind.templateVersion, fx: moveFx(a.fx, { count: t.frames.length }, a.frames?.length || t.frames.length) }
@@ -531,10 +534,22 @@ function readyToBake(ctx, dir, b = {}) {
   return { rigJson, rig, kind, weapon, aim: weapon ? weapon.aim : -45 };
 }
 
+/** a character as it is saved, for motion-routes.mjs: { rig (with pictures), kind, weapon } */
+export async function figureOf(ctx, id) {
+  const dir = ctx.store.assetDir(id), r = readRig(dir);
+  if (r?.slice) await kindOf(r).ready();
+  return readyToBake(ctx, dir);
+}
+
 /** the poses of an action: his own, else the template's → { poses, fps, loop }, poses null = nothing to show */
-function posesOf({ rigJson, rig, kind, weapon }, act) {
+function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
   const an = rigJson.anims?.[act], tpl = an?.template || TEMPLATE_OF[act];
   let poses = an?.frames?.length ? an.frames : null, fps = an?.fps, loop = an?.loop;
+  // a script from the library: an action nobody changed by hand is made from it again. Without the script (deleted), or when it fails here: as it was saved
+  const script = isMotionKey(tpl) && (!poses || an.own === false) ? readMotion(ctx.DATA_DIR, tpl, kind.id) : null;
+  if (script) {
+    try { const t = motionFrames(rig, script, { weapon: weapon || undefined }); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
+  }
   if (!poses && tpl && TEMPLATES.has(tpl)) {
     let t;
     try { t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
@@ -567,7 +582,7 @@ async function bake(ctx, id, dir, b) {
   work.cells = work.cells && typeof work.cells === "object" ? work.cells : {};
   const cells = [], skipped = [], files = [], gone = [], notes = [];
   for (const act of actions) {
-    const { poses, fps, loop } = posesOf(ready, act);
+    const { poses, fps, loop } = posesOf(ctx, ready, act);
     if (!poses) { skipped.push(act); continue; }
     const baked = bakeOne(rig, poses, { aim, shift });
     if (!baked) throw fail(400, `「${act}」的画面太大了：有的帧把人物挪得太远，或者帧太多`);
@@ -611,7 +626,7 @@ async function bake(ctx, id, dir, b) {
 export async function stageOf(ctx, id, actId) {
   const { store } = ctx, dir = store.assetDir(id), act = cleanId(actId), asset = store.readAsset(id);
   { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); }
-  const ready = readyToBake(ctx, dir), { rig, rigJson, weapon, aim } = ready, { poses, fps, loop } = posesOf(ready, act);
+  const ready = readyToBake(ctx, dir), { rig, rigJson, weapon, aim } = ready, { poses, fps, loop } = posesOf(ctx, ready, act);
   if (!poses) throw fail(404, "这个动作还没有画面");
   const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0, cv = R.canvasForAnimation(rig, poses, 1 + reach);
   if (cv.w * poses.length > MAX_STRIP || cv.h > MAX_FRAME_H) throw fail(400, "这个动作的画面太大了");

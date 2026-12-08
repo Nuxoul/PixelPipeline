@@ -14,6 +14,7 @@
  * A skeleton cut from the standing picture has `slice` + `z` instead of parts + grip:
  *   slice: { joints (kind.joints), labels: one letter per pixel of the standing picture, "A" = empty, "B" = kind.parts[0]… }
  *   z: { <part>: drawing order }. Its parts and grip are made from that on the fly: always read partList() / gripNow().
+ * anims.<action>.template: one of the kind's own ("walk" …), or a script of the motion library ("preset:…", "mine:…"): rig-motions.js (MOT here).
  * anims.<action>.fx: effects fired from its frames (only when there are some). Everything about them is in rig-fx.js (FXT here).
  */
 import { h, api, toast, navigate, modal, getPresets } from "./util.js";
@@ -26,6 +27,7 @@ import * as HD from "/shared/hands.js";
 import { PART_SPEC } from "/shared/parts.js";
 import { KINDS, kindOf, guessKind } from "/shared/bodies.js";
 import { createFx } from "./rig-fx.js";
+import { createMotions, isScript } from "./rig-motions.js";
 
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -66,6 +68,7 @@ export function leave() {
 function closeEditor() {
   if (!U) return;
   FXT.close();
+  MOT.close();
   document.removeEventListener("keydown", onKey);
   window.removeEventListener("beforeunload", onBeforeUnload);
   U.ro.disconnect();
@@ -381,13 +384,15 @@ async function changeBody(id) {
       d.z = {};
       d.weaponZ = cutNow().rig.weaponZ ?? R.DEFAULT_WEAPON_Z;
       if (!to.hands) d.weapon = null;
-      for (const [k, { v: _, ...a }] of Object.entries(d.anims)) { const t = a.template && animFor(rigNow(), a.template, {}); d.anims[k] = { ...a, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) }; FXT.framesChanged(k, { count: framesOf(k).length }, counts[k]); }
+      for (const [k, { v: _, ...a }] of Object.entries(d.anims)) { const tpl = templateFor(k, a.template), t = tpl && animFor(rigNow(), tpl, {}); d.anims[k] = { ...a, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) }; FXT.framesChanged(k, { count: framesOf(k).length }, counts[k]); }
     });
     fitAfterKind();
     FXT.lostNote();
     toast(`按「${to.name}」重新分好了，还没保存。不满意按 Ctrl+Z 就回到原来的`, "ok");
   } catch (err) { console.error(err); toast(`换不了体型：${err.message}`, "err"); back(); }
 }
+/** a motion of the library is for one kind of body: on another one its own template for such an action */
+const templateFor = (act, tpl) => (!isScript(tpl) || MOT.fits(tpl, S.doc.body) ? tpl : S.data.actions.find(a => a.id === act)?.template || { move: "walk", attack: "swing", idle: "idle", death: "death" }[MOT.groupOf(act)] || null);
 const fitAfterKind = () => { S.view.auto = true; fitIfAuto(); requestDraw(); };
 
 /** the AI's sheet was too different from the character, so the server didn't use it */
@@ -531,7 +536,8 @@ async function loadDoc() {
   // saved with another version of the cutting: the next save sends the cut again, so what is baked is what is shown
   s.savedSlice = doc.slice && sameAsSaved() ? sliceKey() : null;
   if (!partList().some(p => p.id === s.sel)) s.sel = rootId();
-  await loadWeapon(doc.weapon);
+  MOT.open(s);
+  await Promise.all([loadWeapon(doc.weapon), MOT.ready(rig)]);
   if (my !== token) return;
   s.news = { fresh: [], mine: [], stale: [] };
   for (const a of s.data.actions) doc.anims[a.id] = loadAnim(a, rig);
@@ -548,7 +554,7 @@ async function loadDoc() {
  */
 function animFor(rig, template, opts) {
   try {
-    const t = K().animationFor(rig, template, opts);
+    const t = isScript(template) ? MOT.frames(rig, template, opts) : K().animationFor(rig, template, opts);
     if (t && S.broken.delete(template)) queueMicrotask(syncNews);
     return t;
   } catch (err) {
@@ -568,7 +574,7 @@ function oldAnimFor(rig, template, opts) { try { return K().oldAnimationFor(rig,
 function loadAnim(a, rig) {
   const saved = rig.anims?.[a.id], template = saved ? saved.template || null : a.template || null, opts = { weapon: weaponNow() || undefined };
   const t = template ? animFor(rigNow(), template, opts) : null, frames = saved?.frames?.length ? saved.frames : null;
-  const cut = Boolean(rig.slice), v = saved?.v || 1, behind = Boolean(t && frames && cut && v < K().templateVersion);
+  const cut = Boolean(rig.slice), v = saved?.v || 1, behind = Boolean(t && frames && cut && !isScript(template) && v < K().templateVersion);
   const before = behind ? oldAnimFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, { ...opts, v }) : null;
   const untouched = !frames || S.keep?.untouched?.includes(a.id) || (t && (saved.own === false || samePoses(frames, t.frames) || (before && saved.own === undefined && samePoses(frames, before.frames))));
   if (behind && !samePoses(frames, t.frames)) S.news[untouched ? "fresh" : "mine"].push(a.id);
@@ -823,7 +829,7 @@ function cancelLive() {
 
 async function step(from, to) {
   if (S.live || !from.length) return;
-  const s = S, e = from.pop(), fxWas = JSON.stringify(s.doc.anims[s.act]?.fx);
+  const s = S, e = from.pop(), look = () => { const a = s.doc.anims[s.act]; return JSON.stringify([a?.fx, a?.template]); }, was = look();
   // going back the other way ends up at the frame that is selected now
   to.push({ doc: docKey(), at: s.act === e.at.act && s.mode === e.at.mode ? where() : e.at });
   s.doc = JSON.parse(e.doc);
@@ -833,7 +839,7 @@ async function step(from, to) {
   s.act = e.at.act; s.frame = e.at.frame;
   setPlaying(false);
   if (s.mode !== e.at.mode) { setMode(e.at.mode); return; }
-  if (moved || fxWas !== JSON.stringify(s.doc.anims[s.act]?.fx)) fitIfAuto();
+  if (moved || was !== look()) fitIfAuto();
   changed();
 }
 const undo = () => step(S.undo, S.redo);
@@ -1183,7 +1189,7 @@ function showEditor() {
         U.tabs, U.playBtn,
         h("label", { class: "rig-inline" }, U.fps, "帧/秒"),
         h("label", { class: "check small" }, U.loop, "循环"),
-        h("button", { class: "btn ghost sm", "data-act": "template", title: "这段动画换回模板的样子", onclick: openTemplate }, icon("refresh", 13), "按模板重做…"),
+        h("button", { class: "btn sm rig-motion-btn", "data-act": "template", title: "挑一个现成的动作，或者让 AI 做一个", onclick: () => MOT.choose() }, icon("bone", 13), "换一个动作…"),
         h("span", { class: "grow" }),
         U.sliceTip = h("span", { class: "muted small rig-slice-tip" }, "点小图停在那一帧"),
         U.fx.addBtn, h("button", { class: "btn ghost sm", "data-act": "add-frame", title: "在选中的帧后面加一帧（站着的样子）", onclick: () => insertFrame(false) }, icon("plus", 13), "加一帧"),
@@ -2003,25 +2009,25 @@ function moveFrame(from, to) {
   selectFrame(to);
 }
 
-async function openTemplate() {
-  const a = S.doc.anims[S.act], name = S.data.actions.find(x => x.id === S.act).name, s = S, act = S.act;
-  const own = a.template || S.data.actions.find(x => x.id === act).template || "";
-  const sel = h("select", { class: "inp", "data-field": "template" }, K().templates.map(([v, t]) => h("option", { value: v }, t)), h("option", { value: "" }, "不用模板，从站着开始（1 帧）"));
-  sel.value = own;
-  const v = await ask(`按模板重做「${name}」`, [
-    h("label", { class: "field" }, h("span", {}, "用哪个模板"), sel),
-    a.frames ? h("div", { class: "callout warn" }, icon("warn", 14), `这段你改过，现在的 ${a.frames.length} 帧会全部换掉（后悔了可以按 Ctrl+Z）。`) : h("div", { class: "muted small" }, "这段还没改过，现在就是模板的样子。")
-  ], [{ label: "取消", value: null }, { label: a.frames ? "换掉，重做" : "重做", value: "go", cls: a.frames ? "danger" : "primary" }]);
-  if (v !== "go" || S !== s) return;
+/** another motion for an action (null = standing, one frame): one step of undo. His effects go along, the ones that hit to where this one hits */
+function useMotion(act, tpl) {
+  const s = S;
   setPlaying(false);
   edit(d => {
-    const tpl = sel.value || null, t = tpl && animFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
-    const { v: _, ...old } = d.anims[act], n = framesOf(act).length;
+    const { v: _, ...old } = d.anims[act], was = { count: framesOf(act).length, hit: old.frames ? [] : MOT.hitOf(old.template) };
+    const t = tpl && animFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
     d.anims[act] = { ...old, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) };
-    FXT.framesChanged(act, { count: framesOf(act).length }, n);
+    FXT.motionChanged(act, was, { count: framesOf(act).length, hit: t?.hit || [] });
   });
   s.news.mine = s.news.mine.filter(k => k !== act);
+  s.fxSel = null;
+  s.frame = 0;
+  fitIfAuto();
+  changed();
   syncNews();
+  // (cutting parts: the preview on the right plays it)
+  if (s.mode === "slice") setPreview(true);
+  else if (tpl) setPlaying(true);
 }
 
 // ─── frame strip ───────────────────────────────────────────────────────────────
@@ -2576,3 +2582,6 @@ const FXT = createFx({
   setMode, setPlaying, selectFrame, markFrame,
   dpr, toScreen, toWorld, mirrored, tag, numberRow, segmented, group
 });
+
+/** the window 换一个动作… and the scripts behind it (rig-motions.js) */
+const MOT = createMotions({ K, partList, rigNow, weaponNow, weaponHidden, setPlaying, ask, use: useMotion });

@@ -2139,8 +2139,9 @@ function spawnSingleCliTurn(
 
     const killChild = () => {
       if (IS_WIN && child.pid) {
-        try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch {}
-        try { child.kill(); } catch {}
+        // PixelPipeline: the shell only dies after the whole tree did; killed first, taskkill doesn't find the CLI below it any more and that goes on (and costs quota)
+        const shell = () => { try { child.kill(); } catch {} };
+        try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", shell).on("exit", shell); } catch { shell(); }
       } else {
         try { child.kill("SIGKILL"); } catch {}
       }
@@ -2494,7 +2495,7 @@ async function callLocalCli(
   return turn.content;
 }
 
-async function invokeModel(cfg, system, messages, opts = {}) {
+export async function invokeModel(cfg, system, messages, opts = {}) { // PixelPipeline: export（pp-motion.mjs 用同一个 AI 通道）
   if (cfg.provider === "cli") return callLocalCli(cfg, system, messages, opts);
   if (cfg.provider === "anthropic") return callAnthropicCompatible(cfg, system, messages, opts);
   return callOpenAiCompatible(cfg, system, messages, opts);

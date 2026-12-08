@@ -1,0 +1,19 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "sneak",
+  "name": "潜行",
+  "kind": "move",
+  "about": "猫着腰，脚抬高、轻轻放下，两手缩在胸前",
+  "frames": 8,
+  "fps": 8,
+  "loop": true,
+  "mirror": true,
+  "step": 1.6,
+  "keys": [
+    {"f":1,"ease":"linear","hips":[0,-0.24],"lean":30,"head":-14,"near":{"arm":[25,95],"foot":[0.41,0],"pitch":-12},"far":{"arm":[45,80],"foot":[-0.41,0],"pitch":-28}},
+    {"f":2,"ease":"linear","hips":[0,-0.3],"lean":32,"head":-14,"near":{"arm":[28,95],"foot":[0.2,0]},"far":{"arm":[42,82],"foot":[-0.42,0.12],"pitch":-55}},
+    {"f":3,"ease":"linear","hips":[0,-0.25],"lean":30,"head":-14,"near":{"arm":[34,90],"foot":[0,0]},"far":{"arm":[36,86],"foot":[-0.04,0.36],"pitch":-30}},
+    {"f":4,"ease":"linear","hips":[0,-0.22],"lean":28,"head":-14,"near":{"arm":[40,84],"foot":[-0.2,0]},"far":{"arm":[30,92],"foot":[0.4,0.34],"pitch":-16}}
+  ]
+}

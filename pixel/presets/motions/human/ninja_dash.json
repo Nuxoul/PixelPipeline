@@ -1,0 +1,18 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "ninja_dash",
+  "name": "忍者冲刺",
+  "kind": "move",
+  "about": "身体压得很低往前冲，两只手直直甩在身后",
+  "frames": 6,
+  "fps": 15,
+  "loop": true,
+  "mirror": true,
+  "step": 2.6,
+  "keys": [
+    {"f":1,"ease":"linear","hips":[0.05,-0.2],"lean":42,"head":-10,"near":{"arm":[-72,4],"foot":[0.4,0],"pitch":8},"far":{"arm":[-66,6],"foot":[-0.62,0.34],"pitch":-84}},
+    {"f":2,"ease":"linear","hips":[0.05,-0.24],"lean":44,"head":-10,"near":{"arm":[-76,2],"foot":[-0.04,0],"pitch":-8},"far":{"arm":[-70,4],"foot":[0.06,0.4],"pitch":-40}},
+    {"f":3,"ease":"linear","hips":[0.05,-0.14],"lean":42,"head":-10,"air":true,"near":{"arm":[-70,6],"foot":[-0.6,0.08],"pitch":-52},"far":{"arm":[-74,2],"foot":[0.56,0.26],"pitch":4}}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "stomp",
+  "name": "大步沉重",
+  "kind": "move",
+  "about": "大块头：腿抬高往下跺，落地整个身子一沉，胳膊撑开着甩",
+  "frames": 8,
+  "fps": 8,
+  "loop": true,
+  "mirror": true,
+  "step": 1.7,
+  "keys": [
+    {"f":1,"ease":"linear","hips":[0,-0.08],"lean":8,"twist":-22,"near":{"arm":[-34,30],"foot":[0.42,0],"pitch":6},"far":{"arm":[38,45],"foot":[-0.42,0],"pitch":-24}},
+    {"f":2,"ease":"linear","hips":[0,-0.22],"lean":14,"head":6,"twist":-22,"near":{"arm":[-38,26],"foot":[0.21,0]},"far":{"arm":[42,40],"foot":[-0.46,0.1],"pitch":-50}},
+    {"f":3,"ease":"linear","hips":[0,-0.08],"lean":6,"twist":-6,"near":{"arm":[-14,34],"foot":[0,0]},"far":{"arm":[16,40],"foot":[-0.02,0.4],"pitch":-20}},
+    {"f":4,"ease":"linear","hips":[0,0],"lean":0,"twist":12,"near":{"arm":[20,42],"foot":[-0.21,0]},"far":{"arm":[-20,32],"foot":[0.46,0.42],"pitch":14}}
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "slash",
+  "name": "横砍",
+  "kind": "attack",
+  "needs": "weapon",
+  "about": "武器拉到身后放平，跨一步，平着扫过身前，扫过头了才收",
+  "frames": 11,
+  "fps": 14,
+  "loop": false,
+  "hit": [6],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.04,-0.08],"lean":2,"twist":-20,"weapon":-160,"near":{"arm":[-20,70],"foot":"rest"},"far":{"arm":[35,60],"foot":"rest"}},
+    {"f":3,"ease":"out","hips":[-0.12,-0.12],"lean":-8,"twist":-44,"weapon":-180,"near":{"arm":[-78,24],"foot":"rest"},"far":{"arm":[72,30],"foot":[0.36,0.1],"pitch":8}},
+    {"f":4,"hips":[-0.14,-0.13],"lean":-10,"twist":-50,"weapon":-180,"near":{"arm":[-86,16],"foot":"rest"},"far":{"arm":[78,24],"foot":[0.48,0.14],"pitch":12}},
+    {"f":5,"ease":"in","hips":[0.1,-0.14],"lean":6,"twist":0,"weapon":-90,"near":{"arm":[20,60],"foot":[-0.28,0],"pitch":-16},"far":{"arm":[20,60],"foot":[0.68,0]}},
+    {"f":6,"ease":"out","hips":[0.28,-0.24],"lean":18,"twist":46,"weapon":0,"near":{"arm":[86,0],"foot":[-0.28,0],"pitch":-36},"far":{"arm":[-50,30],"foot":[0.68,0]}},
+    {"f":7,"hips":[0.3,-0.26],"lean":20,"twist":52,"near":{"arm":[92,4]},"far":{"arm":[-60,24]}},
+    {"f":8,"hips":[0.3,-0.26],"lean":20,"twist":54,"weapon":0,"near":{"arm":[84,30]},"far":{"arm":[-60,24]}},
+    {"f":9,"hips":[0.24,-0.2],"lean":14,"twist":36,"weapon":-15,"near":{"arm":[50,60],"foot":[-0.28,0],"pitch":-24},"far":{"arm":[-30,30],"foot":[0.68,0]}},
+    {"f":10,"hips":[0.08,-0.08],"lean":6,"twist":10,"weapon":-45,"near":{"arm":[15,50],"foot":"rest"},"far":{"arm":[0,20],"foot":[0.36,0.06]}},
+    {"f":11,"hips":[0,0],"lean":0,"twist":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

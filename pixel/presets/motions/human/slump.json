@@ -1,0 +1,21 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "slump",
+  "name": "瘫坐",
+  "kind": "death",
+  "about": "腿一软，一屁股坐到地上，晃一下，头垂下去就不动了",
+  "frames": 12,
+  "fps": 10,
+  "loop": false,
+  "keys": [
+    {"f":1,"ease":"out","hips":[-0.06,-0.04],"lean":-12,"head":-14,"near":{"arm":[30,30],"foot":"rest"},"far":{"arm":[36,30],"foot":"rest"}},
+    {"f":2,"hips":[-0.14,-0.2],"lean":8,"head":10,"near":{"arm":[10,20],"foot":"rest"},"far":{"arm":[16,20],"foot":"rest"}},
+    {"f":4,"ease":"in","hips":[-0.42,-0.62],"lean":16,"head":6,"near":{"arm":[50,10],"foot":[0.12,0]},"far":{"arm":[60,10],"foot":[0.26,0]}},
+    {"f":5,"ease":"linear","hips":[-0.5,-0.85],"lean":-16,"head":-16,"near":{"arm":[60,20],"foot":[0.3,0.12],"pitch":30},"far":{"arm":[70,20],"foot":[0.42,0.2],"pitch":34}},
+    {"f":6,"ease":"out","hips":[-0.5,-0.82],"lean":-20,"head":-12,"near":{"arm":[10,10],"foot":[0.3,0.05],"pitch":40},"far":{"arm":[20,10],"foot":[0.4,0.06],"pitch":40}},
+    {"f":8,"hips":[-0.5,-0.85],"lean":6,"head":8,"near":{"arm":[-6,8],"foot":[0.32,0.02],"pitch":48},"far":{"arm":[4,8],"foot":[0.4,0.02],"pitch":48}},
+    {"f":10,"hips":[-0.5,-0.85],"lean":24,"head":34,"near":{"arm":[4,4]},"far":{"arm":[10,4]}},
+    {"f":12,"hips":[-0.5,-0.85],"lean":22,"head":32}
+  ]
+}

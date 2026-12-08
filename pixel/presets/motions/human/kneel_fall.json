@@ -1,0 +1,24 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "kneel_fall",
+  "name": "跪下再倒",
+  "kind": "death",
+  "about": "身子一震，膝盖砸到地上，跪着晃一会儿，头一垂，往前倒下去",
+  "frames": 14,
+  "fps": 10,
+  "loop": false,
+  "keys": [
+    {"f":1,"ease":"out","hips":[-0.04,-0.04],"lean":-14,"head":-16,"near":{"arm":[40,40],"foot":"rest"},"far":{"arm":[30,50],"foot":"rest"}},
+    {"f":2,"hips":[0,-0.2],"lean":14,"head":12,"near":{"arm":[10,60],"foot":"rest","pitch":-20},"far":{"arm":[20,60],"foot":"rest","pitch":-10}},
+    {"f":4,"ease":"in","hips":[0.1,-0.55],"lean":22,"head":24,"near":{"arm":[6,20],"foot":[-0.42,0.03],"pitch":-78},"far":{"arm":[10,20],"foot":[-0.3,0.03],"pitch":-78}},
+    {"f":5,"ease":"out","hips":[0.1,-0.6],"lean":30,"head":30,"near":{"arm":[2,6]},"far":{"arm":[6,6]}},
+    {"f":7,"hips":[0.08,-0.57],"lean":2,"head":-10,"near":{"arm":[-8,10]},"far":{"arm":[-4,10]}},
+    {"f":9,"hips":[0.1,-0.6],"lean":20,"head":34,"near":{"arm":[4,6]},"far":{"arm":[8,6]}},
+    {"f":10,"ease":"in","hips":[0.22,-0.6],"lean":54,"head":26,"near":{"arm":[30,6]},"far":{"arm":[36,6]}},
+    {"f":11,"ease":"linear","hips":[0.4,-0.8],"lean":0,"head":0,"turn":84,"near":{"arm":[-10,10],"foot":[-0.4,0.3],"pitch":-60},"far":{"arm":[0,10],"foot":[-0.3,0.2],"pitch":-60}},
+    {"f":12,"ease":"linear","hips":[0.46,-0.8],"turn":90,"lie":true,"near":{"arm":[-14,10],"foot":[-0.24,0.1],"pitch":-60},"far":{"arm":[-6,10],"foot":[-0.14,0],"pitch":-60}},
+    {"f":13,"near":{"arm":[-12,6],"foot":[0,0],"pitch":-60},"far":{"arm":[-6,6],"foot":[0,0],"pitch":-60}},
+    {"f":14}
+  ]
+}

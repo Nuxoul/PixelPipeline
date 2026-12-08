@@ -1,0 +1,16 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "tired",
+  "name": "累得喘气",
+  "kind": "idle",
+  "about": "弯着腰，手撑在膝盖上，肩膀大起大落地喘",
+  "frames": 8,
+  "fps": 7,
+  "loop": true,
+  "keys": [
+    {"f":1,"hips":[-0.14,-0.2],"lean":52,"head":14,"near":{"arm":"knee","foot":[-0.18,0]},"far":{"arm":"knee","foot":[0.2,0]}},
+    {"f":4,"ease":"out","hips":[-0.1,-0.14],"lean":40,"head":-8},
+    {"f":5,"hips":[-0.1,-0.14],"lean":39,"head":-8}
+  ]
+}

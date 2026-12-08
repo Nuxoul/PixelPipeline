@@ -400,6 +400,7 @@ async function handleApi(req, res, url) {
 
   if (p.startsWith("/api/character/") && await handleCharacterApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/rig/") && await (await import("./lib/rig-routes.mjs")).handleRigApi(req, res, url, ctx)) return;
+  if (/^\/api\/motions(\/|$)/.test(p) && await (await import("./lib/motion-routes.mjs")).handleMotionApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/fx/") && await (await import("./lib/fx-routes.mjs")).handleFxApi(req, res, url, ctx)) return;
 
   return sendJson(res, 404, { ok: false, error: `没有这个接口：${m} ${p}` });

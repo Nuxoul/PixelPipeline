@@ -1,0 +1,23 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "victory",
+  "name": "胜利",
+  "kind": "other",
+  "about": "蹲一下，蹦起来，落地把拳头（武器）高高举着",
+  "frames": 13,
+  "fps": 12,
+  "loop": false,
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[0,-0.2],"lean":16,"near":{"arm":[0,90],"foot":"rest"},"far":{"arm":[-10,50],"foot":"rest"}},
+    {"f":3,"hips":[0,-0.28],"lean":22,"twist":-12,"weapon":-60,"near":{"arm":[-18,120],"foot":"rest"},"far":{"arm":[-20,60],"foot":"rest"}},
+    {"f":4,"ease":"in","hips":[0,0.2],"lean":-4,"head":-8,"air":true,"twist":16,"weapon":-90,"near":{"arm":[130,20],"foot":[-0.16,0.16],"pitch":-56},"far":{"arm":[-20,70],"foot":[0.14,0.2],"pitch":-50}},
+    {"f":5,"ease":"out","hips":[0,0.46],"lean":-10,"head":-14,"air":true,"twist":40,"weapon":-90,"near":{"arm":[144,0],"foot":[-0.36,0.62],"pitch":-70},"far":{"arm":[-30,90],"foot":[0.1,0.5],"pitch":-50}},
+    {"f":6,"hips":[0,0.42],"lean":-10,"air":true,"near":{"arm":[144,0],"foot":[-0.34,0.56],"pitch":-70},"far":{"arm":[-30,90],"foot":[0.1,0.46],"pitch":-50}},
+    {"f":7,"ease":"in","hips":[0,0],"lean":-4,"near":{"arm":[138,4],"foot":[-0.24,0],"pitch":-10},"far":{"arm":[-40,90],"foot":[0.28,0]}},
+    {"f":8,"ease":"out","hips":[0,-0.16],"lean":6,"head":-6,"near":{"arm":[124,16],"foot":[-0.24,0]},"far":{"arm":[-46,96],"foot":[0.28,0]}},
+    {"f":10,"ease":"out","hips":[0,-0.02],"lean":-8,"head":-12,"near":{"arm":[144,0],"foot":[-0.24,0]},"far":{"arm":[-50,98],"foot":[0.28,0]}},
+    {"f":13}
+  ]
+}

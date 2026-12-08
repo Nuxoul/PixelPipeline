@@ -1,0 +1,19 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "zombie",
+  "name": "僵尸拖步",
+  "kind": "move",
+  "about": "两手平伸，头耷拉着，一条腿走、另一条腿在地上拖",
+  "frames": 10,
+  "fps": 7,
+  "loop": true,
+  "step": 1.2,
+  "keys": [
+    {"f":1,"ease":"linear","hips":[0.02,-0.06],"lean":16,"head":16,"near":{"arm":[76,14],"foot":[0.32,0],"pitch":8},"far":{"arm":[92,6],"foot":[-0.42,0.02],"pitch":-48}},
+    {"f":3,"ease":"linear","hips":[0.04,-0.1],"lean":20,"head":20,"near":{"arm":[70,16],"foot":[0.08,0]},"far":{"arm":[88,8],"foot":[-0.4,0.03],"pitch":-52}},
+    {"f":6,"ease":"linear","hips":[0.02,-0.03],"lean":8,"head":12,"near":{"arm":[84,8],"foot":[-0.28,0],"pitch":-20},"far":{"arm":[98,2],"foot":[0.1,0.02],"pitch":-22}},
+    {"f":7,"ease":"linear","hips":[0,-0.08],"lean":6,"head":8,"near":{"arm":[88,6],"foot":[-0.3,0.08],"pitch":-36},"far":{"arm":[100,4],"foot":[0.1,0]}},
+    {"f":9,"ease":"linear","hips":[0,-0.04],"lean":8,"head":10,"near":{"arm":[84,8],"foot":[0.22,0.16],"pitch":-6},"far":{"arm":[96,6],"foot":[-0.14,0]}}
+  ]
+}

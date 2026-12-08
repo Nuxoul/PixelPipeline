@@ -1,0 +1,27 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "spin_kick",
+  "name": "回旋踢",
+  "kind": "attack",
+  "about": "拧身蓄力，腿从身后抡一大圈踢到头那么高，再落到前面",
+  "frames": 13,
+  "fps": 15,
+  "loop": false,
+  "hit": [7],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.04,-0.16],"lean":12,"twist":-30,"near":{"arm":[-30,60],"foot":"rest"},"far":{"arm":[60,90],"foot":"rest"}},
+    {"f":3,"hips":[0,-0.2],"lean":18,"twist":-44,"head":-6,"near":{"arm":[-50,50],"foot":[-0.3,0],"pitch":-26},"far":{"arm":[70,80],"foot":[0.2,0]}},
+    {"f":4,"ease":"in","hips":[0.06,-0.08],"lean":6,"twist":-10,"near":{"arm":[-20,60],"foot":[-0.5,0.45],"pitch":-60},"far":{"arm":[50,95],"foot":[0.2,0],"pitch":-8}},
+    {"f":5,"ease":"linear","hips":[0.1,0],"lean":-14,"twist":20,"near":{"arm":[-50,40],"foot":[0.28,0.95],"pitch":-30},"far":{"arm":[30,100],"foot":[0.2,0],"pitch":-16}},
+    {"f":6,"ease":"linear","hips":[0.12,0.03],"lean":-36,"twist":40,"near":{"arm":[-75,20],"foot":[0.88,1.5],"pitch":0},"far":{"arm":[10,100],"foot":[0.2,0],"pitch":-22}},
+    {"f":7,"ease":"out","hips":[0.14,0.04],"lean":-44,"twist":46,"near":{"arm":[-90,10],"foot":[1.15,1.42],"pitch":20},"far":{"arm":[0,90],"foot":[0.2,0],"pitch":-24}},
+    {"f":8,"near":{"foot":[1.18,1.36],"pitch":20}},
+    {"f":9,"ease":"in","hips":[0.16,0.02],"lean":-34,"near":{"arm":[-70,20],"foot":[1.2,1],"pitch":20},"far":{"arm":[20,90],"foot":[0.2,0],"pitch":-18}},
+    {"f":10,"ease":"linear","hips":[0.24,-0.08],"lean":-6,"twist":30,"near":{"arm":[-20,50],"foot":[0.95,0.25],"pitch":14},"far":{"arm":[40,90],"foot":[0.2,0],"pitch":-10}},
+    {"f":11,"ease":"out","hips":[0.34,-0.24],"lean":16,"twist":20,"near":{"arm":[20,80],"foot":[0.8,0]},"far":{"arm":[45,85],"foot":[0.2,0],"pitch":-20}},
+    {"f":12,"hips":[0.2,-0.12],"lean":8,"twist":6,"near":{"arm":[15,60],"foot":[0.35,0.1]},"far":{"arm":[25,50],"foot":[0.2,0]}},
+    {"f":13,"hips":[0,0],"lean":0,"twist":0,"near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

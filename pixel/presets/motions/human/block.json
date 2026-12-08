@@ -1,0 +1,21 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "block",
+  "name": "格挡",
+  "kind": "other",
+  "about": "往后一缩，两条前臂（武器）竖在身前挡住，震一下，再放下",
+  "frames": 10,
+  "fps": 13,
+  "loop": false,
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.06,-0.14],"lean":6,"weapon":-60,"near":{"arm":[40,80],"foot":[-0.4,0.06]},"far":{"arm":[44,86],"foot":"rest"}},
+    {"f":3,"ease":"out","hips":[-0.14,-0.24],"lean":12,"head":8,"twist":14,"weapon":-90,"near":{"arm":[58,104],"foot":[-0.48,0],"pitch":-8},"far":{"arm":[48,116],"foot":"rest"}},
+    {"f":5,"hips":[-0.14,-0.24],"lean":12},
+    {"f":6,"ease":"out","hips":[-0.24,-0.28],"lean":2,"head":10,"weapon":-95,"near":{"arm":[46,116],"foot":[-0.48,0]},"far":{"arm":[38,124],"foot":"rest","pitch":10}},
+    {"f":8,"hips":[-0.16,-0.24],"lean":11,"head":8,"weapon":-90,"near":{"arm":[57,104],"foot":[-0.48,0],"pitch":-8},"far":{"arm":[48,116],"foot":"rest"}},
+    {"f":9,"hips":[-0.06,-0.1],"lean":6,"head":0,"twist":4,"weapon":-60,"near":{"arm":[24,60],"foot":[-0.3,0.05]},"far":{"arm":[20,60],"foot":"rest"}},
+    {"f":10,"hips":[0,0],"lean":0,"twist":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

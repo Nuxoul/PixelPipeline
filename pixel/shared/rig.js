@@ -2713,3 +2713,8 @@ function turnLate(ids, pose, map, drawn) {
 SHAPERS.walker = softLegs;
 /** parts placements() doesn't turn, because the shaper of that kind draws them (or turns them itself): turning a wing twice takes most of the time */
 const LATE = { __proto__: null, dragon: new Set(["neck", "neck_top", "tail", "tail_mid", "tail_tip", "wing_front_tip", "wing_back_tip"]), walker: new Set(["leg_front_upper", "leg_front_lower", "leg_back_upper", "leg_back_lower"]) };
+
+// ─── for shared/motion.js (the motion library) ─────────────────────────────────
+
+/** what the human templates above are made of: legs from where the feet are, a carried weapon, things drawn in the hand, robes, lying down */
+export const motionTools = { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdWeapon, holdOf, LOW, GUARD, heldOf, carryHeld, dropHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection };

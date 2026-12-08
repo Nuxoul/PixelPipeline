@@ -1,0 +1,24 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "roll",
+  "name": "翻滚",
+  "kind": "other",
+  "about": "往前一扑，抱成一团滚一圈，蹲着站起来",
+  "frames": 12,
+  "fps": 14,
+  "loop": false,
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[0.06,-0.3],"lean":34,"near":{"arm":[40,30],"foot":"rest"},"far":{"arm":[50,30],"foot":"rest"}},
+    {"f":3,"ease":"in","hips":[0.4,-0.36],"lean":70,"head":10,"near":{"arm":[70,10],"foot":[-0.2,0.02],"pitch":-60},"far":{"arm":[76,10],"foot":[0.1,0],"pitch":-40}},
+    {"f":4,"ease":"linear","hips":[0.85,-0.3],"lean":50,"head":40,"turn":60,"near":{"arm":[90,10],"foot":[0.06,0.2],"pitch":-50},"far":{"arm":[96,10],"foot":[0.2,0.3],"pitch":-50}},
+    {"f":5,"ease":"linear","hips":[1.2,-0.3],"lean":64,"head":46,"turn":130,"near":{"arm":[70,60],"foot":[0.24,0.52],"pitch":-40},"far":{"arm":[76,60],"foot":[0.3,0.56],"pitch":-40}},
+    {"f":6,"ease":"linear","hips":[1.55,-0.3],"lean":68,"head":46,"turn":200,"near":{"arm":[60,80],"foot":[0.26,0.56],"pitch":-36},"far":{"arm":[66,80],"foot":[0.32,0.6],"pitch":-36}},
+    {"f":7,"ease":"linear","hips":[1.9,-0.3],"lean":66,"head":40,"turn":270,"near":{"arm":[60,80],"foot":[0.26,0.56],"pitch":-30},"far":{"arm":[66,80],"foot":[0.32,0.6],"pitch":-30}},
+    {"f":8,"ease":"linear","hips":[2.2,-0.5],"lean":58,"head":20,"turn":325,"near":{"arm":[60,60],"foot":[0.24,0.5],"pitch":-10},"far":{"arm":[66,60],"foot":[0.34,0.5],"pitch":-10}},
+    {"f":9,"ease":"linear","hips":[2.35,-0.5],"lean":46,"head":0,"turn":360,"near":{"arm":[50,40],"foot":[2.2,0],"pitch":-20},"far":{"arm":[60,40],"foot":[2.55,0]}},
+    {"f":10,"ease":"out","hips":[2.4,-0.34],"lean":30,"near":{"arm":[20,40],"foot":[2.2,0],"pitch":-14},"far":{"arm":[30,40],"foot":[2.55,0]}},
+    {"f":12,"hips":[2.4,-0.02],"lean":2,"near":{"arm":"rest","foot":[2.28,0]},"far":{"arm":"rest","foot":[2.55,0]}}
+  ]
+}

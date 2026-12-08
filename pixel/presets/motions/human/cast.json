@@ -1,0 +1,23 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "cast",
+  "name": "举手施法",
+  "kind": "attack",
+  "about": "手收到胸前蓄力，一下举到头顶，整个人抻直停住，再慢慢放下",
+  "frames": 12,
+  "fps": 11,
+  "loop": false,
+  "hit": [6],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[0,-0.12],"lean":12,"head":8,"near":{"arm":[20,95],"foot":"rest"},"far":{"arm":"near","foot":"rest"}},
+    {"f":4,"hips":[-0.02,-0.22],"lean":20,"head":12,"twist":-10,"near":{"arm":[8,118],"foot":"rest"},"far":{"arm":"near","foot":"rest"}},
+    {"f":5,"ease":"in","hips":[0.02,-0.04],"lean":2,"head":0,"twist":10,"weapon":-90,"near":{"arm":[90,60],"foot":"rest"},"far":{"arm":[10,60],"foot":"rest"}},
+    {"f":6,"ease":"out","hips":[0.04,0.04],"lean":-10,"head":-12,"twist":40,"weapon":-60,"near":{"arm":[134,4],"foot":"rest","pitch":-30},"far":{"arm":[-44,20],"foot":"rest","pitch":-14}},
+    {"f":7,"hips":[0.04,0.05],"lean":-12,"head":-14,"near":{"arm":[138,0]},"far":{"arm":[-52,16]}},
+    {"f":9,"hips":[0.04,0.04],"lean":-11,"head":-12,"near":{"arm":[135,2]},"far":{"arm":[-48,18]}},
+    {"f":11,"hips":[0.02,-0.06],"lean":4,"head":0,"twist":6,"weapon":-45,"near":{"arm":[60,40],"foot":"rest"},"far":{"arm":[-10,20],"foot":"rest"}},
+    {"f":12,"hips":[0,0],"lean":0,"twist":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

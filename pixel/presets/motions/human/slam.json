@@ -1,0 +1,27 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "slam",
+  "name": "双手砸地",
+  "kind": "attack",
+  "about": "跳起来两手举过头，落地的同时砸到地上，蹲在那里停一下",
+  "frames": 13,
+  "fps": 14,
+  "loop": false,
+  "hit": [8],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[0,-0.26],"lean":26,"near":{"arm":[-30,20],"foot":"rest"},"far":{"arm":[-24,20],"foot":"rest"}},
+    {"f":3,"hips":[0,-0.32],"lean":32,"weapon":90,"near":{"arm":[-44,10],"foot":"rest"},"far":{"arm":[-36,12],"foot":"rest"}},
+    {"f":4,"ease":"in","hips":[0.08,0.2],"lean":0,"head":-8,"air":true,"weapon":-90,"near":{"arm":[130,20],"foot":[-0.14,0.14],"pitch":-60},"far":{"arm":"near","foot":[0.12,0.18],"pitch":-56}},
+    {"f":5,"ease":"out","hips":[0.18,0.55],"lean":-20,"head":-10,"air":true,"weapon":-160,"near":{"arm":[196,14],"foot":[-0.34,0.72],"pitch":-70},"far":{"arm":[188,14],"foot":[-0.12,0.78],"pitch":-60}},
+    {"f":6,"hips":[0.26,0.6],"lean":-22,"head":-8,"air":true,"weapon":-165,"near":{"arm":[202,22],"foot":[-0.3,0.82],"pitch":-70},"far":{"arm":[194,22],"foot":[0,0.86],"pitch":-55}},
+    {"f":7,"ease":"in","hips":[0.36,0.2],"lean":14,"head":0,"air":true,"weapon":-60,"near":{"arm":[128,10],"foot":[0.06,0.22],"pitch":-30},"far":{"arm":"near","foot":[0.52,0.2],"pitch":0}},
+    {"f":8,"ease":"linear","hips":[0.36,-0.5],"lean":60,"head":-14,"weapon":40,"near":{"arm":[58,0],"foot":[0.06,0],"pitch":-30},"far":{"arm":"near","foot":[0.62,0]}},
+    {"f":9,"hips":[0.36,-0.56],"lean":64,"near":{"arm":[54,0]}},
+    {"f":10,"hips":[0.36,-0.55],"lean":62,"near":{"arm":[55,0]}},
+    {"f":11,"hips":[0.34,-0.3],"lean":38,"head":0,"weapon":20,"near":{"arm":[16,20],"foot":[0.06,0],"pitch":-14},"far":{"arm":[12,20],"foot":[0.62,0]}},
+    {"f":12,"hips":[0.14,-0.12],"lean":12,"near":{"arm":[8,20],"foot":[0.06,0]},"far":{"arm":[6,16],"foot":[0.38,0.08]}},
+    {"f":13,"hips":[0,0],"lean":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

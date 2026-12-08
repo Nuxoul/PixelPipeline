@@ -157,7 +157,7 @@ main:has(.rig-editor) {
 .rig-editor.mode-slice .rig-main { grid-template-columns: 190px minmax(0, 1fr) 330px; }
 .rig-slice-tip { display: none; }
 .rig-editor.mode-slice .rig-slice-tip { display: inline; }
-.rig-editor.mode-slice .rig-strip-bar :is([data-act="template"], [data-act="add-frame"], [data-act="copy-frame"], [data-act="del-frame"], [data-act="frame-left"], [data-act="frame-right"]) { display: none; }
+.rig-editor.mode-slice .rig-strip-bar :is([data-act="add-frame"], [data-act="copy-frame"], [data-act="del-frame"], [data-act="frame-left"], [data-act="frame-right"]) { display: none; }
 .rig-part.slice { padding-right: 8px; }
 .rig-part.slice > i { width: 13px; height: 13px; border-radius: 3px; }
 .rig-part.slice > em { font-style: normal; font-size: var(--fs-xs); color: var(--muted); }

@@ -1,0 +1,25 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "kick",
+  "name": "踢腿",
+  "kind": "attack",
+  "about": "收膝，身体后仰，一脚平着踹出去停一下，再收回来",
+  "frames": 11,
+  "fps": 14,
+  "loop": false,
+  "hit": [6],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.05,-0.12],"lean":8,"near":{"arm":[20,95],"foot":"rest"},"far":{"arm":[50,95],"foot":"rest"}},
+    {"f":3,"hips":[0.04,-0.04],"lean":-4,"near":{"arm":[-10,80],"foot":[0.2,0.4],"pitch":-10},"far":{"arm":[60,100],"foot":"rest"}},
+    {"f":4,"hips":[0.02,-0.03],"lean":-12,"twist":-10,"near":{"arm":[-25,70],"foot":[0.34,0.72],"pitch":10},"far":{"arm":[62,100],"foot":"rest"}},
+    {"f":5,"ease":"in","hips":[0.1,0],"lean":-22,"twist":14,"near":{"arm":[-45,50],"foot":[0.86,0.86],"pitch":55},"far":{"arm":[35,110],"foot":"rest"}},
+    {"f":6,"ease":"out","hips":[0.16,0.02],"lean":-30,"twist":20,"near":{"arm":[-60,35],"foot":[1.2,1],"pitch":78},"far":{"arm":[20,110],"foot":"rest"}},
+    {"f":7,"near":{"foot":[1.2,0.98],"pitch":78}},
+    {"f":8,"hips":[0.14,0],"lean":-24,"near":{"arm":[-50,45],"foot":[1.1,0.9],"pitch":66},"far":{"arm":[30,105],"foot":"rest"}},
+    {"f":9,"hips":[0.08,-0.04],"lean":-8,"twist":0,"near":{"arm":[-10,80],"foot":[0.45,0.55],"pitch":10},"far":{"arm":[45,95],"foot":"rest"}},
+    {"f":10,"hips":[0.02,-0.08],"lean":5,"near":{"arm":[10,60],"foot":[0.05,0.1],"pitch":-10},"far":{"arm":[30,60],"foot":"rest"}},
+    {"f":11,"hips":[0,0],"lean":0,"near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

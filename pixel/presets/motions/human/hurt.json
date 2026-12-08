@@ -1,0 +1,19 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "hurt",
+  "name": "受击",
+  "kind": "other",
+  "about": "脸上挨一下，头和上身往后一甩，踉跄着站稳",
+  "frames": 7,
+  "fps": 13,
+  "loop": false,
+  "keys": [
+    {"f":1,"ease":"out","hips":[-0.1,-0.06],"lean":-20,"head":-18,"near":{"arm":[50,30],"foot":"rest"},"far":{"arm":[60,30],"foot":"rest"}},
+    {"f":2,"hips":[-0.2,-0.1],"lean":-28,"head":-24,"near":{"arm":[64,20],"foot":"rest"},"far":{"arm":[74,20],"foot":"rest","pitch":18}},
+    {"f":3,"hips":[-0.22,-0.12],"lean":-26,"head":-20,"near":{"arm":[60,24],"foot":[-0.42,0.06],"pitch":0},"far":{"arm":[68,24],"foot":"rest","pitch":16}},
+    {"f":5,"hips":[-0.16,-0.2],"lean":14,"head":10,"near":{"arm":[20,50],"foot":[-0.42,0],"pitch":-10},"far":{"arm":[30,50],"foot":"rest"}},
+    {"f":6,"hips":[-0.06,-0.1],"lean":8,"head":4,"near":{"arm":[10,30],"foot":[-0.28,0.05]},"far":{"arm":[14,30],"foot":"rest"}},
+    {"f":7,"hips":[0,0],"lean":0,"head":0,"near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "blown_away",
+  "name": "被打飞",
+  "kind": "death",
+  "about": "肚子上挨一下，整个人弯着往后飞出去，摔在地上弹一下再躺平",
+  "frames": 12,
+  "fps": 13,
+  "loop": false,
+  "keys": [
+    {"f":1,"ease":"out","hips":[-0.07,-0.06],"lean":30,"head":20,"near":{"arm":[60,20],"foot":"rest"},"far":{"arm":[70,20],"foot":"rest"}},
+    {"f":2,"ease":"linear","hips":[-0.29,0.3],"lean":34,"head":22,"turn":-14,"air":true,"near":{"arm":[88,6],"foot":[0.5,0.3],"pitch":10},"far":{"arm":[96,6],"foot":[0.56,0.4],"pitch":10}},
+    {"f":3,"ease":"linear","hips":[-0.65,0.56],"lean":26,"head":12,"turn":-42,"air":true,"near":{"arm":[100,6],"foot":[0.56,0.36],"pitch":10},"far":{"arm":[108,6],"foot":[0.6,0.46],"pitch":10}},
+    {"f":4,"ease":"linear","hips":[-1.01,0.4],"lean":10,"head":-6,"turn":-72,"air":true,"near":{"arm":[130,6],"foot":[0.42,0.22],"pitch":0},"far":{"arm":[140,6],"foot":[0.46,0.32],"pitch":0}},
+    {"f":5,"ease":"linear","hips":[-1.3,-0.8],"lean":0,"head":-10,"turn":-90,"lie":true,"near":{"arm":[120,10],"foot":[0.5,0.3],"pitch":0},"far":{"arm":[130,10],"foot":[0.6,0.42],"pitch":0}},
+    {"f":6,"ease":"out","hips":[-1.51,-0.45],"lean":14,"turn":-84,"air":true,"near":{"arm":[60,20],"foot":[0.3,0.12],"pitch":0},"far":{"arm":[70,20],"foot":[0.36,0.2],"pitch":0}},
+    {"f":7,"ease":"in","hips":[-1.69,-0.6],"lean":6,"turn":-88,"air":true,"near":{"arm":[50,20],"foot":[0.36,0.2],"pitch":0},"far":{"arm":[60,20],"foot":[0.44,0.28],"pitch":0}},
+    {"f":8,"ease":"linear","hips":[-1.84,-0.8],"lean":0,"head":0,"turn":-90,"lie":true,"near":{"arm":[30,10],"foot":[0.3,0.14],"pitch":0},"far":{"arm":[24,10],"foot":[0.36,0.2],"pitch":0}},
+    {"f":9,"ease":"out","hips":[-1.91,-0.8],"near":{"arm":[10,6],"foot":[0.1,0.02],"pitch":0},"far":{"arm":[6,6],"foot":[0.2,0.08],"pitch":0}},
+    {"f":10,"hips":[-1.94,-0.8],"near":{"arm":[4,4],"foot":[0,0],"pitch":0},"far":{"arm":[2,4],"foot":[0,0],"pitch":0}},
+    {"f":12}
+  ]
+}

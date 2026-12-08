@@ -1,0 +1,22 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "fall_forward",
+  "name": "往前扑倒",
+  "kind": "death",
+  "about": "踉跄一步，膝盖一软，手往前伸，脸朝下拍在地上",
+  "frames": 10,
+  "fps": 11,
+  "loop": false,
+  "keys": [
+    {"f":1,"ease":"out","hips":[0.04,-0.03],"lean":-14,"head":-16,"near":{"arm":[-40,20],"foot":"rest"},"far":{"arm":[-30,20],"foot":"rest"}},
+    {"f":2,"hips":[0.14,-0.08],"lean":14,"head":14,"near":{"arm":[-25,10],"foot":"rest","pitch":-20},"far":{"arm":[10,15],"foot":[0.45,0.1]}},
+    {"f":3,"hips":[0.34,-0.2],"lean":32,"head":16,"near":{"arm":[20,10],"foot":[-0.1,0.02],"pitch":-45},"far":{"arm":[35,15],"foot":[0.55,0]}},
+    {"f":4,"ease":"in","hips":[0.62,-0.42],"lean":54,"head":10,"near":{"arm":[70,10],"foot":[-0.1,0.06],"pitch":-70},"far":{"arm":[85,10],"foot":[0.5,0],"pitch":-30}},
+    {"f":5,"ease":"in","hips":[0.85,-0.6],"lean":0,"head":0,"turn":74,"near":{"arm":[120,10],"foot":[-0.3,0.2],"pitch":-60},"far":{"arm":[135,10],"foot":[-0.12,0.12],"pitch":-60}},
+    {"f":6,"ease":"linear","hips":[1,-0.8],"turn":90,"lie":true,"near":{"arm":[150,10],"foot":[-0.5,0.35],"pitch":-60},"far":{"arm":[165,10],"foot":[-0.36,0.2],"pitch":-60}},
+    {"f":7,"hips":[1.04,-0.8],"turn":90,"lie":true,"near":{"arm":[150,12],"foot":[-0.28,0.12],"pitch":-60},"far":{"arm":[165,10],"foot":[-0.1,0],"pitch":-60}},
+    {"f":8,"near":{"arm":[150,15],"foot":[0,0],"pitch":-60},"far":{"arm":[165,10],"foot":[0,0],"pitch":-60}},
+    {"f":10}
+  ]
+}

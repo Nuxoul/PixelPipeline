@@ -1,0 +1,25 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "thrust",
+  "name": "突刺",
+  "kind": "attack",
+  "needs": "weapon",
+  "about": "武器端平收到腰后，大弓步，胳膊伸直一下捅出去",
+  "frames": 10,
+  "fps": 14,
+  "loop": false,
+  "hit": [6],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.06,-0.1],"lean":2,"twist":-20,"weapon":0,"near":{"arm":[-25,100],"foot":"rest"},"far":{"arm":[60,40],"foot":"rest"}},
+    {"f":3,"ease":"out","hips":[-0.16,-0.2],"lean":-6,"twist":-40,"weapon":0,"near":{"arm":[-58,128],"foot":"rest"},"far":{"arm":[84,10],"foot":[0.36,0.08],"pitch":8}},
+    {"f":4,"hips":[-0.18,-0.22],"lean":-8,"twist":-46,"weapon":0,"near":{"arm":[-64,134],"foot":"rest"},"far":{"arm":[88,6],"foot":[0.42,0.1],"pitch":12}},
+    {"f":5,"ease":"in","hips":[0.16,-0.2],"lean":12,"twist":10,"weapon":0,"near":{"arm":[20,70],"foot":[-0.34,0],"pitch":-20},"far":{"arm":[30,40],"foot":[0.8,0.04],"pitch":10}},
+    {"f":6,"ease":"out","hips":[0.4,-0.36],"lean":30,"twist":56,"weapon":0,"near":{"arm":[88,0],"foot":[-0.34,0],"pitch":-44},"far":{"arm":[-70,10],"foot":[0.85,0]}},
+    {"f":7,"hips":[0.42,-0.38],"lean":32,"twist":60,"near":{"arm":[90,0]},"far":{"arm":[-76,6]}},
+    {"f":8,"hips":[0.4,-0.36],"lean":29,"twist":52,"near":{"arm":[84,12]},"far":{"arm":[-66,10]}},
+    {"f":9,"hips":[0.14,-0.16],"lean":10,"twist":10,"weapon":-15,"near":{"arm":[0,80],"foot":[-0.34,0],"pitch":-14},"far":{"arm":[10,30],"foot":[0.45,0.08]}},
+    {"f":10,"hips":[0,0],"lean":0,"twist":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

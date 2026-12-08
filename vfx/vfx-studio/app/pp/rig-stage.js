@@ -33,6 +33,8 @@ export async function start(hooks) {
   H = hooks;
   editor = window.opener;
   listen();
+  // (?pp-ai=1: the skeleton editor sends him here to set up the AI, which both workbenches use)
+  if (new URLSearchParams(location.search).has("pp-ai")) setTimeout(() => document.getElementById("btn-ai-config")?.click(), 300);
   const q = new URLSearchParams(location.search), ask = Object.fromEntries(["key", "id", "act", "fx", "px"].map(k => [k, q.get(`pp-${k}`) || ""]));
   return ask.key && LOCAL.test(ask.px) ? open(ask) : false;
 }

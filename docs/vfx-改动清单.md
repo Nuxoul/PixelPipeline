@@ -14,6 +14,7 @@
 | `vfx-studio/app/pp/engine-export-modal.js` | 「导出到引擎」窗口 |
 | `vfx-studio/app/pp/model-list.js` | 给上游「AI 通道配置」窗口加「获取模型列表」按钮（OpenAI / Anthropic 两栏）；出图 / 语音 / 向量模型打标签并提示；测连通失败时补一句大白话（包括「这个站只让编程客户端用」→ 走本机 CLI）；站点只收 /responses 时出一个「换成 Responses 再测一次」按钮。靠 DOM id 挂上去 |
 | `vfx-studio/ai/pp-responses.mjs` | OpenAI 兼容通道的「接口类型 = Responses」：把 generator 拼好的 Chat Completions 请求改成 `POST /responses`（系统提示 → `instructions`，消息 → `input`，`max_tokens` → `max_output_tokens`，带 `store:false`），回来的 SSE / JSON 再改回 Chat Completions 的样子，所以上游的流式保活、思考接力、截断续写、400 参数自动调整原样能用；站点 400 时的几种自动调整（不收 max_output_tokens / reasoning / store / instructions） |
+| `vfx-studio/ai/pp-motion.mjs` | 让 AI 做骨骼动作：提示词、从回答里找出 JSON、时间和长度上限、取消。用的就是「AI 通道配置」里那个通道（`generator.mjs` 的 `invokeModel` / `readAiConfig`），只给 `pp-routes.mjs` 用。见下面「让 AI 做骨骼动作」 |
 | `vfx-studio/app/pp/pp.css` | 窗口样式 |
 | `vfx-studio/app/pp/rig-stage.js`、`rig-stage.css` | 从骨骼编辑器打开时，预览里站的是那个人物、放那个动作，特效的位置和时间就是关键帧上的；一条小栏可以换回普通小人。存了、改名、挪地方会告诉骨骼编辑器；切走窗口时没存完的马上存。见下面「和骨骼编辑器配合」 |
 | `vfx-studio/sdk/export/pp-clip.js` | 一个特效 → 一条横条图加锚点、命中帧、怎么飞（页面和服务端都能用） |
@@ -24,7 +25,7 @@
 | 文件 | 改了什么 |
 |---|---|
 | `vfx-studio/server.mjs` | 1. 引入 `pp-routes.mjs`；2. `handleApi` 开头把 `/api/pp/` 交给 `handlePixelPipelineApi`；3. 删了 `/api/export/mc3d`，保存文件前先 `dropRemovedMcParts()`（见下面「删掉的上游功能」） |
-| `vfx-studio/ai/generator.mjs` | 1. 引入 `pp-responses.mjs`；2. `CONFIG_PATH` 可用环境变量 `VFX_AI_CONFIG` 换成别的文件（测试用，不碰真配置）；3. 配置多一个字段 `openaiApi`（`chat` 默认 / `responses`），老配置没有这个字段读出来是 `chat`；4. `singleOpenAiChatTurn` 里 `openaiApi === "responses"` 时换地址、换请求体、换回复读法（各一行）；400 时多一行 Responses 的参数调整；Chat 路径的报错里提到 /responses 时补一句「去接口类型选 Responses」；5. `testAiConnection` 显示的地址按接口类型 |
+| `vfx-studio/ai/generator.mjs` | 1. 引入 `pp-responses.mjs`；2. `CONFIG_PATH` 可用环境变量 `VFX_AI_CONFIG` 换成别的文件（测试用，不碰真配置）；3. 配置多一个字段 `openaiApi`（`chat` 默认 / `responses`），老配置没有这个字段读出来是 `chat`；4. `singleOpenAiChatTurn` 里 `openaiApi === "responses"` 时换地址、换请求体、换回复读法（各一行）；400 时多一行 Responses 的参数调整；Chat 路径的报错里提到 /responses 时补一句「去接口类型选 Responses」；5. `testAiConnection` 显示的地址按接口类型；6. `invokeModel` 前面加了 `export`（`pp-motion.mjs` 用）；7. Windows 上停本机 CLI：等 `taskkill /T` 杀完整棵进程再杀外壳（原来同时杀，里面的 claude 找不到了，取消以后还在跑、还在用额度） |
 | `vfx-studio/app/ai-config-modal.js` | OpenAI 兼容页加「接口类型」下拉（Chat Completions / Responses，存进 `openaiApi`），上面的 `POST …· SSE` 和下面的说明跟着变；顶上按钮的悬停说明带上 Responses |
 | `vfx-studio/app/index.html` | 1. 引入 `pp/pp.css`；2. 右侧导出区加「导出到引擎」按钮 `#sp-btn-engine`；3. 引入 `pp/engine-export-modal.js`、`pp/model-list.js` |
 
@@ -101,3 +102,13 @@
 | `vfx-studio/sdk/export/node-export.mjs`（我们的） | 导出 `encodeTrimmedWav` |
 
 `rig-stage.js` 另外在 `fsClient` 这个对象上包了一层 `saveNow` 和 `move`（不改 `project-fs.js`），用来通知骨骼编辑器。只认本机（127.0.0.1 / localhost）的网址和消息。
+
+## 让 AI 做骨骼动作（2026-12-08）
+
+约定见 `动作库-接口约定.md`。像素工作台的骨骼编辑器里「让 AI 做一个」，用的是特效工作台配好的那个 AI（三种通道都行），**配置只有一份**。
+
+- `pp-routes.mjs`：`GET /api/pp/ai/motion`（有没有配好、是哪个通道，不给密钥）、`POST /api/pp/ai/motion`（像素服务发来这个人物的比例和他的一句话，不是提示词；提示词在 `ai/pp-motion.mjs` 里拼）。一行一个 JSON 地回（进度、心跳、结果），对方挂断就把 AI 停掉。别的网页不能用，要 JSON。
+- AI 回来的只当数据：`JSON.parse`，不执行。检查和改错（最多再问两次）在像素服务 `pixel/lib/motion-routes.mjs`。
+- 报错里的密钥都去掉再给出去。一次回答最多 240 秒、6 万字，同时最多两个。
+- 网址带 `pp-ai=1` 就打开 AI 通道配置（`app/pp/rig-stage.js`），骨骼编辑器里「去配 AI」用。
+- 测试不碰真的 AI：`VFX_AI_CONFIG` 换配置文件，**还要换 `HOME`（Windows 是 `USERPROFILE`）和 `PATH`**，不然没有配置时会用电脑上装着的 claude / codex / gemini。

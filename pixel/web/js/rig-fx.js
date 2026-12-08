@@ -52,6 +52,24 @@ export function createFx(R) {
     if (list.length) put(act, FX.moveFx(list, what, count));
   }
 
+  /**
+   * Another motion for this action (inside edit(), after it). was / now: { count, hit: [frame, from 1] }. What hit then hits now, the rest keeps its place
+   * between start, hit and end. Nobody knows where the old one hits: the effects that are set to hit do.
+   */
+  function motionChanged(act, was, now) {
+    const list = listOf(act);
+    if (!list.length || !(was.count > 0) || !(now.count > 0)) return;
+    const old = was.hit?.length ? was.hit.map(n => n - 1) : [...new Set(list.filter(f => f.align === "hit").map(f => f.frame))].sort((a, b) => a - b), to = (now.hit || []).map(n => n - 1), n = Math.min(old.length, to.length);
+    const at = [[0, 0], ...old.slice(0, n).map((f, i) => [f, to[i]]), [was.count - 1, now.count - 1]];
+    const move = f => {
+      const same = at.slice(1, 1 + n).find(([a]) => a === f);
+      if (same) return same[1];
+      const i = Math.max(1, at.findIndex(([a]) => a >= f)), [a, A] = at[i - 1], [b, B] = at[i];
+      return b > a ? A + (f - a) * (B - A) / (b - a) : B;
+    };
+    put(act, list.map(f => ({ ...f, frame: clamp(Math.round(move(Math.min(f.frame, was.count - 1))), 0, now.count - 1) })));
+  }
+
   // ─── what is seen when ───────────────────────────────────────────────────────
 
   const baked = new Map();   // action → { key, entries }
@@ -643,7 +661,7 @@ export function createFx(R) {
   }
 
   return {
-    open, close, sync, choose, select, unselect, remove, selected, framesChanged, entries, paint, pictureKey, tail, box, panel, panelKey,
+    open, close, sync, choose, select, unselect, remove, selected, framesChanged, motionChanged, entries, paint, pictureKey, tail, box, panel, panelKey,
     drawGhost, drawOverlay, handle, hit, down, drag, key, hint, tick, stopped, saved, loaded, sameBaked, lostNote, now, has: act => listOf(act).length > 0
   };
 }

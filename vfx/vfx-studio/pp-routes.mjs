@@ -8,6 +8,11 @@
  *   GET  /api/pp/clip?key=       → { ok, key, v, … }      one effect as a strip of cells
  *   GET  /api/pp/sound?key=      → wav (404 = it makes no sound)
  *   POST /api/pp/effects/new     { from: key | null, name? } → { ok, item }   a copy he can change, never over an existing file
+ * Skeleton motions by AI, for the pixel workbench too (docs/动作库-接口约定.md; ai/pp-motion.mjs). It uses the AI channel set up in this workbench; keys stay here:
+ *   GET  /api/pp/ai/motion       → { ok, ready, channel, model, label, why }
+ *   POST /api/pp/ai/motion       { text, kind, body, facts, examples, from, before, tries, parts } → lines of JSON: { type: "progress", stage, chars },
+ *                                { type: "ping" }, at last { type: "result", ok, json, problem, text, model } or { type: "result", ok: false, status, error }.
+ *                                Hanging up stops the model
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,6 +21,7 @@ import { runEngineExport } from "./sdk/export/node-export.mjs";
 import { safeBaseName, ENGINE_TARGETS } from "./sdk/export/engine-export.js";
 import { readAiConfig } from "./ai/generator.mjs";
 import { listEffects, effectClip, effectSound, newEffect } from "./sdk/export/pp-effects.mjs";
+import { motionAiStatus, askMotion } from "./ai/pp-motion.mjs";
 
 // @section models | 拉模型列表（OpenAI: GET {base}/models；Anthropic: GET {base}/v1/models）
 function modelUrls(provider, baseUrl) {
@@ -63,6 +69,34 @@ async function fetchModelIds({ provider, baseUrl, apiKey, anthropicVersion }) {
     return { url, models };
   }
   throw new Error(lastErr || "取不到模型列表");
+}
+
+/** asked by this page, by the pixel workbench's server (no Origin) or by somebody else? A name that isn't this computer's own could be anybody's */
+function ownOrigin(req) {
+  const o = req.headers.origin;
+  if (o === undefined) return true;
+  try { const u = new URL(o); return u.host === req.headers.host && /^(localhost|\[::1\]|\d+\.\d+\.\d+\.\d+)$/.test(u.hostname); } catch { return false; }
+}
+
+async function motionRoute({ req, res, method, readJsonBody, sendJson }) {
+  if (!ownOrigin(req)) return sendJson(res, 403, { ok: false, error: "别的网页不能用" });
+  if (method === "GET") return sendJson(res, 200, { ok: true, ...motionAiStatus() });
+  if (!/^application\/json\b/i.test(req.headers["content-type"] || "")) return sendJson(res, 415, { ok: false, error: "要用 JSON" });
+  const job = await readJsonBody(req, 512 * 1024);
+  if (!job || typeof job !== "object" || typeof job.text !== "string" || !job.text.trim()) return sendJson(res, 400, { ok: false, error: "先写一句要什么动作" });
+  const st = motionAiStatus();
+  if (!st.ready) return sendJson(res, 400, { ok: false, setup: true, error: st.why });
+  const stop = new AbortController(), line = o => { if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(o)}\n`); };
+  res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" });
+  line({ type: "progress", stage: "thinking", chars: 0 });
+  const beat = setInterval(() => line({ type: "ping" }), 10000);
+  res.on("close", () => { clearInterval(beat); if (!res.writableEnded) stop.abort(); });
+  try { line({ type: "result", ok: true, ...await askMotion(job, { signal: stop.signal, onProgress: e => line({ type: "progress", ...e }) }) }); } catch (err) {
+    if (!err.status) console.error(err);
+    line({ type: "result", ok: false, status: err.status || 500, ...(err.more || {}), error: err.message || String(err) });
+  }
+  clearInterval(beat);
+  res.end();
 }
 
 function isInside(parent, child) {
@@ -130,6 +164,11 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
     } catch (err) {
       sendJson(res, 400, { ok: false, error: err?.message || String(err) });
     }
+    return true;
+  }
+
+  if (pathname === "/api/pp/ai/motion" && (method === "GET" || method === "POST")) {
+    try { await motionRoute({ req, res, method, readJsonBody, sendJson }); } catch (err) { if (!res.headersSent) sendJson(res, err.status || 500, { ok: false, error: err.message || String(err) }); else res.end(); }
     return true;
   }
 

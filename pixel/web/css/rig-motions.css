@@ -1,0 +1,47 @@
+/* ==========================================================================
+   骨骼编辑器的「换一个动作…」：上面一行让 AI 做，下面是会动的卡片
+   ========================================================================== */
+.rig-motion-btn { border-color: var(--accent-border); }
+
+.mo-chooser { height: min(820px, 94vh); }
+.mo-chooser .modal-body { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+
+/* ─── 让 AI 做一个 ─────────────────────────────────────────────────────────── */
+.mo-ai { flex: none; display: flex; gap: 12px; padding: 10px 12px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--accent-soft); }
+.mo-ai[data-state="off"], .mo-ai[data-state="setup"], .mo-ai[data-state="wait"] { border-color: var(--border); background: var(--bg-subtle); }
+.mo-ai-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+.mo-ai-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mo-ai-head > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-ai-name { font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-ai-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-ai-line { display: flex; gap: 8px; }
+.mo-ai-line .inp { min-width: 0; }
+.mo-ai-line .btn { flex: none; }
+.mo-ai-work { display: flex; align-items: center; gap: 12px; line-height: 1.6; }
+.mo-ai-work .btn, .mo-ai-work .spinner { flex: none; }
+.mo-ai-work b { overflow-wrap: anywhere; }
+.mo-ai-bad { line-height: 1.55; max-height: 78px; overflow-y: auto; }
+
+/* ─── 分类和卡片 ───────────────────────────────────────────────────────────── */
+.mo-filter { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.mo-filter .search-wrap { width: 180px; flex: none; }
+.mo-tabs button i { margin-left: 5px; font-style: normal; font-size: var(--fs-xs); opacity: 0.6; }
+.mo-list { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 9px; align-content: start; padding: 2px; }
+.mo-wide { grid-column: 1 / -1; }
+.mo-card { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); cursor: pointer; }
+.mo-card:hover, .mo-card:focus-visible { border-color: var(--accent); background: var(--panel2); outline: none; }
+.mo-card b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-sub { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-card.now { border-color: var(--ok-border); }
+.mo-card.now .mo-sub { color: var(--ok); }
+.mo-card.no .mo-pic { opacity: 0.6; }
+.mo-card.no .mo-sub { color: var(--warn); }
+.mo-card.bad { opacity: 0.5; cursor: default; }
+.mo-pic { display: flex; align-items: center; justify-content: center; height: 130px; margin-bottom: 3px; border-radius: 6px; background: #1b202b; overflow: hidden; }
+.mo-pic.big { flex: none; width: 208px; height: 176px; margin: 0; }
+.mo-pic.dim { opacity: 0.45; }
+.mo-moving { display: block; flex: none; }
+.mo-del { position: absolute; top: 10px; right: 11px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: rgba(13, 15, 20, 0.85); color: var(--text-2); cursor: pointer; opacity: 0; }
+.mo-card:hover .mo-del, .mo-card:focus-within .mo-del, .mo-card:focus .mo-del { opacity: 1; }
+.mo-del:hover { color: var(--err); border-color: var(--err-border); }
+.mo-few { padding: 6px 4px; line-height: 1.6; }

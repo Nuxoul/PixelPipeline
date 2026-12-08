@@ -1,0 +1,27 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "chop",
+  "name": "竖劈",
+  "kind": "attack",
+  "needs": "weapon",
+  "about": "两只手把武器举过头顶，身体后仰停一下，再整个人压下去劈到底",
+  "frames": 12,
+  "fps": 14,
+  "loop": false,
+  "hit": [7],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[0,-0.14],"lean":12,"weapon":-30,"near":{"arm":[40,50],"foot":"rest"},"far":{"arm":"near","foot":"rest"}},
+    {"f":3,"ease":"out","hips":[-0.05,-0.02],"lean":-8,"weapon":-90,"near":{"arm":[148,0],"foot":"rest"},"far":{"arm":"near","foot":[0.35,0.12]}},
+    {"f":4,"ease":"out","hips":[-0.1,0.02],"lean":-18,"head":8,"weapon":-150,"near":{"arm":[194,16],"foot":"rest"},"far":{"arm":[186,16],"foot":[0.45,0.2],"pitch":10}},
+    {"f":5,"hips":[-0.11,0.02],"lean":-22,"head":8,"weapon":-165,"near":{"arm":[200,24],"foot":"rest"},"far":{"arm":[192,22],"foot":[0.5,0.22],"pitch":12}},
+    {"f":6,"ease":"in","hips":[0.14,-0.06],"lean":8,"head":0,"weapon":-60,"near":{"arm":[132,0],"foot":[-0.25,0],"pitch":-14},"far":{"arm":"near","foot":[0.7,0.03],"pitch":12}},
+    {"f":7,"ease":"out","hips":[0.3,-0.3],"lean":40,"weapon":40,"near":{"arm":[48,6],"foot":[-0.25,0],"pitch":-38},"far":{"arm":"near","foot":[0.7,0]}},
+    {"f":8,"hips":[0.3,-0.33],"lean":43,"weapon":45,"near":{"arm":[42,6],"foot":[-0.25,0],"pitch":-40},"far":{"arm":"near","foot":[0.7,0]}},
+    {"f":9},
+    {"f":10,"hips":[0.22,-0.2],"lean":24,"weapon":30,"near":{"arm":[38,20],"foot":[-0.25,0],"pitch":-20},"far":{"arm":[35,30],"foot":[0.7,0]}},
+    {"f":11,"hips":[0.06,-0.08],"lean":8,"weapon":0,"near":{"arm":[20,30],"foot":"rest"},"far":{"arm":[15,20],"foot":[0.35,0.06]}},
+    {"f":12,"hips":[0,0],"lean":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

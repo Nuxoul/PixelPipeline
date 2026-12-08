@@ -1,0 +1,27 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "combo",
+  "name": "左右连拳",
+  "kind": "attack",
+  "needs": "bare",
+  "about": "先远侧手一记快拳，再拧身近侧手一记重拳",
+  "frames": 12,
+  "fps": 14,
+  "loop": false,
+  "hit": [4, 8],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.04,-0.1],"lean":4,"twist":6,"near":{"arm":[15,120],"foot":"rest"},"far":{"arm":[10,125],"foot":[0.4,0.05]}},
+    {"f":3,"ease":"in","hips":[0.04,-0.12],"lean":6,"twist":0,"near":{"arm":[12,125],"foot":[-0.28,0],"pitch":-12},"far":{"arm":[50,70],"foot":[0.5,0]}},
+    {"f":4,"ease":"out","hips":[0.14,-0.13],"lean":12,"twist":-24,"near":{"arm":[2,130],"foot":[-0.28,0],"pitch":-20},"far":{"arm":[92,0],"foot":[0.5,0]}},
+    {"f":5,"hips":[0.14,-0.13],"near":{"arm":[-6,130]}},
+    {"f":6,"ease":"out","hips":[0.02,-0.16],"lean":-4,"twist":-34,"near":{"arm":[-48,125],"foot":[-0.28,0],"pitch":-10},"far":{"arm":[40,115],"foot":[0.5,0]}},
+    {"f":7,"ease":"in","hips":[0.14,-0.16],"lean":8,"twist":10,"near":{"arm":[40,60],"foot":[-0.28,0],"pitch":-24},"far":{"arm":[15,125],"foot":[0.5,0]}},
+    {"f":8,"ease":"out","hips":[0.28,-0.2],"lean":22,"twist":52,"near":{"arm":[90,0],"foot":[-0.28,0],"pitch":-40},"far":{"arm":[-10,125],"foot":[0.5,0]}},
+    {"f":9,"hips":[0.29,-0.2],"lean":23},
+    {"f":10,"hips":[0.26,-0.18],"lean":18,"twist":40,"near":{"arm":[82,20],"foot":[-0.28,0],"pitch":-34}},
+    {"f":11,"hips":[0.1,-0.1],"lean":6,"twist":6,"near":{"arm":[20,70],"foot":[-0.1,0.05]},"far":{"arm":[15,70],"foot":[0.5,0]}},
+    {"f":12,"hips":[0,0],"lean":0,"twist":0,"near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

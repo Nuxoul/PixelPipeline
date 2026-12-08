@@ -1,0 +1,26 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "rising_slash",
+  "name": "上挑",
+  "kind": "attack",
+  "needs": "weapon",
+  "about": "蹲下去把武器拖在身后，蹬起来从下往上一撩，停在高处",
+  "frames": 11,
+  "fps": 14,
+  "loop": false,
+  "hit": [6],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.04,-0.18],"lean":14,"twist":-20,"weapon":150,"near":{"arm":[-28,10],"foot":"rest"},"far":{"arm":[30,50],"foot":"rest"}},
+    {"f":3,"ease":"out","hips":[-0.08,-0.36],"lean":30,"twist":-36,"head":-10,"weapon":165,"near":{"arm":[-52,6],"foot":[-0.3,0],"pitch":-20},"far":{"arm":[52,50],"foot":[0.42,0]}},
+    {"f":4,"hips":[-0.08,-0.38],"lean":32,"twist":-40,"weapon":170,"near":{"arm":[-58,4],"foot":[-0.3,0],"pitch":-20},"far":{"arm":[56,46],"foot":[0.42,0]}},
+    {"f":5,"ease":"in","hips":[0.1,-0.2],"lean":14,"twist":0,"head":0,"weapon":45,"near":{"arm":[24,4],"foot":[-0.3,0],"pitch":-30},"far":{"arm":[20,40],"foot":[0.42,0]}},
+    {"f":6,"ease":"out","hips":[0.24,0],"lean":-6,"twist":40,"weapon":-45,"near":{"arm":[112,0],"foot":[-0.3,0],"pitch":-46},"far":{"arm":[-40,20],"foot":[0.42,0]}},
+    {"f":7,"ease":"out","hips":[0.26,0.03],"lean":-16,"twist":46,"head":-10,"weapon":-90,"near":{"arm":[150,0],"foot":[-0.3,0],"pitch":-52},"far":{"arm":[-56,14],"foot":[0.42,0]}},
+    {"f":8,"hips":[0.26,0.03],"lean":-17,"weapon":-90,"near":{"arm":[154,0]},"far":{"arm":[-58,14]}},
+    {"f":9,"hips":[0.2,-0.04],"lean":-8,"twist":26,"head":0,"weapon":-75,"near":{"arm":[120,20],"foot":[-0.3,0],"pitch":-30},"far":{"arm":[-30,20],"foot":[0.42,0]}},
+    {"f":10,"hips":[0.06,-0.08],"lean":4,"twist":6,"weapon":-45,"near":{"arm":[40,50],"foot":[-0.1,0.04]},"far":{"arm":[0,20],"foot":[0.42,0]}},
+    {"f":11,"hips":[0,0],"lean":0,"twist":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}

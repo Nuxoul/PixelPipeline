@@ -1,0 +1,26 @@
+{
+  "format": "motion/1",
+  "body": "human",
+  "id": "throw",
+  "name": "投掷",
+  "kind": "attack",
+  "about": "前腿抬起、手拉到脑后，跨出去，从头上甩过来撒手",
+  "frames": 12,
+  "fps": 14,
+  "loop": false,
+  "hit": [7],
+  "keys": [
+    {"f":1},
+    {"f":2,"ease":"out","hips":[-0.04,-0.1],"lean":6,"twist":-10,"near":{"arm":[20,70],"foot":"rest"},"far":{"arm":[30,60],"foot":"rest"}},
+    {"f":3,"ease":"out","hips":[-0.1,-0.02],"lean":-10,"twist":-36,"weapon":-135,"near":{"arm":[-70,40],"foot":"rest"},"far":{"arm":[70,20],"foot":[0.3,0.3],"pitch":0}},
+    {"f":4,"ease":"out","hips":[-0.16,0],"lean":-22,"twist":-50,"head":6,"weapon":-135,"near":{"arm":[-112,0],"foot":"rest"},"far":{"arm":[92,4],"foot":[0.46,0.48],"pitch":10}},
+    {"f":5,"hips":[-0.15,-0.02],"lean":-24,"twist":-50,"weapon":-135,"near":{"arm":[-118,0],"foot":"rest"},"far":{"arm":[94,2],"foot":[0.56,0.4],"pitch":14}},
+    {"f":6,"ease":"in","hips":[0.1,-0.1],"lean":0,"twist":10,"head":0,"weapon":-90,"near":{"arm":[-190,50],"foot":[-0.28,0],"pitch":-20},"far":{"arm":[60,40],"foot":[0.72,0]}},
+    {"f":7,"ease":"linear","hips":[0.28,-0.18],"lean":24,"twist":50,"weapon":-30,"near":{"arm":[-246,0],"foot":[-0.28,0],"pitch":-42},"far":{"arm":[-10,50],"foot":[0.72,0]}},
+    {"f":8,"ease":"out","hips":[0.34,-0.26],"lean":40,"twist":56,"weapon":45,"near":{"arm":[-315,0],"foot":[-0.28,0],"pitch":-54},"far":{"arm":[-50,30],"foot":[0.72,0]}},
+    {"f":9,"hips":[0.34,-0.26],"lean":42,"near":{"arm":[-330,10]},"far":{"arm":[-54,30]}},
+    {"f":10,"hips":[0.28,-0.2],"lean":28,"twist":36,"near":{"arm":[-340,20],"foot":[-0.28,0],"pitch":-34},"far":{"arm":[-30,30],"foot":[0.72,0]}},
+    {"f":11,"hips":[0.1,-0.08],"lean":8,"twist":10,"near":{"arm":[-350,20],"foot":[-0.1,0.06]},"far":{"arm":[0,15],"foot":[0.5,0]}},
+    {"f":12,"hips":[0,0],"lean":0,"twist":0,"weapon":"auto","near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ]
+}
