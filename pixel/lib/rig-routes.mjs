@@ -721,6 +721,26 @@ export async function stageOf(ctx, id, actId) {
   };
 }
 
+/**
+ * Cutting for somebody else than the page (mcp-make.mjs): what POST /slice does, and what is there now → { stand, kind, joints, labels, own, anims } (joints … null without a cut)
+ * b: { body?, joints?, labels?, base? }
+ */
+export async function cutState(ctx, id) {
+  const dir = ctx.store.assetDir(id), stand = loadStand(dir), rig = readRig(dir);
+  if (!stand) throw fail(400, NO_STAND);
+  const kind = kindOf(rig || { body: guessKind(stand).id });
+  await kind.ready();
+  const cut = loadSlice(dir, rig, stand);
+  return { dir, stand, kind, rig, guess: rig ? null : guessKind(stand), joints: cut?.joints || null, labels: cut?.labels || null, own: cut?.own ?? null };
+}
+export async function cutStand(ctx, id, b) {
+  const dir = ctx.store.assetDir(id), kind = kindFor(dir, b);
+  await kind.ready();
+  sameAsSeen(id, dir, b.base);
+  const { report } = sliceStand(ctx, id, dir, b, kind), now = await cutState(ctx, id);
+  return { ...now, report, rev: revOf(dir), problems: kind.checkCut(now.stand, now.labels, now.joints) };
+}
+
 // ─── routes ────────────────────────────────────────────────────────────────────
 
 export async function handleRigApi(req, res, url, ctx) {

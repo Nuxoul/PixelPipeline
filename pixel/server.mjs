@@ -303,7 +303,7 @@ async function exportAtlas(assetIds, options) {
 
 // ─── api ───────────────────────────────────────────────────────────────────────
 
-const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, exportAsset, DATA_DIR, vfxUrl: VFX_URL };
+const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, exportAsset, DATA_DIR, vfxUrl: VFX_URL, loadPresets, loadStyles, saveStyles, styleRefDir, exportAtlas };
 
 async function handleApi(req, res, url) {
   const p = url.pathname, m = req.method || "GET";

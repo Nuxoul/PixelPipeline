@@ -6,21 +6,13 @@
 import { h, toast } from "./util.js";
 import { loadRgba, drawScaled, fitScale } from "./imageio.js";
 import { icon } from "./icons.js";
-import { pixelize, DEFAULT_PIXELIZE } from "/shared/pixelize.js";
+import { pixelize } from "/shared/pixelize.js";
+import { cleanupFor } from "/shared/gen-prompt.js";
 import { BUILTIN_PALETTES, parseHexList } from "/shared/palettes.js";
 
 export async function createCleanup({ src, rawFile = null, preset = {}, params = null, saveLabel = "存进素材库", onSave, extraFields = null }) {
   const raw = await loadRgba(src);
-  const p = {
-    ...DEFAULT_PIXELIZE,
-    colors: preset.colors ?? 16,
-    outline: "none",
-    canvas: null,
-    align: preset.pivot === "bottom" ? "bottom" : "center",
-    paletteId: "auto",
-    customPalette: "",
-    ...(params || {})
-  };
+  const p = cleanupFor(preset, params), { fallbackWidth } = cleanupFor(preset);
   let result = null, edited = false, timer = 0;
 
   const out = h("canvas", { class: "px" });
@@ -63,7 +55,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
     const pal = palSel.value === "auto" ? null : palSel.value === "custom" ? (custom.length ? custom : null) : BUILTIN_PALETTES.find(b => b.id === palSel.value)?.colors || null;
     return {
       pixelSize: autoPx.checked || !(+pxSize.value > 0) ? "auto" : +pxSize.value,
-      fallbackWidth: preset.size?.[0] ? Math.max(preset.size[0], 16) * 2 : 64,
+      fallbackWidth,
       bg: bg.value, bgTolerance: +tol.value,
       colors: +colors.value || 0, merge: +merge.value, palette: pal, paletteId: palSel.value, customPalette: customPal.value,
       orphans: orphans.checked,

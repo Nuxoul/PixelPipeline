@@ -34,20 +34,20 @@ import { clipsFor, clipPixels } from "./fx-routes.mjs";
 import { noteChange } from "./changes.mjs";
 import { sheetOf } from "./mcp-draw.mjs";
 
-const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
-const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
-const sha = file => { try { return createHash("sha1").update(fs.readFileSync(file)).digest("hex"); } catch { return null; } };
-const some = (list, n) => list.slice(0, n).join("、") + (list.length > n ? ` …（共 ${list.length} 个）` : "");
+export const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
+export const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
+export const sha = file => { try { return createHash("sha1").update(fs.readFileSync(file)).digest("hex"); } catch { return null; } };
+export const some = (list, n) => list.slice(0, n).join("、") + (list.length > n ? ` …（共 ${list.length} 个）` : "");
 
 // ─── who and what ──────────────────────────────────────────────────────────────
 
 /** names are his text: on one line and not endless, so that none can look like a part of the answer */
-const one = s => String(s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029"]+/g, " ").trim().slice(0, 60);
-const isCharacter = (store, a) => a.kind === "character" || fs.existsSync(path.join(store.assetDir(a.id), "char", "dir_right.png"));
-const characters = store => store.listAssets("").filter(a => isCharacter(store, a)).map(a => ({ ...a, name: one(a.name) || a.id }));
+export const one = s => String(s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029"]+/g, " ").trim().slice(0, 60);
+export const isCharacter = (store, a) => a.kind === "character" || fs.existsSync(path.join(store.assetDir(a.id), "char", "dir_right.png"));
+export const characters = store => store.listAssets("").filter(a => isCharacter(store, a)).map(a => ({ ...a, name: one(a.name) || a.id }));
 
 /** by id or by name, the way people say it */
-function find(store, who) {
+export function find(store, who) {
   const all = characters(store), q = one(who), low = q.toLowerCase();
   if (!q) throw fail(400, `要说是哪个人物。有：${some(all.map(a => `「${a.name}」`), 20) || "一个都没有"}`);
   const id = all.find(a => a.id === q);
@@ -60,9 +60,9 @@ function find(store, who) {
   throw fail(404, `没有叫「${q.slice(0, 40)}」的人物。有：${some(all.map(a => `「${a.name}」`), 20) || "一个都没有"}`);
 }
 
-const actionsOf = (ctx, id) => actionsFor(ctx, id).map(a => ({ ...a, name: one(a.name) || a.id }));
+export const actionsOf = (ctx, id) => actionsFor(ctx, id).map(a => ({ ...a, name: one(a.name) || a.id }));
 /** an action by id or name */
-function actionOf(ctx, id, act) {
+export function actionOf(ctx, id, act) {
   const list = actionsOf(ctx, id), q = one(act).toLowerCase(), a = list.find(x => x.id === q) || list.find(x => x.name.toLowerCase() === q) || list.find(x => q && x.name.toLowerCase().includes(q));
   if (!a) throw fail(404, `这个人物没有动作「${String(act ?? "").slice(0, 40)}」。有：${list.map(x => `${x.id}（${x.name}）`).join("、")}`);
   return a;
@@ -116,7 +116,7 @@ function hitHints(ready, an, motion) {
 // ─── pictures ──────────────────────────────────────────────────────────────────
 
 /** poses of a figure with the effects fx on them → { png, … } */
-async function picture(ctx, id, ready, { poses, fps, loop, hit = [], fx = [] }) {
+export async function picture(ctx, id, ready, { poses, fps, loop, hit = [], fx = [] }) {
   const d = drawPoses(ready, poses);
   let effects = null, missing = [];
   if (fx.length) {
@@ -141,9 +141,10 @@ const entry = (ctx, n) => readJson(path.join(undoDir(ctx), String(n), "entry.jso
 
 /**
  * files: paths (inside DATA_DIR) that will change; make() changes them → whatever it gives. Their old state is kept first; when make() fails they are put back.
- * info: { id, name, what, act, actName, text }
+ * info: { id, name, what, act, actName, text }. make() may give back files: [new files], info: more of it, moves: [{ from, to }]: folders (inside DATA_DIR) it has moved
+ * itself (deleted = moved into the trash), and info.vfx: the number of the change in the VFX workbench that belongs to it: both come back together
  */
-async function undoable(ctx, files, info, make) {
+export async function undoable(ctx, files, info, make) {
   const n = (entries(ctx).at(-1) || 0) + 1, dir = path.join(undoDir(ctx), String(n)), rel = f => path.relative(ctx.DATA_DIR, f).replace(/\\/g, "/");
   fs.mkdirSync(dir, { recursive: true });
   const kept = files.map((f, i) => { const had = fs.existsSync(f); if (had) fs.copyFileSync(f, path.join(dir, `f${i}`)); return { file: rel(f), had }; });
@@ -153,8 +154,8 @@ async function undoable(ctx, files, info, make) {
     fs.rmSync(dir, { recursive: true, force: true });
     throw err;
   }
-  const more = out?.files?.map(f => ({ file: rel(f), had: false })) || [];
-  fs.writeFileSync(path.join(dir, "entry.json"), JSON.stringify({ n, at: new Date().toISOString(), ...info, ...(out?.info || {}), files: [...kept, ...more].map(k => ({ ...k, after: sha(path.join(ctx.DATA_DIR, k.file)) })) }, null, 2));
+  const more = out?.files?.map(f => ({ file: rel(f), had: false })) || [], moves = out?.moves?.map(m => ({ from: rel(m.from), to: rel(m.to) })) || [];
+  fs.writeFileSync(path.join(dir, "entry.json"), JSON.stringify({ n, at: new Date().toISOString(), ...info, ...(out?.info || {}), ...(moves.length ? { moves } : {}), files: [...kept, ...more].map(k => ({ ...k, after: sha(path.join(ctx.DATA_DIR, k.file)) })) }, null, 2));
   // (the last ones of every character)
   const own = entries(ctx).filter(k => entry(ctx, k)?.id === info.id);
   for (const k of own.slice(0, Math.max(0, own.length - KEEP))) fs.rmSync(path.join(undoDir(ctx), String(k)), { recursive: true, force: true });
@@ -171,7 +172,11 @@ function undo(ctx, b) {
   }
   const e = entry(ctx, n), dir = path.join(undoDir(ctx), String(n)), at = k => path.join(ctx.DATA_DIR, k.file);
   if (!e) throw fail(500, "撤回用的记录坏了");
+  const moves = (e.moves || []).map(m => ({ from: path.join(ctx.DATA_DIR, m.from), to: path.join(ctx.DATA_DIR, m.to) }));
+  if (moves.some(m => !fs.existsSync(m.to) || fs.existsSync(m.from))) throw fail(409, "后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
   const asLeft = e.files.every(k => sha(at(k)) === k.after), rigFile = e.files.findIndex(k => k.file.endsWith("char/rig/rig.json"));
+  if (moves.length && !asLeft) throw fail(409, "后来又改过，不能直接撤回，会丢掉后来的改动", { changed: true });
+  for (const m of moves.reverse()) { fs.mkdirSync(path.dirname(m.from), { recursive: true }); fs.renameSync(m.to, m.from); }
   if (asLeft) e.files.forEach((k, i) => { if (k.had) fs.copyFileSync(path.join(dir, `f${i}`), at(k)); else fs.rmSync(at(k), { force: true }); });
   else if (rigFile >= 0 && e.act && e.files.length === 1) {
     // he saved the character since: only this action, when nobody touched it
@@ -182,7 +187,7 @@ function undo(ctx, b) {
   fs.rmSync(dir, { recursive: true, force: true });
   const text = `撤回了：${e.text}`, d = e.id && ctx.store.assetDir(e.id);
   noteChange({ by: "mcp", id: e.id || null, name: e.name || "", what: "undo", act: e.act || null, actName: e.actName || null, text, rev: d ? revOf(d) : null });
-  return { text, id: e.id || null, undone: { what: e.what, character: e.name || null, action: e.act || null, at: e.at }, ...(d ? { rev: revOf(d) } : {}) };
+  return { text, id: e.id || null, undone: { what: e.what, character: e.name || null, action: e.act || null, at: e.at, ...(e.vfx ? { vfx: e.vfx } : {}) }, ...(d ? { rev: revOf(d) } : {}) };
 }
 
 // ─── baked cells → the asset ───────────────────────────────────────────────────
@@ -238,7 +243,7 @@ function ownOrigin(req) {
   try { const u = new URL(o); return u.host === req.headers.host && /^(localhost|\[::1\]|\d+\.\d+\.\d+\.\d+)$/.test(u.hostname); } catch { return false; }
 }
 
-const GET = {
+export const GET = {
   characters(ctx) {
     return {
       items: characters(ctx.store).slice(0, 200).map(a => {
@@ -273,7 +278,7 @@ const GET = {
   }
 };
 
-const POST = {
+export const POST = {
   async picture(ctx, b) {
     const a = find(ctx.store, b.who), ready = await figureOf(ctx, a.id), { kind } = ready, rev = revOf(ctx.store.assetDir(a.id)), head = { id: a.id, name: a.name, rev };
     if (b.motion !== undefined) {
@@ -390,10 +395,11 @@ export async function handleMcpApi(req, res, url, ctx) {
   const { sendJson } = ctx, what = url.pathname.slice("/api/mcp/".length), m = req.method || "GET";
   try {
     if (!ownOrigin(req)) throw fail(403, "别的网页不能用");
-    const run = m === "GET" ? GET[what] : m === "POST" ? POST[what] : null;
-    if (!run || !Object.hasOwn(m === "GET" ? GET : POST, what)) return false;
+    // (mcp-make.mjs: new pictures, characters, skeletons; mcp-rest.mjs: the library and everything around it. A route of theirs takes the place of one here)
+    const more = await Promise.all([import("./mcp-make.mjs"), import("./mcp-rest.mjs")]), tables = [...more, { GET, POST }].map(t => (m === "GET" ? t.GET : m === "POST" ? t.POST : null)).filter(Boolean), run = tables.find(t => Object.hasOwn(t, what))?.[what];
+    if (!run) return false;
     if (m === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] || "")) throw fail(415, "要用 JSON");
-    const b = m === "POST" ? await ctx.readJsonBody(req, 1024 * 1024) : null;
+    const b = m === "POST" ? await ctx.readJsonBody(req, 64 * 1024 * 1024) : null;
     if (m === "POST" && (!b || typeof b !== "object" || Array.isArray(b))) throw fail(400, "JSON 格式不对");
     sendJson(res, 200, { ok: true, ...await run(ctx, m === "GET" ? url.searchParams : b) });
   } catch (err) {

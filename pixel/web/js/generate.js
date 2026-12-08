@@ -4,6 +4,7 @@ import { servicePicker, refDropZone } from "./widgets.js";
 import { createCleanup } from "./cleanup.js";
 import { stylePicker, styleRefsAsDataUrls } from "./styles.js";
 import { icon } from "./icons.js";
+import { isCharacterKind, formFor, genPrompt } from "/shared/gen-prompt.js";
 
 const LS = "pp.generateForm.v1";
 const SS = "pp.generateResults.v1";
@@ -55,29 +56,12 @@ export async function render(el) {
     moreSummary.textContent = `${vName} · ${bName} · ${pName} · ${size.value || "自动"}`;
   }
   function applyKind(k, keep = {}) {
-    w.value = keep.w ?? k.size?.[0] ?? 32; hh.value = keep.h ?? k.size?.[1] ?? 32;
-    view.value = keep.view ?? k.view ?? "front";
-    outline.checked = keep.outline ?? k.outline ?? true;
-    colors.value = keep.colors ?? k.colors ?? 16;
-    pivot.value = keep.pivot ?? k.pivot ?? "center";
-    bgSel.value = keep.bg ?? k.bg ?? "transparent";
+    const f = formFor(presets, k, keep);
+    w.value = f.w; hh.value = f.h; view.value = f.view; outline.checked = f.outline; colors.value = f.colors; pivot.value = f.pivot; bgSel.value = f.bg;
     updateMoreSummary();
   }
   function buildPrompt() {
-    const k = kind();
-    const v = presets.views.find(x => x.id === view.value);
-    const b = presets.backgrounds.find(x => x.id === bgSel.value);
-    const st = style.get();
-    return (k.fill && presets.promptTemplateFill ? presets.promptTemplateFill : presets.promptTemplate)
-      .replace(/\{style\}\s*/, () => (st?.prefix?.trim() ? st.prefix.trim() + (/[.。]$/.test(st.prefix.trim()) ? " " : ". ") : ""))
-      .replace("{subject}", subject.value.trim() || "(describe the subject)")
-      .replace("{kindHint}", k.hint || "")
-      // (a character is going to be animated: every foot has to be a side view too, not only the face)
-      .replace("{view}", (isCharacterKind(presets, k.id) && v?.promptCharacter) || v?.prompt || "")
-      .replace("{w}", w.value).replace("{h}", hh.value)
-      .replace("{colors}", colors.value)
-      .replace("{outline}", outline.checked ? "1-pixel dark outline around the subject" : "No outline")
-      .replace("{bg}", b?.prompt || "Transparent background.");
+    return genPrompt(presets, kind(), { view: view.value, bg: bgSel.value, w: w.value, h: hh.value, colors: colors.value, outline: outline.checked }, { subject: subject.value, style: style.get() });
   }
   const refreshPrompt = () => { if (!promptDirty) prompt.value = buildPrompt(); };
   prompt.addEventListener("input", () => {
@@ -306,8 +290,4 @@ export async function render(el) {
 
 const prompt_ = (q, d) => window.prompt(q, d);
 
-/** kinds with directions / actions (or the built-in "character") are characters: they get animations */
-export function isCharacterKind(presets, kindId) {
-  const k = presets.kinds.find(x => x.id === kindId);
-  return kindId === "character" || Boolean(k && (k.directions || k.actions));
-}
+export { isCharacterKind };

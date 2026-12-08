@@ -19,8 +19,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), REPO = path.join(HERE
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pp-mcp-")), ROOT = path.join(TMP, "我的 工作 台"), DATA = path.join(TMP, "数据 文件夹"), HOME = path.join(TMP, "home"), PROJECTS = path.join(ROOT, "vfx", "vfx-studio", "projects"), SERVER = path.join(ROOT, "mcp", "server.mjs");
 const free = port => new Promise(ok => { const s = net.createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
 const ports = [];
-for (let p = 14503; p <= 14519 && ports.length < 3; p++) if (await free(p)) ports.push(p);
-const [PORT, VPORT, OLD] = ports, BASE = `http://127.0.0.1:${PORT}`, VURL = `http://127.0.0.1:${VPORT}`;
+for (let p = 14503; p <= 14519 && ports.length < 2; p++) if (await free(p)) ports.push(p);
+const [PORT, VPORT] = ports, BASE = `http://127.0.0.1:${PORT}`, VURL = `http://127.0.0.1:${VPORT}`;
 const ENV = { PP_PIXEL_URL: `${BASE}/`, PP_VFX_URL: `${VURL}/app/` }, clean = WIN ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT, TEMP: TMP, TMP } : { TMPDIR: TMP, LANG: "C.UTF-8" };
 const serverEnv = { ...clean, PATH: WIN ? path.join(process.env.SystemRoot || "C:\\Windows", "System32") : "/usr/bin:/bin", HOME, USERPROFILE: HOME, APPDATA: HOME, LOCALAPPDATA: HOME, VFX_AI_CONFIG: path.join(TMP, "ai.json") };
 
@@ -54,13 +54,13 @@ try {
   // ─── the protocol, nothing running ───
   let c = client();
   const i = await c.init("2025-06-18");
-  check(i.protocolVersion === "2025-06-18" && i.capabilities.tools && i.serverInfo.name === "pixel-workbench" && i.instructions.length > 200 && i.instructions.length < 1500, `握手：${i.serverInfo.name}，说明 ${i.instructions.length} 个字`);
+  check(i.protocolVersion === "2025-06-18" && i.capabilities.tools && i.serverInfo.name === "pixel-workbench" && i.instructions.length > 200 && i.instructions.length < 2400, `握手：${i.serverInfo.name}，说明 ${i.instructions.length} 个字`);
   const versions = []; for (const v of ["2024-11-05", "2025-11-25", "2027-01-01", "1.0", undefined]) versions.push((await c.request("initialize", { protocolVersion: v, capabilities: {}, clientInfo: {} })).result.protocolVersion);
   check(versions.join() === "2024-11-05,2025-11-25,2027-01-01,2025-11-25,2025-11-25", `协议版本跟着客户端（${versions.join("、")}）`);
   const tools = await c.tools(), bytes = JSON.stringify(tools).length;
-  check(tools.length === 20 && tools.every(t => /^[a-z_]+$/.test(t.name) && t.description.length > 20 && t.inputSchema.type === "object") && bytes < 12000, `${tools.length} 个工具，整张表 ${bytes} 个字符`);
+  check(tools.length >= 26 && tools.every(t => /^[a-z_]+$/.test(t.name) && t.description.length > 20 && t.inputSchema.type === "object") && bytes < 24000, `${tools.length} 个工具，整张表 ${bytes} 个字符`);
   const words = JSON.stringify(tools);
-  check(!tools.some(t => /asset|delete|service|key$|generate|image/.test(t.name)) && !/api key|secret/i.test(words), "没有出图、服务、密钥、删除、写代码的工具");
+  check(!tools.some(t => /service|key$|config/.test(t.name)) && !/api key|secret/i.test(words) && /MONEY/.test(tools.find(t => t.name === "generate_image").description), "没有碰服务和密钥的工具；出图写明花钱");
   check((await c.request("ping")).result && (await c.request("resources/list")).result.resources.length === 0 && (await c.request("nope/nope")).error?.code === -32601, "ping、空的资源表、不认识的方法");
   c.send("{ not json"); c.send(""); c.send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/whatever" })); c.send(JSON.stringify([{ jsonrpc: "2.0", id: "b1", method: "ping" }, { jsonrpc: "2.0", id: "b2", method: "ping" }])); await c.request("ping"); await sleep(50);
   check(c.other.some(m => m.error?.code === -32700) && c.other.some(m => Array.isArray(m) && m.length === 2) && c.other.every(m => typeof m === "object"), "坏的一行、通知、一次几条都行，stdout 上只有协议");
@@ -243,14 +243,65 @@ try {
   const evil = { Origin: "http://evil.example" };
   check((await http_("POST", "/api/mcp/action", { who: "鸣人", action: "attack", motion: "preset:kick" }, { headers: evil })).status === 403 && (await http_("POST", "/api/mcp/undo", "{}", { headers: { "Content-Type": "text/plain" } })).status === 415 && (await http_("GET", "/api/mcp/characters", undefined, { headers: evil })).status === 403 && (await http_("POST", "/api/pp/mcp/save", { form: ICE }, { base: VURL, headers: evil })).status === 403 && (await http_("POST", "/api/mcp/undo", {}, { headers: { Origin: BASE } })).status !== 403, "别的网页用不了，自己的页面能撤回");
   for (const w of ["constructor", "__proto__", "toString", "services", "../services"]) { const q = await http_("POST", `/api/mcp/${w}`, {}); if (q.status !== 404) check(false, `/api/mcp/${w} → ${q.status}`); }
-  check(!JSON.stringify([...(await c.tools())]).includes("services"), "没有别的门");
+  
+  // ─── a new character from nothing: 「画一个拿双刀的兔子刺客，做好走路和攻击，导出给 Unity」, with a fake image service ───
+  const KEY = "sk-fake-7788", orders = [], lib = () => fs.readdirSync(path.join(DATA, "library")).sort().join(), grown = (im, k, pad = 3) => { const w = (im.w + 2 * pad) * k, h = (im.h + 2 * pad) * k, rgba = new Uint8ClampedArray(w * h * 4); let q = 7; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const X = Math.floor(x / k) - pad, Y = Math.floor(y / k) - pad, at = (Y * im.w + X) * 4; q = (q * 1103515245 + 12345) & 0x7fffffff; const e = (q >> 16) % 13 - 6; if (X >= 0 && Y >= 0 && X < im.w && Y < im.h && im.rgba[at + 3] > 128) rgba.set([im.rgba[at] + e, im.rgba[at + 1] + e, im.rgba[at + 2] + e, 255], (y * w + x) * 4); } return encodePng(w, h, rgba); };
+  let answer = { png: grown(side.f, 14) };
+  const paint = http.createServer((q, s) => { const all = []; q.on("data", d => all.push(d)).on("end", async () => { const raw = Buffer.concat(all), json = /json/.test(q.headers["content-type"] || "") ? JSON.parse(raw) : null, n = json?.n || Number(/name="n"\r\n\r\n(\d)/.exec(raw.toString("latin1"))?.[1]) || 1; orders.push({ url: q.url, key: q.headers.authorization, json, text: raw.toString("utf8"), n }); if (answer.wait) await sleep(answer.wait); s.writeHead(answer.status || 200, { "Content-Type": "application/json" }); s.end(JSON.stringify(answer.status ? { error: { message: answer.error } } : { data: Array.from({ length: n }, () => ({ b64_json: answer.png.toString("base64") })) })); }); });
+  await new Promise(done => paint.listen(0, "127.0.0.1", done));
+  try {
+    r = await c.call("generate_image", { subject: "兔子" }); check(r.isError && /设置/.test(r.text) && /import_image/.test(r.text), "没有出图服务：说去哪里加，也说能自己画");
+    await http_("PUT", "/api/services", { services: [{ name: "旧服务", baseUrl: "http://127.0.0.1:1/v1", apiKey: "x", models: ["old"] }, { name: "假服务", baseUrl: `http://127.0.0.1:${paint.address().port}/v1`, format: "openai-images", apiKey: KEY, models: ["text-only", "gpt-image-fake"] }] });
+    r = await ok("character_guide", {}); check(/假服务/.test(r.text) && /cut_skeleton/.test(r.text) && /COSTS HIM MONEY/.test(r.text) && !r.text.includes(KEY), "说明：两条路、要什么样的图、有哪些服务，没有密钥");
+    r = await ok("generate_image", { subject: "拿双刀的兔子刺客", service: "假", dry: true }); check(orders.length === 0 && /拿双刀的兔子刺客/.test(r.text) && /strict SIDE VIEW/.test(r.text) && /gpt-image-fake/.test(r.text), "只看提示词不花钱：侧面、像素的要求都加上了");
+    await no("generate_image", { subject: "兔子", count: 5, service: "假" }, /最多 4 张/, "一次要 5 张"); await no("generate_image", { subject: "兔子", service: "没有的" }, /假服务/, "没有这个服务"); await no("generate_image", {}, /subject/, "没说画什么"); await no("generate_image", { subject: "x", style: "没有的风格" }, /rpg16/, "没有这个风格"); check(orders.length === 0, "写错的一次都没花钱");
+    r = await ok("generate_image", { subject: "拿双刀的兔子刺客，黑色兜帽", service: "假服务" });
+    const c0 = /"(c\d{8}_[0-9a-f]{8})"/.exec(r.text)?.[1];
+    check(orders.length === 1 && orders[0].n === 1 && orders[0].key === `Bearer ${KEY}` && orders[0].json.background === "transparent" && /兔子刺客/.test(orders[0].json.prompt) && r.images.length === 2 && r.images.every(pictureOk) && /Used: 1 paid picture/.test(r.text) && c0, "出图：没说几张就 1 张，回答里写花了几张，给原图和整理好的");
+    const cleanPng = decodePng(fs.readFileSync(path.join(DATA, "mcp", "pictures", `${c0}.png`))); let far = 0; for (let k = 0; k < cleanPng.rgba.length; k += 4) { const a = side.f.rgba[k + 3] > 128, b = cleanPng.rgba[k + 3] > 128; if (a !== b || (a && [0, 1, 2].some(m => Math.abs(side.f.rgba[k + m] - cleanPng.rgba[k + m]) > 14))) far++; }
+    check(cleanPng.w === side.f.w && cleanPng.h === side.f.h && far === 0, `整理出来就是那个人物的真像素（${cleanPng.w}×${cleanPng.h}，差 ${far} 个）`);
+    const l0 = lib(); r = await ok("save_character", { picture: c0, name: "双刀兔" }); const rab = /id (a\w+)/.exec(r.text)[1];
+    check(r.images.length === 1 && /cut_skeleton/.test(r.text) && lib() !== l0, "存成人物，下一步是分骨骼"); r = await ok("list_characters", {}); check(/"双刀兔".*no skeleton yet/.test(r.text), "在人物表里，还没有骨骼");
+    r = await ok("cut_skeleton", { character: "双刀兔" }); check(r.images.length === 2 && r.images.every(pictureOk) && /9 head \(头\)/.test(r.text) && /Joints: neck/.test(r.text) && /walk\/移动 = 走路/.test(r.text) && rig(rab).parts.length >= 6, "分骨骼：部件图、关节、走路的样子");
+    await http_("POST", `/api/rig/${hero}/slice`, {}); const same = a => JSON.stringify(rig(a).parts.map(p => [p.id, p.w, p.h, p.pivot])); check(same(rab) === same(hero), "分出来和页面上分的一样");
+    r = await ok("look", { character: "双刀兔", action: "attack" }); check(/挥砍/.test(r.text) && r.images.length === 1, "攻击能看"); r = await ok("set_action", { character: "双刀兔", action: "walk", motion: "preset:run" }); check(/Done/.test(r.text), "走路换成跑步");
+    r = await ok("export", { character: "双刀兔", engine: "unity" }); const out = r.text.split("\n").find(l => l.startsWith(TMP) || /exports/.test(l)).trim(); const files = fs.existsSync(out) ? fs.readdirSync(out, { recursive: true }) : []; check(files.some(f => /walk_right/.test(f)) && files.some(f => /\.png$/.test(f)) && orders.length === 1, `导出给 Unity，从头到尾只花了一张图的钱${files.some(f => /walk_right/.test(f)) ? "" : `（${out}：${files.slice(0, 8).join(" ")}）`}`);
+    const page = (await http_("GET", `/api/character/${rab}/work`)).body; check(page.asset.kind === "character" && page.asset.prompt.includes("兔子") && page.asset.source.model === "gpt-image-fake" && page.work.directions.right.url && page.asset.versions[0].raw, "页面上看到的和自己在出图页存的一样（描述、模型、原图都在）");
+
+    // corrections
+    const L0 = fs.readFileSync(path.join(DATA, "library", rab, "char", "rig", "labels.png")), a0 = JSON.stringify(rig(rab).anims);
+    r = await ok("cut_skeleton", { character: "双刀兔", paint: [{ part: "head", box: [4, 20, 13, 22] }], joints: { neck: [11, 22] } }); check(/改了部件/.test(r.text) && /neck 11,22/.test(r.text) && JSON.stringify(rig(rab).anims) === a0 && rig(rab).slice.own === true, "改部件和关节：动作都留着");
+    r = await ok("undo_last", {}); check(fs.readFileSync(path.join(DATA, "library", rab, "char", "rig", "labels.png")).equals(L0), "撤回，部件划分一个字节不差");
+    r = await ok("cut_skeleton", { character: "双刀兔", nothing_new: true }); check(r.images.length === 1 && /cut as human/.test(r.text), "只看不改");
+    await no("cut_skeleton", { character: "双刀兔", paint: [{ part: "翅膀", box: [0, 0, 1, 1] }] }, /head（头）/, "没有这个部件"); await no("cut_skeleton", { character: "双刀兔", paint: [{ part: "head", box: [900, 900, 901, 901] }] }, /图外面/, "画到图外面"); await no("cut_skeleton", { character: "双刀兔", joints: { nose: [1, 2] } }, /neck/, "没有这个关节");
+    { const seen = (await http_("GET", `/api/rig/${rab}`)).body, lab = Buffer.from(seen.slice.labels, "base64"); lab[lab.findIndex(v => v === 9)] = 6; await http_("POST", `/api/rig/${rab}/slice`, { joints: seen.slice.joints, labels: lab.toString("base64") }); }
+    r = await c.call("cut_skeleton", { character: "双刀兔", restart: true }); check(r.isError && /changed|改过/.test(r.text), "他自己在页面上分过：先说要再看一眼"); await ok("get_character", { character: "双刀兔" }); await no("cut_skeleton", { character: "双刀兔", restart: true }, /replace_edited/, "看过了再来：要先问他"); r = await ok("cut_skeleton", { character: "双刀兔", restart: true, replace_edited: true }); check(/重新分了部件/.test(r.text), "他同意了才重新分");
+
+    // a service that is slow, that fails, that sends JPEG
+    answer = { png: fs.readFileSync(path.join(HERE, "side.jpg")) }; r = await ok("generate_image", { subject: "狼" }); check(/假服务/.test(r.text) && /\.jpg: \d+x\d+/.test(r.text) && new RegExp(`: ${side.f.w}x${side.f.h},`).test(r.text), "JPEG、白底也行；没说服务就用上次那个"); check(orders.length === 2, "又是一张");
+    answer = { png: grown(side.f, 10), wait: 1500 }; { const q = await http_("POST", "/api/mcp/generate", { subject: "慢的", wait_ms: 200 }); check(q.body.running && /^g\d+$/.test(q.body.job), "服务慢：先回来说还在画"); r = await ok("generate_image", { job: q.body.job }); check(/Used: 1 paid/.test(r.text) && r.images.length === 2 && orders.length === 3, "再等就拿到，不会再花一次钱"); }
+    { const was = orders.length, cut = new AbortController(), q = fetch(`${BASE}/api/mcp/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subject: "挂断的" }), signal: cut.signal }).catch(() => null); await sleep(400); cut.abort(); await q; await sleep(2200); r = await ok("character_guide", {}); check(orders.length === was + 1 && /"挂断的"/.test(r.text), "对方中途挂断：花了钱的图还在，说明里找得到"); }
+    answer = { status: 500, error: "busy" }; { const was = orders.length; r = await c.call("generate_image", { subject: "坏的" }); check(r.isError && /出图没成/.test(r.text) && orders.length === was + 1 && !r.text.includes(KEY), `服务出错：说明白，不自己再花一次（${r.text.slice(0, 60)}）`); }
+    answer = { png: grown(side.f, 10) }; r = await ok("generate_image", { subject: "它的兄弟", references: ["双刀兔", c0], count: 3 }); check(orders.at(-1).url.endsWith("/edits") && orders.at(-1).n === 3 && r.images.length === 3 && /Used: 3 paid/.test(r.text), "带参考图（素材的名字、图的名字），出三张");
+
+    // an AI that draws itself
+    { const was = orders.length, f = side.f, colors = {}, names = "kabcdefghijlmnopqrstuvwxyz", rows = Array.from({ length: f.h }, (_, y) => Array.from({ length: f.w }, (_, x) => { const p = (y * f.w + x) * 4; if (f.rgba[p + 3] < 128) return "."; const h = `#${[0, 1, 2].map(k => f.rgba[p + k].toString(16).padStart(2, "0")).join("")}`; let n = Object.keys(colors).find(k => colors[k] === h); if (!n) { n = names[Object.keys(colors).length]; colors[n] = h; } return n; }).join(""));
+      r = await ok("import_image", { pixels: { rows, colors }, subject: "字母画的" }); const id = /Ready as "(c\w+)"/.exec(r.text)[1], im = decodePng(fs.readFileSync(path.join(DATA, "mcp", "pictures", `${id}.png`))); check(r.images.length === 1 && Buffer.from(im.rgba).equals(Buffer.from(f.rgba.map((v, k) => (f.rgba[k | 3] < 128 ? 0 : v)))), "用字母画：一个像素不差");
+      r = await ok("cleanup_image", { picture: id, paint: [{ color: "#ff0000", pixels: [[10, 5]] }, { color: "", box: [0, 60, 30, 62] }], mirror: true }); const id2 = /"(c\w+)"/.exec(r.text)[1]; check(id2 !== id && /#ff0000/.test(r.text) && r.images.length === 1, "改像素、左右翻转：得到一张新的，原来的还在");
+      r = await ok("save_character", { picture: id, name: "自己画的", faces: "left" }); r = await ok("cut_skeleton", { character: "自己画的" }); check(r.images.length === 2 && orders.length === was, "自己画的一样能分骨骼，一分钱没花");
+      const png = path.join(TMP, "图 片.png"), key = path.join(TMP, "secret.png"); fs.writeFileSync(png, grown(side.f, 9)); fs.writeFileSync(key, "not a picture"); r = await ok("import_image", { image: png, subject: "文件" }); check(r.images.length === 2 && /Cleaned into real pixels/.test(r.text), "本机的图片文件"); await ok("import_image", { image: fs.readFileSync(png).toString("base64") });
+      await no("import_image", { image: key }, /isn't one/, "名字像图片、里面不是"); await no("import_image", { image: path.join(DATA, "services.json") }, /Only picture files/, "别的文件不读"); await no("import_image", { image: "hero.png" }, /full path/, "不是完整路径"); await no("import_image", { image: "\\\\server\\share\\x.png" }, /full path/, "别的电脑上的文件不读"); await no("import_image", {}, /either/, "什么都没给"); await no("import_image", { pixels: { rows: ["xx"], colors: {} } }, /没有颜色/, "字母没有颜色"); await no("cleanup_image", { picture: "../../services.json" }, /没有图/, "图的名字乱写"); await no("cleanup_image", { picture: "c20200101_00000000" }, /没有图/, "没有这张图"); await no("cleanup_image", { picture: id, colours: 3 }, /It takes/, "参数名字写错"); }
+    r = await ok("save_character", { picture: c0, name: "短刀", kind: "weapon" }); check(/in the library/.test(r.text), "别的素材也能存");
+    const mine = fs.readdirSync(path.join(DATA, "library")).find(i => JSON.parse(fs.readFileSync(path.join(DATA, "library", i, "asset.json"), "utf8")).name === "自己画的"), gone = () => !fs.existsSync(path.join(DATA, "library", mine, "asset.json")); for (let n = 0; n < 3; n++) await c.call("undo_last", {}); check(gone() && fs.existsSync(rigFile(hero)) && fs.existsSync(rigFile(rab)), "撤回三次：短刀、骨骼、自己画的人物都没有了，别的都在");
+    check(!JSON.stringify((await http_("GET", "/api/mcp/making")).body).includes(KEY), "密钥哪里都看不到");
+  } finally { paint.close(); paint.closeAllConnections(); }
 
   // ─── off, old ───
   await http_("GET", "/api/info"); await stop(pixel);
   r = await c.call("set_action", { character: "鸣人", action: "attack", motion: "preset:kick" }); check(r.isError && /start_workbench/.test(r.text), "做到一半工作台关了：说去开");
   pixel = await startPixel(); r = await c.call("look", { character: "鸣人", action: "attack" }); check(!r.isError, "再打开，同一个会话接着用");
-  const old = http.createServer((q, s) => { s.writeHead(q.url === "/api/info" ? 200 : 404, { "Content-Type": "application/json" }); s.end(JSON.stringify(q.url === "/api/info" ? { ok: true, dataDir: "x", vfxUrl: VURL } : { ok: false, error: `没有这个接口：GET ${q.url}` })); }); await new Promise(f => old.listen(OLD, "127.0.0.1", f));
-  const c3 = client({ PP_PIXEL_URL: `http://127.0.0.1:${OLD}/`, PP_VFX_URL: "http://127.0.0.1:1/" }); await c3.init(); r = await c3.call("list_characters"); check(r.isError && /older version/.test(r.text), "工作台是旧版：说要重启"); r = await c3.call("list_effects"); check(r.isError && /effects workbench/.test(r.text), "只有特效工作台没开：说的是它"); await c3.close(); old.close();
+  const old = http.createServer((q, s) => { s.writeHead(q.url === "/api/info" ? 200 : 404, { "Content-Type": "application/json" }); s.end(JSON.stringify(q.url === "/api/info" ? { ok: true, dataDir: "x", vfxUrl: VURL } : { ok: false, error: `没有这个接口：GET ${q.url}` })); }); await new Promise(f => old.listen(0, "127.0.0.1", f));
+  const c3 = client({ PP_PIXEL_URL: `http://127.0.0.1:${old.address().port}/`, PP_VFX_URL: "http://127.0.0.1:1/" }); await c3.init(); r = await c3.call("list_characters"); check(r.isError && /older version/.test(r.text), "工作台是旧版：说要重启"); r = await c3.call("list_effects"); check(r.isError && /effects workbench/.test(r.text), "只有特效工作台没开：说的是它"); await c3.close(); old.close();
   check(!/Error|at .*\.mjs/.test(pixel.text) && c.err === "", `服务和 MCP 都没有报错${c.err ? `：${c.err.slice(0, 200)}` : ""}`);
 } catch (err) { console.error(err); fails++; } finally {
   for (const c of clients) if (c.process.exitCode === null) c.process.kill();
