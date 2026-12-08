@@ -79,15 +79,10 @@ export const REST_TOOLS = [
     }
   },
   {
-    name: "export", description: "Writes files for game engines and returns the folder: a character with all animations, effects and sounds (bakes what changed first), any other asset, an effect, or many assets packed into an atlas (合批). Replaces the last export of that name. Only when the user asks. 导出。",
-    inputSchema: obj({ character: str('a character, any asset from library, or an effect "file:…"'), atlas: words("instead: pack these assets together"), engine: pick(["unity", "godot", "roblox", "generic", "mp4"], "generic = PNG + JSON; mp4: effects only"), engines: words("instead: several at once"), name: str("file name, better in English"), scale: int("enlarge: effects, and the generic copy"), padding: int("pixels between frames"), pixels_per_unit: int("Unity"), godot_folder: str("res://…"), roblox_max: int("256, 512 or 1024"), layers: pick(["auto", "merged", "split"], "effects: before / behind the figure"), sound: bool("effects"), max_size: int("atlas, or mp4: longest side, 1024"), power_of_two: bool("atlas"), first_frame_only: bool("atlas") }),
+    name: "export", description: "Writes files for game engines and returns the folder: a character with all animations, effects and sounds (bakes what changed first), any other asset, or an effect. Several assets on one big picture: pack_atlas. Replaces the last export of that name. Only when the user asks. 导出。",
+    inputSchema: obj({ character: str('a character, any asset from library, or an effect "file:…"'), engine: pick(["unity", "godot", "roblox", "generic", "mp4"], "generic = PNG + JSON; mp4: effects only"), engines: words("instead: several at once"), name: str("file name, better in English"), scale: int("enlarge: effects, and the generic copy"), padding: int("pixels between frames"), pixels_per_unit: int("Unity"), godot_folder: str("res://…"), roblox_max: int("256, 512 or 1024"), layers: pick(["auto", "merged", "split"], "effects: before / behind the figure"), sound: bool("effects"), max_size: int("mp4: longest side") }, ["character"]),
     async run(s, a, signal) {
       const { character } = a, engines = [...(a.engines || []), ...(a.engine ? [a.engine] : [])], opts = pass(a, "engine", "engines", "name", "scale", "padding", "pixels_per_unit", "godot_folder", "roblox_max");
-      if (!character === !a.atlas) throw no('Say what to export: "character" (one thing) or "atlas" (several), not both');
-      if (a.atlas) {
-        const r = await s.pixel("/api/mcp/atlas", { body: { assets: a.atlas, ...opts, ...pass(a, "max_size", "power_of_two", "first_frame_only") }, signal });
-        return { text: `Packed ${r.pictures} pictures${r.animations ? ` (${r.animations} animations)` : ""} of ${r.assets.length} assets onto ${r.pages.length} page${r.pages.length > 1 ? "s" : ""} (${r.pages.map(p => p.join("x")).join(", ")}), ${r.fill}% full. ${r.files} files in\n${r.folder}${r.effects.length ? `\nEffects: ${r.effects.join(", ")}` : ""}${notes(r.warnings)}`, images: r.png ? [r.png] : [] };
-      }
       if (/^(file|tpl):/.test(character)) {
         const { post } = files(s, signal), out = [], rest = engines.filter(e => e !== "mp4");
         if (!engines.length) throw no("For which engine? unity, godot, roblox, generic or mp4");
@@ -99,6 +94,14 @@ export const REST_TOOLS = [
       const { id } = await s.pixel(`/api/mcp/which?${q({ who: character })}`, { signal }), base = s.seen.get(id);
       const r = s.saw(await s.pixel("/api/mcp/export", { body: { who: id, ...opts, ...(base ? { base } : {}) }, signal }).catch(err => { throw err.body?.changed ? no(`${err.message}. Nothing was exported. The user saved this character after you last looked at it: call get_character or look again, then repeat it.`) : err; }));
       return `Exported "${r.name}" for ${r.engine}: ${r.files} files in\n${r.folder}\n${r.baked.length ? `Baked before, because it was new or changed: ${r.baked.join(", ")}.\n` : ""}${r.animations.length ? `Animations: ${r.animations.join(", ")}` : "A still picture"}${r.effects.length ? `. Effects: ${r.effects.join(", ")}` : ""}.${notes(r.warnings)}\nREADME.txt in there says how to use it in the engine.`;
+    }
+  },
+  {
+    name: "pack_atlas", description: "合批 / 图集：packs several library assets (pictures, weapons, characters with every animation frame) onto as few big pictures as possible, with the slicing data for the engines. Returns the folder and the first page. Animations go in as last baked: bake first after changes. Replaces the last atlas of that name.",
+    inputSchema: obj({ assets: words("names or ids from library"), engines: { type: "array", items: { type: "string", enum: ["unity", "godot", "roblox", "generic"] }, description: "without: all four" }, name: str("file name, better in English"), max_size: int("longest side of a page: 256 to 4096, 1024"), padding: int("pixels between pictures"), power_of_two: bool("sides of 256, 512, …"), first_frame_only: bool("of every animation"), pixels_per_unit: int("Unity"), godot_folder: str("res://…") }, ["assets"]),
+    async run(s, a, signal) {
+      const r = await s.pixel("/api/mcp/atlas", { body: { ...pass(a, "assets", "name", "max_size", "padding", "power_of_two", "first_frame_only", "pixels_per_unit", "godot_folder"), engines: a.engines?.length ? a.engines : ["unity", "godot", "roblox", "generic"] }, signal });
+      return { text: `Packed ${r.pictures} pictures${r.animations ? ` (${r.animations} animations)` : ""} of ${r.assets.length} assets onto ${r.pages.length} page${r.pages.length > 1 ? "s" : ""} (${r.pages.map(p => p.join("x")).join(", ")}), ${r.fill}% full. ${r.files} files in\n${r.folder}${r.effects.length ? `\nEffects: ${r.effects.join(", ")}` : ""}${notes(r.warnings)}`, images: r.png ? [r.png] : [] };
     }
   },
   {
