@@ -74,6 +74,8 @@ export function cleanFx(src, { count = 0, parts = null, hands = true } = {}) {
       dx: int(f.dx, -1024, 1024, 0), dy: int(f.dy, -1024, 1024, 0), angle: normAngle(f.angle),
       turn: f.turn === true, follow: f.follow === true, align: f.align === "hit" ? "hit" : "start",
       scale: int(f.scale, 1, MAX_SCALE, 1), sound: f.sound !== false,
+      // (not there = the effect itself says what of it is behind him and what in front)
+      ...(f.layer === "front" || f.layer === "back" ? { layer: f.layer } : {}),
       // (what it was called when he chose it, for the day it can't be found any more)
       ...(typeof f.name === "string" && f.name.trim() ? { name: f.name.trim().slice(0, 80) } : {})
     });
@@ -196,7 +198,7 @@ export function bakeFx(rig, anim, fxList, clips, { snap, aim, shift = 0 } = {}) 
 export function timeFx(e, clip, { fps }) {
   const ahead = clip && clip.hitFrame >= 0 ? clip.hitFrame / clip.fps * fps : null, want = e.frame - (e.align === "hit" && ahead !== null ? ahead : 0), start = Math.max(0, near(want));
   const hit = ahead === null ? null : near(start + ahead), late = want < 0 && hit !== null ? Math.max(0, Math.floor(hit + EPS) - e.frame) : 0;
-  return { id: e.id, effect: e.effect, v: clip?.v ?? e.v ?? null, name: clip?.name || e.name || "", frame: e.frame, start, hit, late, align: e.align, at: e.at, mark: e.mark, turn: e.turn, follow: e.follow, loop: clip ? Boolean(clip.loop) : Boolean(e.loop), scale: e.scale, sound: e.sound, points: e.points };
+  return { id: e.id, effect: e.effect, v: clip?.v ?? e.v ?? null, name: clip?.name || e.name || "", frame: e.frame, start, hit, late, align: e.align, at: e.at, mark: e.mark, turn: e.turn, follow: e.follow, loop: clip ? Boolean(clip.loop) : Boolean(e.loop), scale: e.scale, sound: e.sound, ...(e.layer ? { layer: e.layer } : {}), points: e.points };
 }
 
 /** like mirrorFrame in character.js and mirrorHand in hands.js */
@@ -207,6 +209,19 @@ export function fxDrag(e, frame, ddx, ddy) {
   if (!e.turn || !e.follow) return { dx: Math.round(ddx), dy: Math.round(ddy) };
   const [x, y] = turned(ddx, ddy, e.points[e.frame].angle - e.points[Math.max(0, Math.min(e.points.length - 1, frame))].angle);
   return { dx: Math.round(x) || 0, dy: Math.round(y) || 0 };
+}
+
+const merged = new WeakMap();
+/** the two pictures of an effect for a layer he chose: all of it in front of him or behind him (its own back part stays under its own front part) → { back, front } */
+export function layerStrips(back, front, layer) {
+  if (layer !== "front" && layer !== "back") return { back, front };
+  let all = back && front ? merged.get(front) : back || front;
+  if (!all) {
+    all = new Uint8ClampedArray(back);
+    for (let i = 3; i < all.length; i += 4) if (front[i]) { all[i - 3] = front[i - 3]; all[i - 2] = front[i - 2]; all[i - 1] = front[i - 1]; all[i] = front[i]; }
+    merged.set(front, all);
+  }
+  return layer === "front" ? { back: null, front: all } : { back: all, front: null };
 }
 
 // ─── what is to be seen at a time ──────────────────────────────────────────────
@@ -223,7 +238,7 @@ export function fxCells(e, clip, t, { fps, count, loop }) {
     const i = frameAt(age, clip.fps);
     if (i < 0 || (!clip.loop && i >= clip.count)) return;
     const k = i % clip.count, [px, py] = clip.travel?.path[k] || [0, 0], [x, y] = turned((point.flip ? -px : px) * e.scale, py * e.scale, point.angle);
-    out.push({ i: k, dx: point.dx + Math.round(near(x)) || 0, dy: point.dy + Math.round(near(y)), angle: point.angle, flip: point.flip, scale: e.scale, mark: e.mark });
+    out.push({ i: k, dx: point.dx + Math.round(near(x)) || 0, dy: point.dy + Math.round(near(y)), angle: point.angle, flip: point.flip, scale: e.scale, mark: e.mark, ...(e.layer ? { layer: e.layer } : {}) });
   };
   if (clip.loop) { if (loop || now < count) add(t - t0); return out; }
   const last = loop ? Math.max(0, Math.floor((t - t0) / round + EPS / clip.fps)) : 0, first = loop ? Math.max(0, Math.ceil((t - t0 - long) / round - EPS)) : 0;

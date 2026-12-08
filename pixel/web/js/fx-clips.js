@@ -144,9 +144,9 @@ const canvases = new WeakMap();   // sprite → canvas
 
 /** one cell as shared/fx.js draws it, (x, y) = its corner counted from the anchor pixel (anchor column, feet row); null = nothing on that layer */
 function spriteOf(key, layer, cell) {
-  const c = clips.get(key), strip = c?.[layer];
-  if (!strip) return null;
-  const p = FX.fxSprite(strip.rgba, c.clip, cell);
+  const c = clips.get(key), rgba = c && FX.layerStrips(c.back?.rgba || null, c.front?.rgba || null, cell.layer)[layer];
+  if (!rgba) return null;
+  const p = FX.fxSprite(rgba, c.clip, cell);
   return { p, x: cell.dx - p.ax, y: cell.dy + 0.5 - p.ay };
 }
 

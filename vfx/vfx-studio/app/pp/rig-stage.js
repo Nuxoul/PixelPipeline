@@ -205,12 +205,16 @@ export function drawRigStage(ctx, cw, ch, { file, rt, nowSec }) {
     ctx.drawImage(scratch, -(mx + 0.5) * u, -(my + 0.5) * u, R.width * zoom, R.height * zoom);
     ctx.restore();
   };
-  layer(R.frames[i ?? 0].back);
+  // (the keyframe may say: all of it in front of him, or behind him)
+  const F = R.frames[i ?? 0], side = e?.layer;
+  if (side !== "front") layer(F.back);
+  if (side === "back") layer(F.front);
   ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
   const foot = Math.round(oy + (D.base + 1) * u), half = (D.height || 54) * 0.2 * u;
   ctx.fillRect(Math.round(ox + (D.cx + 0.5) * u - half), foot - Math.round(u), Math.round(half * 2), Math.max(1, Math.round(u * 2)));
   ctx.drawImage(D.strip, pose * D.w, 0, D.w, D.h, ox, oy, D.w * u, D.h * u);
-  layer(R.frames[i ?? 0].front);
+  if (side === "front") layer(F.back);
+  if (side !== "back") layer(F.front);
   ctx.restore();
   ctx.canvas.dataset.ppRig = JSON.stringify({ pose, frame: i, tick, of: T.round });
   return true;

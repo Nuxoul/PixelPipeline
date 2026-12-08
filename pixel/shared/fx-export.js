@@ -13,7 +13,7 @@
  * back pictures behind everything of the figure, front pictures over everything. Several at once: in the order of the list, later ones over earlier ones
  * (whenever they were fired), of the same one the newest on top.
  */
-import { timeFx } from "./fx.js";
+import { timeFx, layerStrips } from "./fx.js";
 import { asciiId, hash128, unityTextureMeta, mirrorRgba, patchText } from "./sprite-export.js";
 
 const num = v => +(+v).toFixed(6) || 0;
@@ -23,8 +23,8 @@ const metaFor = (guid, importer) => `fileFormatVersion: 2\nguid: ${guid}\n${impo
 
 export function prepareFx(anims, effects) {
   const used = new Map(), ids = new Set(), out = new Map(), gone = new Map();
-  const idFor = key => {
-    const base = asciiId(key.replace(/^.*[:/]/, "").replace(/\.vfx\.json$/, ""), "").toLowerCase().slice(0, 40) || `fx_${hash128(key).slice(0, 6)}`;
+  const idFor = (key, layer) => {
+    const base = (asciiId(key.replace(/^.*[:/]/, "").replace(/\.vfx\.json$/, ""), "").toLowerCase().slice(0, 40) || `fx_${hash128(key).slice(0, 6)}`) + (layer ? `_${layer === "front" ? "over" : "behind"}` : "");
     let id = base;
     for (let n = 2; ids.has(id); n++) id = `${base}_${n}`;
     ids.add(id);
@@ -36,11 +36,13 @@ export function prepareFx(anims, effects) {
       const fx = effects?.get(e.effect);
       if (!fx) { gone.set(e.effect, e.name || e.effect); continue; }
       const c = fx.clip, t = timeFx(e, c, { fps: a.fps }), m = c.marks[e.mark] || c.marks.part, s = e.scale;
-      if (!used.has(e.effect)) used.set(e.effect, {
-        id: idFor(e.effect), key: e.effect, name: plain(c.name), w: c.w, h: c.h, count: c.count, fps: c.fps, loop: Boolean(c.loop), hit: c.hitFrame, wav: null,
-        path: c.travel ? c.travel.path : null, speed: c.travel?.speed || 0, angle: c.travel?.angle || 0, sec: c.travel?.sec || 0, front: fx.front, back: fx.back
+      // (all of it in front or behind: other pictures, so an effect of its own)
+      const as = e.layer ? `${e.effect}#${e.layer}` : e.effect, pics = layerStrips(fx.back, fx.front, e.layer);
+      if (!used.has(as)) used.set(as, {
+        id: idFor(e.effect, e.layer), key: e.effect, name: plain(c.name), w: c.w, h: c.h, count: c.count, fps: c.fps, loop: Boolean(c.loop), hit: c.hitFrame, wav: null,
+        path: c.travel ? c.travel.path : null, speed: c.travel?.speed || 0, angle: c.travel?.angle || 0, sec: c.travel?.sec || 0, front: pics.front || new Uint8ClampedArray(pics.back.length), back: pics.back
       });
-      const eff = used.get(e.effect);
+      const eff = used.get(as);
       if (e.sound && fx.wav) eff.wav = fx.wav;
       fires.push({
         id: e.id, effect: eff.id, start: t.start, hit: t.hit, follow: e.follow && e.points.length === a.count, loop: eff.loop, scale: s, sound: Boolean(e.sound && fx.wav),

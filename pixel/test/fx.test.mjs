@@ -128,5 +128,13 @@ const eq = (a, b) => a.every((v, i) => v === b[i]);
   check(tipFx.points.length > 4 && tipFx.points[0].dy < -0.5 * R.restInfo(staff).height && tipFx.mark === "hand" && same(F.cleanFx([{ effect: "tpl:a", at: "tip" }], { parts: ["torso"] }).list[0].at, "hand"), "顶端跟着法杖动；法杖没有了改从手上发出");
 }
 
+{
+  // in front of him, behind him
+  const back = Uint8ClampedArray.of(1, 1, 1, 255, 2, 2, 2, 255, 0, 0, 0, 0), front = Uint8ClampedArray.of(9, 9, 9, 255, 0, 0, 0, 0, 8, 8, 8, 255), both = [9, 9, 9, 255, 2, 2, 2, 255, 8, 8, 8, 255], o = F.layerStrips(back, front, "front"), b = F.layerStrips(back, front, "back"), auto = F.layerStrips(back, front);
+  check(o.back === null && same([...o.front], both) && b.front === null && same([...b.back], both) && auto.back === back && auto.front === front && same([...back.slice(0, 4)], [1, 1, 1, 255]) && F.layerStrips(null, front, "back").back === front, "层级：整个在身前、整个在身后，自己的前后还是对的；自动 = 原样");
+  const l = F.cleanFx([{ effect: "tpl:a", layer: "back" }, { effect: "tpl:a", layer: "auto" }, { effect: "tpl:a", layer: 5 }]).list, t = F.timeFx({ ...l[0], points: [] }, null, { fps: 10 });
+  check(l[0].layer === "back" && !("layer" in l[1]) && !("layer" in l[2]) && t.layer === "back" && !("layer" in F.timeFx({ ...l[1], points: [] }, null, { fps: 10 })), "没选层级的，文件里不多东西");
+}
+
 console.log(fails ? `${fails} 项没过` : "全部通过");
 process.exit(fails ? 1 : 0);

@@ -465,6 +465,11 @@ export function createFx(R) {
     const whenNote = h("div", { class: "muted xs fx-when" });
     const size = R.segmented([1, 2, 3, 4].map(n => [n, `${n} 倍`]), () => it().scale, v => { change(q => { q.scale = v; }); R.fitIfAuto(); }, "fx-scale");
     const check = (field, label, title) => { const b = h("input", { type: "checkbox", "data-field": `fx-${field}`, onchange: e => { const v = e.target.checked; change(q => { q[field] = v; }); } }); U.syncs.push(() => { b.checked = Boolean(it()[field]); }); return h("label", { class: "check small", title }, b, label); };
+    const layer = R.segmented([["auto", "自动", "特效自己分前后，比如刀光绕过身后的那段在他后面"], ["front", "身前", "整个特效盖在他身上"], ["back", "身后", "整个特效被他挡住"]], () => it().layer || "auto", v => change(q => { if (v === "auto") delete q.layer; else q.layer = v; }), "fx-layer");
+    // which effect covers which: the later one in the list lies over the others on its side of him
+    const rank = by => change(() => { const l = listOf().slice(), i = l.findIndex(x => x.id === S.fxSel), j = i + by; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; put(S.act, l); });
+    const up = h("button", { type: "button", class: "btn sm", "data-act": "fx-up", title: "和别的特效叠在一起时，盖在上面", onclick: () => rank(1) }, "往上一层"), down = h("button", { type: "button", class: "btn sm", "data-act": "fx-down", title: "和别的特效叠在一起时，被盖住", onclick: () => rank(-1) }, "往下一层"), place = h("span", { class: "muted xs" }), order = h("div", { class: "row center rig-btns" }, down, up, place);
+    U.syncs.push(() => { layer.sync(); const l = listOf(), i = l.findIndex(x => x.id === S.fxSel); order.classList.toggle("hidden", l.length < 2); up.disabled = i >= l.length - 1; down.disabled = i <= 0; place.textContent = `第 ${i + 1} 层，共 ${l.length} 个特效`; });
     U.syncs.push(() => {
       const q = it(), { list, lost: gone } = usable(), i = list.findIndex(x => x.id === q.id), e = entries()[i], miss = gone.find(l => l.id === q.id);
       at.value = list[i]?.at || q.at;
@@ -482,6 +487,7 @@ export function createFx(R) {
           R.numberRow("y", () => it().dy, v => { it().dy = Math.round(v); }, { min: -500, max: 500, field: "fx-y" })),
         check("follow", "发出以后跟着他走", "勾着：特效一直跟着那个地方动；不勾：留在发出来的地方")),
       R.group([h("span", {}, "这一帧"), h("span", { class: "muted xs" }, clip ? (clip.loop ? "一直放到动作结束" : `特效长 ${sec(clip.count / clip.fps)}`) : "")], when.el, whenNote),
+      R.group("层级", layer.el, order),
       R.group("大小和方向",
         size.el,
         R.numberRow("转", () => it().angle, v => { it().angle = v; }, { min: -180, max: 180, range: true, field: "fx-angle", unit: "°" }),
@@ -622,7 +628,7 @@ export function createFx(R) {
     if (list.length !== b.length) return false;
     if (!list.length) return true;
     const now2 = FX.bakeFx(R.rigNow(), { fps: a.fps, loop: a.loop, frames: R.framesOf(act) }, list, null, { ...R.snapOpts(), shift });
-    const same = e => JSON.stringify([e.id, e.effect, e.frame, e.align, e.at, e.turn, e.follow, e.scale, e.sound, e.points.map(p => [p.dx, p.dy, p.angle])]);
+    const same = e => JSON.stringify([e.id, e.effect, e.frame, e.align, e.at, e.turn, e.follow, e.scale, e.sound, e.layer || "", e.points.map(p => [p.dx, p.dy, p.angle])]);
     return now2.every((e, i) => same(e) === same(b[i]));
   }
 
