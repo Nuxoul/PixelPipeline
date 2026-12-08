@@ -108,7 +108,7 @@ async function uploadConcept(f) {
 
 // ─── state ─────────────────────────────────────────────────────────────────────
 
-const DEFAULT_SETTINGS = { v: 3, directions: 4, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
+const DEFAULT_SETTINGS = { v: 3, directions: 1, mirror: true, size: "fit", bg: "transparent", layout: "grid", dirMode: "each", keepPalette: true, matchHeight: true, note: "", parallel: 2 };
 // action prompts of the first version → the pose-list prompts (work saved before 12-07 afternoon)
 const OLD_ACTION_PROMPTS = {
   "a walking cycle: legs alternate, arms swing, body bobs slightly": "walk",

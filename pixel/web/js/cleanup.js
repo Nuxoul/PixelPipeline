@@ -83,6 +83,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
   }
 
   function run() {
+    clearTimeout(timer); timer = 0;
     const params = readParams();
     mergeVal.textContent = String(params.merge);
     tolVal.textContent = String(params.bgTolerance);
@@ -107,6 +108,10 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
     show();
   }
   const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 120); };
+  /** changed a moment ago and not worked out yet: now (before the result is used) */
+  const flush = () => { if (timer) run(); };
+  // a number is worked out when he is done with it (Enter, a click somewhere else, the little arrows), not at every digit: "1" on the way to "10" takes seconds
+  const typing = () => { infoLine.textContent = "输完按回车，或者点一下别处，就重新整理。"; };
 
   const el = h("div", { class: "cleanup" },
     h("div", { class: "cleanup-controls" },
@@ -151,6 +156,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
 
       h("div", { class: "cleanup-actions" },
         h("button", { class: "btn", onclick: async () => {
+          flush();
           if (!result) return;
           const { openEditor } = await import("./editor.js");
           const r = await openEditor({ rgba: result.rgba, w: result.w, h: result.h, palette: result.palette, title: "手改像素" });
@@ -163,8 +169,9 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
         } }, icon("brush", 14), "手改像素"),
         h("span", { class: "grow" }),
         h("button", { class: "btn primary", onclick: async e => {
-          if (!result) return;
           const b = e.currentTarget;
+          flush();
+          if (!result) return;
           b.disabled = true;
           try { await onSave?.({ rgba: result.rgba, w: result.w, h: result.h, params: { ...result.params, edited }, palette: result.palette, rawFile }); }
           catch (err) { toast(err.message, "err"); }
@@ -189,10 +196,10 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
 
   for (const c of el.querySelectorAll(".cleanup-controls input, .cleanup-controls select, .cleanup-controls textarea")) {
     if (extraFields && extraFields.contains(c)) continue;
-    c.addEventListener("input", schedule);
+    c.addEventListener("input", c.type === "number" || c.tagName === "TEXTAREA" ? typing : schedule);
     c.addEventListener("change", schedule);
   }
   zoomSel.addEventListener("change", show);
   run();
-  return { el, getResult: () => result };
+  return { el, getResult: () => { flush(); return result; } };
 }

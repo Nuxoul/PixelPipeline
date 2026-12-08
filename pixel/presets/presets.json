@@ -78,7 +78,7 @@
       "colors": 16,
       "pivot": "bottom",
       "hint": "a game character, full body, standing idle",
-      "directions": 4
+      "directions": 1
     },
     {
       "id": "tile",
