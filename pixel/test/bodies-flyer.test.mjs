@@ -5,6 +5,7 @@ import { look, realSize } from "../shared/cut.js";
 import { flyer } from "../shared/bodies/flyer.js";
 import { flyerFigure, flyerScore, SORTS, LATE } from "./bodies/flyer-figures.mjs";
 import { castFigure } from "./cast-figures.mjs";
+import { guessKind } from "../shared/bodies.js";
 import { slimeFigure } from "./bodies/slime-figures.mjs";
 import { checkKind, cutOf, differ, solid } from "./bodies-check.mjs";
 
@@ -38,6 +39,8 @@ for (const [title, first, n, want, mean, few] of [[`${new Set([...SORTS, ...LATE
   const dir = new URL("./bodies/", import.meta.url);
   for (const id of fs.readdirSync(dir).map(f => /^(\w+)-figures\.mjs$/.exec(f)?.[1]).filter(id => id && id !== "flyer" && id !== "slime").sort()) {
     const l = all(200, 20001, (await import(new URL(`${id}-figures.mjs`, dir).href))[`${id}Figure`]);
+    // (a wyvern with its wings up has the outline of a big bird. The dragon is asked before the flyer, so what counts there is whose picture it is in the end)
+    if (id === "dragon") { const draw = (await import(new URL("dragon-figures.mjs", dir).href)).dragonFigure; let got = 0; for (let s = 20001; s <= 20200; s++) if (guessKind(draw(s).f).id === "flyer") got++; check(got <= 6, `${l.length} 个 ${id}：自己看有 ${over(l, 0.6)} 个像会飞的，先问过龙以后认成会飞的 ${got} 个`); continue; }
     check(over(l, 0.6) <= 2 && over(l, 0.35) <= 8, `${l.length} 个 ${id}：认成会飞的 ${over(l, 0.6)} 个，有点像 ${over(l, 0.35)} 个`);
   }
 }

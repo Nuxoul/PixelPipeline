@@ -28,11 +28,13 @@
  *   held        a staff, sword, shield … drawn in a hand is one part hanging on that hand.
  *   a robe      / gown / coat down to the shoes is one part (`skirt`) hanging from the waist, there are no thighs (hip_* = null), the
  *               lower legs are just the shoes (knee_* = the ankle, under the hem).
+ *   trousers    the net takes loose ones for a skirt. Whether they are is decided from the drawing (trousers): a line or a gap between the legs that goes up
+ *               to the crotch, the same cloth on both sides of it, no hem. Then the hips are body down to the crotch, and the thighs turn right there.
  *   long hair   that falls over the shoulders swings like a cape and is that part, when there is no real cape (letHairDown).
  */
 import { PART_SPEC, FRONT_OF } from "./parts.js";
 import { lookAt, wake, SEER_JOINTS } from "./seer.js";
-import { clamp, pt, look, spanOf, beside, around, axisOf, segDist, settle, islands, outlines, tidy, realSize, times, shrunk, blownUp, cleanedLabels, pieceAt as pieceIn, inHull, hullOf, fillColors, darker, limbRadius, boxOf, pictureOf, turnedCopy, assemble, restMatch } from "./cut.js";
+import { clamp, pt, look, spanOf, beside, around, axisOf, segDist, settle, islands, outlines, tidy, realSize, times, shrunk, blownUp, cleanedLabels, pieceAt as pieceIn, inHull, hullOf, fillColors, darker, limbRadius, boxOf, pictureOf, keepJoined, turnedCopy, assemble, restMatch } from "./cut.js";
 export { look };
 
 // ─── parts ─────────────────────────────────────────────────────────────────────
@@ -60,7 +62,7 @@ export const SLICE_PARTS = Object.freeze([
   { id: "held", name: "手里的东西", color: COLORS.held, parent: "arm_back_lower", z: HELD_Z.back }
 ].map(Object.freeze));
 /** goes up when the automatic cut gets better: a saved cut knows which one made it (rig.json slice.v) */
-export const CUT_VERSION = 3;
+export const CUT_VERSION = 4;
 /**
  * Before guessJoints, guessLabels, checkCut, rigFromLabels: loads the net, once. When that fails the old rules (slice-rules.js) guess
  * instead, and cutNote() says so. Safe to call again and again.
@@ -152,16 +154,133 @@ function bendOf(P, q, px, limb, a, e, b) {
   nx /= l; ny /= l;
   const up = L[`${limb}_upper`] - 1, lo = L[`${limb}_lower`] - 1, at = i => (i % w + 0.5 - e.x) * nx + (((i / w) | 0) + 0.5 - e.y) * ny, reach = 0.3 * Math.min(u, v) + 1;
   let best = 0, bv = Infinity;
+  const big = Math.max(1, P.H / 64);   // (areas grow faster than lines)
   const s = px.map(i => ({ t: at(i), d: q[i * N + up] - q[i * N + lo], ink: 0 })), ink = [];
   for (let i = 0; i < P.n; i++) if (P.dark[i] && Math.abs(at(i)) <= reach + 1 && around(P, i, 1).some(j => P.op[j] && !P.dark[j] && q[j * N + up] + q[j * N + lo] > 0.5)) ink.push(at(i));
   for (let t = -reach; t <= reach; t += 0.5) {
     let c = 0.6 * t * t / reach;
-    for (const o of s) c += o.t < t ? Math.max(0, -o.d) : Math.max(0, o.d);
+    for (const o of s) c += (o.t < t ? Math.max(0, -o.d) : Math.max(0, o.d)) / big;
     c -= 0.5 * ink.filter(k => Math.abs(k - t) <= 0.75).length;
     if (c < bv) { bv = c; best = t; }
   }
   return { x: e.x + best * nx, y: e.y + best * ny, nx, ny };
 }
+
+/** the same cloth, lit or in the shade? (two colours) */
+function sameCloth(P, i, j) {
+  const c = P.rgba, a = i * 4, b = j * 4, r = c[a], g = c[a + 1], u = c[a + 2], R = c[b], G = c[b + 1], U = c[b + 2], m = Math.max(r, g, u, 1), M = Math.max(R, G, U, 1);
+  if (Math.abs(r - R) + Math.abs(g - G) + Math.abs(u - U) < 36) return true;
+  return Math.abs(r / m - R / M) + Math.abs(g / m - G / M) + Math.abs(u / m - U / M) < 0.22 && m < 1.9 * M && M < 1.9 * m;
+}
+
+/**
+ * The gap or the line between the two legs, from the feet up to the crotch: in every row a piece of outline or of nothing with cloth or leg on
+ * both sides. It starts between the near leg and the far one (or where one can see through) and goes up as steeply as a line between legs does, so it stops
+ * under the hem of a skirt. → { y: the highest row, x: where it is there, n: how many rows, at: row → x, air: the rows where one can see through } or null
+ */
+function crotchOf(P, of, top) {
+  const { w, op, dark } = P, cloth = i => op[i] && !(dark[i] && P.hasLines) && (of[i] === 1 || of[i] === 3 || of[i] >= 7), free = i => !op[i] || (dark[i] && P.hasLines);
+  let on = [], best = null;
+  for (let y = P.y1; y >= top; y--) {
+    const now = [];
+    for (let x = P.x0 + 1; x < P.x1; x++) {
+      if (!free(y * w + x) || !cloth(y * w + x - 1)) continue;
+      const a = x;
+      while (x < P.x1 && free(y * w + x)) x++;
+      const b = x - 1, l = of[y * w + a - 1], r = of[y * w + x];
+      if (!cloth(y * w + x)) continue;
+      const from = on.filter(o => o.a - 2 <= b && o.b + 2 >= a).sort((p, q) => q.n - p.n)[0];
+      let see = 0;
+      for (let k = a; k <= b; k++) if (!op[y * w + k]) see++;
+      if (from) now.push({ y, a: Math.max(a, from.a - 2), b: Math.min(b, from.b + 2), n: from.n + 1, air: see > 0, from });
+      else if ((l >= 7 && r >= 7 && l !== r) || (see && l !== 1 && r !== 1)) now.push({ y, a, b, n: 1, air: see > 0, from: null });
+    }
+    on = now;
+    for (const o of on) if (!best || o.n > best.n) best = o;
+  }
+  if (!best || best.n < 0.03 * P.H) return null;
+  const at = new Map();
+  const air = new Set();
+  for (let o = best; o; o = o.from) { at.set(o.y, (o.a + o.b + 1) / 2); if (o.air) air.add(o.y); }
+  return { y: best.y, x: (best.a + best.b + 1) / 2, n: best.n, at, air };
+}
+
+/**
+ * The pieces of cloth below the waist with skirt in them, and what the drawing says about each: is there a crotch, how far does the piece go on below it
+ * (D), is the same cloth on both sides of the line (both), can one see through there (air), is another leg beside it (beyond: a tabard), does it go on into the
+ * legs without a border (legs), how sure is the net (sure).
+ */
+function trouserFacts(P, q, of, J) {
+  const { n, w, H } = P, like = (i, g) => { let s = 0; for (const c of GROUPS[g]) s += q[i * N + c]; return s; }, waist = J.waist.y, coloured = i => of[i] >= 0 && P.op[i] && !(P.dark[i] && P.hasLines);
+  const mine = i => coloured(i) && (of[i] === 1 || of[i] === 3 || of[i] >= 7) && ((i / w) | 0) + 0.5 > waist, done = new Uint8Array(n), out = [], C = crotchOf(P, of, Math.floor(waist));
+  for (let s = 0; s < n; s++) {
+    if (done[s] || of[s] !== 3 || !mine(s)) continue;
+    const px = [s];
+    done[s] = 1;
+    for (let a = 0; a < px.length; a++) for (const j of beside(P, px[a])) if (!done[j] && mine(j) && sameCloth(P, px[a], j)) { done[j] = 1; px.push(j); }
+    const S = px.filter(i => of[i] === 3);
+    if (px.length < 0.004 * H * H) continue;
+    const b = spanOf(P, px), inK = new Set(px), sure = S.reduce((t, i) => t + like(i, 3), 0) / S.length, legs = px.filter(i => of[i] >= 7).length / px.length;
+    let D = 0, both = 0, beyond = 0, rows = 0, air = 0;
+    if (C) {
+      D = (b.y1 + 1 - C.y) / Math.max(1, b.y1 + 1 - waist);
+      for (let y = C.y; y <= b.y1; y++) {
+        const c = C.at.get(y);
+        if (c === undefined) continue;
+        rows++;
+        const k = [0, 0], same = [0, 0], other = [0, 0];
+        for (let x = P.x0; x <= P.x1; x++) { const i = y * w + x, t = x + 0.5 < c ? 0 : 1; if (!coloured(i)) continue; if (inK.has(i)) k[t]++; else if (of[i] === 3 || of[i] >= 7 || of[i] === 1) { if (sameCloth(P, i, px[px.length >> 1])) same[t]++; else other[t]++; } }
+        if (k[0] + same[0] > 1 && k[1] + same[1] > 1) { both++; if (C.air.has(y)) air++; }
+        const t = k[0] > k[1] ? 0 : 1; if (other[t] > 0.25 * k[t]) beyond++;
+      }
+    }
+    out.push({ px, S, H, sure, legs, D, both: rows ? both / rows : 0, beyond: rows ? beyond / rows : 0, air: rows ? air / rows : 0, rows, low: (b.y1 - waist) / (P.y1 + 1 - waist), b, C });
+  }
+  return out;
+}
+
+/**
+ * What the net took for a skirt and is trousers (changes of and q): above the crotch the hips go to the body, below it each leg gets its side of
+ * the line between them. J: the joints as the net sees them → { line: the row where the hips end, C: the crotch }, or null when there is nothing to do
+ */
+function trousers(P, q, of, J) {
+  if (!of.includes(3)) return null;
+  const { w, H } = P, like = (i, g) => { let s = 0; for (const c of GROUPS[g]) s += q[i * N + c]; return s; }, all = trouserFacts(P, q, of, J), K = all.filter(k => trouserOdds(k) > (k.C && k.D > 0.2 && k.both > 0.3 ? 0.6 : 0.85));
+  if (!K.length) return null;
+  const C = K[0].C, set = new Set(K.flatMap(k => k.px)), real = new Set(all.filter(k => !K.includes(k)).flatMap(k => k.S));
+  // bits of it in another shade, too small to judge: they go with what they touch
+  for (const a of islands(P, of.map((g, i) => (g === 3 && !set.has(i) && !real.has(i) ? 1 : -1)))) {
+    let t = 0, s = 0;
+    for (const i of a.px) for (const j of around(P, i, 2)) if (set.has(j)) t++; else if (real.has(j)) s++;
+    if (t > s) for (const i of a.px) set.add(i);
+  }
+  const hip = (J.hip_front.y + J.hip_back.y) / 2, ground = P.y1 + 1, most = hip + 0.12 * (ground - hip), line = Math.round(C ? Math.min(C.y, most) : hip + 0.04 * (ground - hip));
+  const low = C && Math.max(...C.at.keys()), side = i => (i % w + 0.5 < (C.at.get(clamp((i / w) | 0, C.y, low)) ?? C.x) ? 0 : 1);
+  let left = 0;   // is the near leg on the left of the line? (nearly always)
+  if (C) for (let i = 0; i < P.n; i++) if (of[i] >= 7 && ((i / w) | 0) >= C.y) left += (like(i, 7) - like(i, 8)) * (side(i) ? -1 : 1);
+  for (const i of set) {
+    const y = (i / w) | 0;
+    if (y < line) { of[i] = 1; continue; }
+    if (of[i] >= 7 && like(i, of[i]) > 0.8) continue;
+    of[i] = C ? ((side(i) === 0) === (left >= 0) ? 7 : 8) : like(i, 7) >= like(i, 8) ? 7 : 8;
+  }
+  // from now on nobody calls it a skirt (checkCut, a joint moved by hand)
+  const other = i => { let b = of[i] === 3 ? -1 : of[i]; if (b < 0) for (const j of around(P, i, 1)) if (set.has(j) && (b < 0 || like(i, of[j]) > like(i, b))) b = of[j]; return b; }, k = L.skirt - 1;
+  for (let i = 0; i < P.n; i++) if (set.has(i) || (P.op[i] && of[i] < 0 && around(P, i, 1).some(j => set.has(j)) && !around(P, i, 1).some(j => of[j] === 3))) {
+    const g = other(i), s = q[i * N + k];
+    if (g < 0) continue;
+    const t = like(i, g), c = GROUPS[g];
+    for (const o of c) q[i * N + o] += t > 0.02 ? s * q[i * N + o] / t : s / c.length;
+    q[i * N + k] = 0;
+  }
+  return { line, C };
+}
+/** how likely that piece is trousers: weights fitted on about 1200 made-up people with skirts, gowns, tabards and every kind of trousers (castFigure, `baggy`), checked on as many others */
+function trouserOdds(k) {
+  const D = clamp(k.C ? k.D : 0, 0, 1), on = D > 0.2 ? 1 : 0;
+  return 1 / (1 + Math.exp(-ODDS.reduce((s, c, j) => s + c * [1, k.sure, Math.max(0, k.sure - 0.85), k.legs, D, k.both * on, k.beyond, k.air * on, k.low, k.C ? 1 : 0, k.C ? k.C.n / k.H : 0, D * k.both * (1 - k.beyond)][j], 0)));
+}
+const ODDS = [1.3, -6.46, -6.71, 2.79, 1.13, 1.43, -1.14, 0.76, 3.87, -0.64, 0.12, 1.6];
 
 const ENDS = { arm_front: ["shoulder_front", "elbow_front", "hand_front"], arm_back: ["shoulder_back", "elbow_back", "hand_back"], leg_front: ["hip_front", "knee_front"], leg_back: ["hip_back", "knee_back"] };
 const far = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : a || b ? Infinity : 0);
@@ -176,6 +295,7 @@ export function bodyOf(frame) {
 function found(P) {
   const see = lookAt(P), q = settle(P, see.p, N), M = { P, see, q, of: grouped(P, q), ground: P.y1 + 1 };
   M.robe = false;
+  M.trousers = trousers(P, q, M.of, see.joints);
   belt(P, M.of, see.joints.waist.y);
   const J = Object.fromEntries(SEER_JOINTS.map(id => [id, { x: clamp(see.joints[id].x, 0, P.w - 1), y: clamp(see.joints[id].y, 0, P.h - 1) }]));
   M.lab = labelled(M, J, true);
@@ -199,14 +319,59 @@ function labelled(M, J, move = false) {
     if (f.c && r.c && Math.abs(f.c.y - r.c.y) < 0.09 * H) f.c.y = r.c.y = mean(f.c.y, r.c.y);
     if (Math.abs(f.a.y - r.a.y) < 0.09 * H) f.a.y = r.a.y = mean(f.a.y, r.a.y);
   }
+  const strip = M.trousers ? cuffs(P, out, cuts.slice(2)) : 0;
   for (const { px, a, e, up, lo, c } of cuts) {
     if (!c) { for (const i of px) out[i] = a ? up : e ? lo : q[i * N + up - 1] > q[i * N + lo - 1] ? up : lo; continue; }
-    for (const i of px) out[i] = (i % w + 0.5 - c.x) * c.nx + (((i / w) | 0) + 0.5 - c.y) * c.ny < 0 ? up : lo;
-    if (move) { e.x = c.x; e.y = c.y; }
+    const t = up === L.leg_front_upper || up === L.leg_back_upper ? strip : 0;
+    for (const i of px) if (!t || !out[i]) out[i] = (i % w + 0.5 - c.x) * c.nx + (((i / w) | 0) + 0.5 - c.y) * c.ny < 0 ? up : lo;
+    if (move) { e.x = c.x + t * c.nx; e.y = c.y + t; }
   }
   outlines(P, out, ZL, i => { let b = 0; for (let c = 1; c < N; c++) if (q[i * N + c] > q[i * N + b]) b = c; return b + 1; }, (i, l) => 4 * (1 - q[i * N + l - 1]), L.torso);
+  thickLines(P, out);
+  // (the hips end at the crotch, their outline too)
+  if (M.trousers) for (let round = 0; round < 4; round++) for (let i = M.trousers.line * w; i < n; i++) if (P.dark[i] && out[i] === L.torso) { const c = new Map(); for (const j of around(P, i, 1)) if (out[j] && out[j] !== L.torso) c.set(out[j], (c.get(out[j]) || 0) + 1); const to = [...c].sort((a, b) => b[1] - a[1])[0]; if (to) out[i] = to[0]; }
   tidy(P, out, Math.max(4, Math.round(0.0015 * H * H)));
   return out;
+}
+
+/**
+ * Trousers that end a little below the knee: the last strip goes with the rest of the leg, and the leg bends at the cuff (one can't see a knee in them anyway).
+ * → how far below the knee that is, for both legs (gives these pixels their part in out)
+ */
+function cuffs(P, out, legs) {
+  const { w, H } = P, all = [];
+  for (const { px, up, c } of legs) {
+    if (!c) continue;
+    const at = i => (i % w + 0.5 - c.x) * c.nx + (((i / w) | 0) + 0.5 - c.y) * c.ny, mine = new Set(px), done = new Set(), q = px.filter(i => Math.abs(at(i)) <= 1);
+    for (const i of q) done.add(i);
+    for (let a = 0; a < q.length; a++) for (const j of beside(P, q[a])) if (!done.has(j) && mine.has(j) && at(j) > 0 && sameCloth(P, q[a], j)) { done.add(j); q.push(j); }
+    const end = Math.max(0, ...q.map(at));
+    if (end > 0 && end < 0.055 * H) all.push({ q, up, end });
+  }
+  for (const { q, up } of all) for (const i of q) out[i] = up;
+  return all.length ? all.reduce((s, a) => s + a.end, 0) / all.length : 0;
+}
+
+/** how thick the outline is drawn (1, 2, 3 … pixels): what the rim of the picture says */
+function lineWidth(P) {
+  const { w, h, op, dark } = P, c = [0, 0, 0, 0, 0, 0];
+  if (P.hasLines) for (let y = 0; y < h; y++) for (const s of [1, -1]) { let x = s > 0 ? P.x0 : P.x1, k = 0; while (x >= 0 && x < w && !op[y * w + x]) x += s; while (x >= 0 && x < w && dark[y * w + x]) { k++; x += s; } if (k) c[Math.min(k, 5)]++; }
+  const all = c.reduce((a, b) => a + b, 0);
+  let sum = 0, k = 1;
+  while (k < 4 && (sum += c[k]) < 0.5 * all) k++;
+  return k;
+}
+/** a thick line between two parts is the outline of the one in front, all of it: else a black seam shows when they come apart (changes out) */
+function thickLines(P, out) {
+  const t = lineWidth(P);
+  if (t < 2) return;
+  const inside = i => !around(P, i, t).some(j => !P.op[j]);
+  for (let round = 1; round < t + 1; round++) {
+    const next = [];
+    for (let i = 0; i < P.n; i++) if (P.dark[i] && out[i] && inside(i)) { let l = out[i]; for (const j of beside(P, i)) if (P.dark[j] && out[j] && ZL[out[j]] > ZL[l] && around(P, i, t).some(k => out[k] === out[j] && !P.dark[k])) l = out[j]; if (l !== out[i]) next.push([i, l]); }
+    if (!next.length) return;
+    for (const [i, l] of next) out[i] = l;
+  }
 }
 
 /**
@@ -247,6 +412,16 @@ function jointsOf(M, J) {
     // no thighs; the ankles under the hem, over the heels. (A second shoe that can't be seen is behind the first, no shoe at all: no feet)
     const shoes = ["front", "back"].map(s => box(`leg_${s}_lower`)), ankle = b => b && pt(b.x0 + Math.min(b.x1 - b.x0 + 1, 0.12 * H) / 2, Math.min(skirt.y1, b.y1 - 1) - 0.03 * H);
     out.hip_front = out.hip_back = null; out.knee_front = ankle(shoes[0] || shoes[1]); out.knee_back = ankle(shoes[1] || shoes[0]);
+  }
+  if (M.trousers) {
+    // trousers: the thigh turns where it is cut from the hips, a bit further in than the middle of the leg: its round top covers the cut however it stands
+    const y = M.trousers.line, deep = Math.max(1, Math.round(0.025 * H)), mid = s => {
+      const l = L[`leg_${s}_upper`], x = [];
+      for (let b = y; b < y + deep; b++) { let a0 = w, a1 = -1; for (let a = 0; a < w; a++) if (lab[b * w + a] === l) { if (a < a0) a0 = a; a1 = a; } if (a1 >= 0) x.push((a0 + a1 + 1) / 2); }
+      return x.length ? x.sort((p, q) => p - q)[x.length >> 1] : null;
+    };
+    const x = { front: mid("front"), back: mid("back") }, c = x.front === null || x.back === null ? null : (x.front + x.back) / 2;
+    for (const s of ["front", "back"]) if (out[`hip_${s}`]) out[`hip_${s}`] = pt(c === null ? out[`hip_${s}`].x : (c + x[s]) / 2, y);
   }
   if (box("cape")) out.cape = pt((J.neck.x + J.shoulder_front.x) / 2, J.neck.y + 0.06 * (M.ground - J.neck.y));
   if (held) {
@@ -426,18 +601,40 @@ export function rigFromLabels(frame, labels, joints) {
   }
 
   // what a part may look like where other parts hide it
-  const shape = {};
+  const shape = {}, thick = lineWidth(P);
+  let hipLine = () => false;
   const capsule = (id, k = 1) => { const a = joint[id], b = endOf(id), r = rad[id] * k; return (x, y) => segDist(x, y, a, b) <= r; };
   for (const id of Object.keys(rad)) if (masks[id]) shape[id] = capsule(id);
+  // above the knee a shin is as wide as it is at its top (an ankle in a wide trouser leg), not as wide as with the shoe
+  for (const id of ["leg_front_lower", "leg_back_lower"]) if (masks[id] && shape[id]) {
+    const a = joint[id], b = endOf(id), v = { x: a.x + 0.35 * (b.x - a.x), y: a.y + 0.35 * (b.y - a.y) }, r = Math.max(0.025 * H, limbRadius(P, masks[id], a, v, rad[id])), f = shape[id];
+    shape[id] = (x, y) => f(x, y) && ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y) >= 0 || Math.hypot(x - a.x, y - a.y) <= r);
+  }
+  // thigh and hips of one cloth, without a line between them: the top of the thigh is round and reaches every point of the cut, so there is no hole
+  // and no corner when it swings
+  for (const id of ["leg_front_upper", "leg_back_upper"]) if (masks[id] && masks.torso && shape[id]) {
+    const a = joint[id], d = [];
+    for (let i = 0; i < n; i++) if (masks[id][i] && !P.dark[i]) for (const j of beside(P, i)) if (masks.torso[j] && !P.dark[j] && sameCloth(P, i, j)) { d.push(Math.hypot(i % w + 0.5 - a.x, ((i / w) | 0) + 0.5 - a.y)); break; }
+    if (d.length < 0.03 * H) continue;
+    const r = Math.min(d.sort((x, y) => x - y)[Math.floor(0.95 * (d.length - 1))] + 1 + 0.015 * H, 0.13 * H), f = shape[id];
+    shape[id] = (x, y) => f(x, y) || Math.hypot(x - a.x, y - a.y) <= r;
+  }
   if (masks.torso) {
     const t = boxOf(P, masks.torso), nk = joint.head || { x: joint.torso.x, y: t.y0 }, sh = joint.arm_front_upper || nk;
-    const front = t.x1 + 1, hw = Math.max(0.07 * H, front - joint.torso.x - 1), y0 = nk.y, y1 = joint.torso.y + 0.03 * H;
-    const back0 = Math.min(sh.x - 0.02 * H, nk.x - 0.04 * H), back1 = joint.torso.x - hw;
+    const front = t.x1 + 1, hw = Math.max(0.07 * H, front - joint.torso.x - 1), y0 = nk.y, y1 = joint.torso.y + 0.03 * H, low = masks.skirt || !joint.leg_front_upper ? y1 : Math.min(t.y1 + 1, joint.leg_front_upper.y);
+    // (the back of the hips is where it can be seen: beside the belt or at the top of the legs)
+    const left = (m, y, r) => { const q = []; for (let b = Math.max(0, Math.floor(y - r)); m && b < Math.min(h, y + r); b++) for (let a = 0; a < w; a++) if (m[b * w + a]) { q.push(a); break; } return q.length ? q.sort((a, b) => a - b)[q.length >> 1] : Infinity; };
+    const seen = masks.skirt ? Infinity : Math.min(left(masks.torso, joint.torso.y, 0.04 * H), joint.leg_front_upper ? left(masks.leg_front_upper, joint.leg_front_upper.y, 0.03 * H) : Infinity);
+    const back0 = Math.min(sh.x - 0.02 * H, nk.x - 0.04 * H), back1 = Math.max(joint.torso.x - hw, seen === Infinity ? -Infinity : Math.min(seen, joint.torso.x - 0.05 * H));
+    // the outline of the hips behind the hand; and the chest is not wider behind the chin than just below it
+    hipLine = (x, y) => { const a = Math.floor(y) * w; let k = 0; while (k < w && !masks.torso[a + k]) k++; return y > y1 && y <= low && x >= k - thick && x < k; };
+    const right = [...Array(h)].map((_, y) => { for (let x = w - 1; x >= 0; x--) if (masks.torso[y * w + x]) return x + 1; return 0; }), upto = y => { const m = Math.max(...right.slice(Math.floor(y), Math.ceil(y + 0.025 * H))); return m > nk.x ? Math.min(m, front) : front; };
     shape.torso = (x, y) => {
       if (Math.hypot(x - nk.x, y - nk.y) <= 0.06 * H) return true;    // the neck goes up into the head
+      if (y > y1 && y <= low) return hipLine(x, y);
       if (y < y0 || y > y1) return false;
       const k = clamp((y - y0) / Math.max(1, y1 - y0), 0, 1), round = y < y0 + 2 ? (y0 + 2 - y) * 1.2 : 0;
-      return x >= back0 + (back1 - back0) * k + round && x <= front;
+      return x >= back0 + (back1 - back0) * k + round && x <= (y < y0 + 0.05 * H ? upto(y) : front);
     };
   }
   if (masks.cape) {
@@ -465,14 +662,30 @@ export function rigFromLabels(frame, labels, joints) {
     shape.arm_back_lower = (x, y) => { const i = Math.floor(y) * w + Math.floor(x); for (let k = 1; k <= reach && Math.floor(x) + k < w; k++) if (m[i + k] && !P.dark[i + k]) return true; return false; };
   }
 
+  // the far arm: where a strip of it can be seen along most of the bone, what the body hides is that strip going on sideways (sleeve, cuff and
+  // hand stay where they are drawn); a copy of the near arm would put a second cuff and a second hand beside them
+  const across = {};
+  for (const id of ["arm_back_upper", "arm_back_lower"]) if (masks[id] && !robe) {
+    const a = joint[id], b = endOf(id), l = Math.hypot(b.x - a.x, b.y - a.y), on = new Set();
+    if (l < 2) continue;
+    for (let i = 0; i < n; i++) if (masks[id][i] && !P.dark[i] && !nearInk(P, i)) { const t = Math.round(((i % w + 0.5 - a.x) * (b.x - a.x) + (((i / w) | 0) + 0.5 - a.y) * (b.y - a.y)) / l); if (t >= 0 && t <= l) on.add(t); }
+    // (of a forearm one must see the sleeve too, and not a black one: else only the hand sticks out, and the sleeve would be skin)
+    let ink = 0, all = 0;
+    for (let i = 0; i < n; i++) if (masks[id][i] && !P.dark[i]) { all++; if (nearInk(P, i)) ink++; }
+    if (on.size >= 0.55 * l && (id === "arm_back_upper" || (ink < 0.25 * all && [...on].filter(t => t <= 0.4 * l).length >= Math.max(3, 0.2 * l)))) across[id] = [(b.y - a.y) / l, (a.x - b.x) / l];
+  }
+
   const dark = darker(P, 0.72), pics = {};
   const picture = (m, id, like = null) => {
     const z = zOf(id), add = new Uint8Array(n), f = shape[id];
     if (like) for (let i = 0; i < n; i++) add[i] = !m[i] && like[i] ? 1 : 0;
     else if (f) for (let i = 0; i < n; i++) if (lab[i] && !m[i] && zs[lab[i]] > z && f(i % w + 0.5, ((i / w) | 0) + 0.5)) add[i] = 1;
     const a = joint[id], b = endOf(id), l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const flow = id === "held" ? shape.held.along : id === "torso" || id === "head" ? [1, 0] : id === "cape" || id === "skirt" ? [0, 1] : [(b.x - a.x) / l, (b.y - a.y) / l];
-    return pictureOf(P, m, add, { flow, like, share: id === "cape" ? 0.12 : id === "torso" ? 0.05 : 0.03, shade: id === "torso" ? dark : null });
+    const flow = across[id] ? across[id] : id === "held" ? shape.held.along : id === "torso" || id === "head" ? [1, 0] : id === "cape" || id === "skirt" ? [0, 1] : [(b.x - a.x) / l, (b.y - a.y) / l];
+    if (!like && (across[id] || SEAM[id])) { keepJoined(P, m, add); like = hiddenColors(P, m, add, flow, masks[SEAM[id]], !across[id]); }
+    const pic = pictureOf(P, m, add, { flow, like, share: id === "cape" ? 0.12 : id === "torso" ? 0.05 : 0.03, shade: id === "torso" ? dark : null });
+    if (like && (across[id] || SEAM[id])) rims(P, pic, m, add, like, thick, id === "arm_back_lower" ? pics.arm_back_upper : null);
+    return pic;
   };
   /** the near limb again, darker, turned like the far one, at the far one's joint */
   const copyOf = (id, f) => {
@@ -480,6 +693,8 @@ export function rigFromLabels(frame, labels, joints) {
     return turnedCopy(P, pics[f], { from: joint[f], to: joint[id], angle: masks[id] ? Math.round(dir(id) - dir(f)) : 0, shade: dark, may: i => lab[i] && zs[lab[i]] > zOf(id) });
   };
   for (const p of SLICE_PARTS) if (masks[p.id] && !FRONT_OF[p.id]) pics[p.id] = picture(masks[p.id], p.id);
+  if (pics.torso) for (let i = 0; i < n; i++) if (pics.torso[i] && !masks.torso[i] && hipLine(i % w + 0.5, ((i / w) | 0) + 0.5)) pics.torso[i] = P.line;
+  if (pics.torso && masks.head) collar(P, pics.torso, masks, Math.max(2, Math.round(0.04 * H)));
   // a kilt down to the knee: the thigh can't be seen, but it must be there when the leg swings
   if (masks.skirt && !robe && !masks.leg_front_upper && masks.leg_front_lower && J.hip_front && J.knee_front) {
     const id = "leg_front_upper", r = (rad[id] = Math.max(rad.leg_front_lower, 0.045 * H)), a = joint[id], b = endOf(id), add = new Uint8Array(n), l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -491,7 +706,7 @@ export function rigFromLabels(frame, labels, joints) {
   for (const [id, f] of Object.entries(FRONT_OF)) {
     if (masks[id]) {
       // hardly anything of it can be seen: what is hidden looks like the near one
-      const few = pics[f] && joint[f] && count[L[id]] < 0.5 * count[L[f]];
+      const few = !across[id] && pics[f] && joint[f] && count[L[id]] < 0.5 * count[L[f]];
       pics[id] = picture(masks[id], id, few ? copyOf(id, f) : null);
     } else if (J[JOINT_OF[id]] && pics[f]) {
       const c = copyOf(id, f);   // can't be seen at all
@@ -519,6 +734,58 @@ export function rigFromLabels(frame, labels, joints) {
   const unsure = checkCut(frame, lab, J);
   for (const u of unsure) warnings.push(u.text);
   return { rig, report: { match: restMatch(P, rig), warnings, unsure } };
+}
+
+/** a colour hardly lighter than the outline: what is left of it beside a line */
+const lumOf = k => 0.3 * ((k >> 16) & 255) + 0.59 * ((k >> 8) & 255) + 0.11 * (k & 255), nearInk = (P, i) => lumOf(P.key[i]) < lumOf(P.line) + 34;
+/** the part a leg goes up under */
+const SEAM = { leg_front_upper: "torso", leg_back_upper: "torso", leg_front_lower: "leg_front_upper", leg_back_lower: "leg_back_upper" };
+/**
+ * Colours for the hidden pixels `add` of a limb: its own going on along `flow`, never the nearly black ones beside a line. Where it goes up under the next part and
+ * both are one cloth, what is drawn there: then the joint can't be seen when it bends.
+ */
+function hiddenColors(P, m, add, flow, over, few) {
+  const { w, n, key, dark } = P, src = m.slice(), seam = [];
+  let left = 0, all = 0;
+  for (let i = 0; i < n; i++) if (m[i] && !dark[i]) { all++; if (nearInk(P, i)) src[i] = 0; else left++; }
+  // (black cloth is nearly black everywhere)
+  const col = fillColors(P, left > 0.6 * all ? src : m, add, flow, few ? 0.03 : 0);
+  if (over) for (let i = 0; i < n; i++) if (m[i] && !dark[i]) for (const j of beside(P, i)) if (over[j] && !dark[j] && sameCloth(P, i, j)) { seam.push(i); break; }
+  if (seam.length >= Math.max(2, 0.02 * P.H)) {
+    const some = seam.filter((_, k) => k % Math.ceil(seam.length / 6) === 0), own = new Uint8Array(n), d = 1 + 0.02 * P.H;   // (a pocket or a seam further up would be there twice)
+    for (let i = 0; i < n; i++) if (add[i] && over[i] && !dark[i] && some.some(j => sameCloth(P, i, j)) && seam.some(j => Math.abs(i % w - j % w) <= 1 && Math.abs(((i / w) | 0) - ((j / w) | 0)) <= d)) own[i] = 1;
+    const c = fillColors(P, own, add, flow, 0.06);
+    for (let i = 0; i < n; i++) if (own[i]) col[i] = key[i]; else if (add[i] && over[i] && c[i]) col[i] = c[i];
+  }
+  return col;
+}
+
+/** the outline of the invented pixels: as thick as the drawing has it, and none where a forearm lies on its own upper arm (changes pic) */
+function rims(P, pic, m, add, col, thick, under) {
+  const { w, n } = P, on = i => m[i] || add[i];
+  let edge = [];
+  const far = new Int8Array(n).fill(-1);
+  for (let i = 0; i < n; i++) if (add[i]) {
+    const x = i % w, out = [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w < n ? i + w : -1].filter(j => j < 0 || !on(j));
+    if (!out.length) continue;
+    if (under && out.every(j => j >= 0 && under[j])) pic[i] = col[i] || pic[i]; else { far[i] = 1; edge.push(i); }
+  }
+  for (let t = 2; t <= thick; t++) {
+    const next = [];
+    for (const i of edge) for (const j of beside(P, i)) if (add[j] && far[j] < 0 && !(under && under[j] && pic[j] === col[j] && !P.op[j])) { far[j] = t; pic[j] = P.line; next.push(j); }
+    edge = next;
+  }
+}
+
+/** the collar goes on behind the lower edge of the head, as wide as the two touch: it doesn't open when the head comes up a little (changes pic) */
+function collar(P, pic, masks, up) {
+  const { w, n, key, dark } = P;
+  for (let i = w; i < n; i++) {
+    if (!masks.torso[i] || !masks.head[i - w]) continue;
+    let c = P.line;   // (its own outline goes on as outline)
+    for (let k = 0, j = i; k <= up && j < n && masks.torso[j]; k++, j += w) if (!dark[j]) { c = key[j]; break; }
+    for (let k = 1, j = i - w; k <= up && j >= 0 && masks.head[j]; k++, j -= w) pic[j] = c;
+  }
 }
 
 /**

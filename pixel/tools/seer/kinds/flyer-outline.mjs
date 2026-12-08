@@ -7,7 +7,7 @@ import { look, realSize } from "../../../shared/cut.js";
 import { outlineOf, likeness } from "../../../shared/bodies/flyer.js";
 import { castFigure } from "../../../test/cast-figures.mjs";
 
-const THREADS = 2, NETS = [32, 24], EPOCHS = 24, BATCH = 64, NUMBER = { human: 118000, flyer: 44000, spider: 12000, beast: 8000, snake: 6000, slime: 3000 }, COUNTS = { flyer: 3, human: 30, snake: 3 };   // what it counts to miss a flyer, to take a person or a snake for one (1: another kind)
+const THREADS = 2, NETS = [32, 24], EPOCHS = 24, BATCH = 64, NUMBER = { human: 118000, flyer: 44000, spider: 22000, beast: 8000, snake: 6000, slime: 3000 }, COUNTS = { flyer: 3, human: 30, snake: 3 };   // what it counts to miss a flyer, to take a person or a snake for one (1: another kind)
 /** what a made-up person has to have: one of four as they come, the others with things piled on them that make them as wide and as ragged as a flyer, some very small */
 function wanted(seed) {
   let q = Math.imul(seed, 2654435761) >>> 0;

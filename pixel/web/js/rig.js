@@ -569,7 +569,7 @@ function loadAnim(a, rig) {
   const saved = rig.anims?.[a.id], template = saved ? saved.template || null : a.template || null, opts = { weapon: weaponNow() || undefined };
   const t = template ? animFor(rigNow(), template, opts) : null, frames = saved?.frames?.length ? saved.frames : null;
   const cut = Boolean(rig.slice), v = saved?.v || 1, behind = Boolean(t && frames && cut && v < K().templateVersion);
-  const before = behind ? oldAnimFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, opts) : null;
+  const before = behind ? oldAnimFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, { ...opts, v }) : null;
   const untouched = !frames || S.keep?.untouched?.includes(a.id) || (t && (saved.own === false || samePoses(frames, t.frames) || (before && saved.own === undefined && samePoses(frames, before.frames))));
   if (behind && !samePoses(frames, t.frames)) S.news[untouched ? "fresh" : "mine"].push(a.id);
   // the speed goes with the motion, unless he set his own
@@ -2033,6 +2033,9 @@ function drawThumb(c, pose, b, scale) {
   const W = (b.x1 - b.x0) * scale, H = (b.y1 - b.y0) * scale;
   if (c.width !== W) c.width = W;
   if (c.height !== H) c.height = H;
+  // a tall or wide figure (over 84 px) is shown smaller, all of it: the head counts too
+  const fit = Math.min(1, 84 / H, 190 / W), css = fit < 1 ? [`${Math.round(W * fit)}px`, `${Math.round(H * fit)}px`, "auto"] : ["", "", ""];
+  if (c.style.width !== css[0] || c.style.height !== css[1]) [c.style.width, c.style.height, c.style.imageRendering] = css;
   const g = c.getContext("2d"), pic = picture(pose, { weapon: showWeapon() }), by = restNow().by + 1;
   g.imageSmoothingEnabled = false;
   g.clearRect(0, 0, W, H);

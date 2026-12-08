@@ -11,11 +11,13 @@
 import { look, realSize } from "./cut.js";
 import { human } from "./bodies/human.js";
 import { slime } from "./bodies/slime.js";
+import { dragon } from "./bodies/dragon.js";
 import { beast } from "./bodies/beast.js";
 import { flyer } from "./bodies/flyer.js";
 import { snake } from "./bodies/snake.js";
+import { spider } from "./bodies/spider.js";
 
-export const KINDS = Object.freeze([human, beast, flyer, slime, snake]);
+export const KINDS = Object.freeze([human, dragon, beast, flyer, slime, snake, spider]);
 
 const BY_ID = new Map(KINDS.map(k => [k.id, k]));
 export const isKind = id => BY_ID.has(id);

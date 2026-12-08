@@ -48,8 +48,11 @@ export function isEffectKey(key) {
   return m[1] === "tpl" ? /^[A-Za-z0-9_-]+$/.test(m[2]) : m[2].endsWith(".vfx.json") && m[2].split("/").every(p => p && !p.startsWith(".") && !/[\\:*?"<>|\u0000-\u001f]/.test(p));
 }
 
-/** of these parts the one an effect comes out of when there is no hand */
-const mouthIn = ids => { const p = ["mouth", "head"].find(x => ids.includes(x)); return p ? `part:${p}` : "body"; };
+/**
+ * Of these parts the one an effect comes out of when there is no hand. The middle of a dragon's head is between its horns, its mouth is at the jaw; a dragon is what has a jaw and wings (or a neck of two pieces).
+ * (The thin jaw of a snake hangs behind its nose: there the head is better.)
+ */
+const mouthIn = ids => { const own = ids.includes("jaw") && ids.some(x => /^(wing_|neck_top$)/.test(x)), p = ["mouth", ...(own ? ["jaw"] : []), "head"].find(x => ids.includes(x)); return p ? `part:${p}` : "body"; };
 
 /**
  * count: frames of the action (not known = not given), parts: ids of the parts there are, hands: does this body have hands.

@@ -658,7 +658,7 @@ function placements(rig, pose = {}) {
     const P = { x: roundPx(Wx - fx) + fx, y: roundPx(Wy - fy) + fy };
     const form = size && size[p.id] ? sized(p, size[p.id]) : null;
     const pic = form || (pose && pose.bend && pose.bend[p.id] ? bent(p, pose.bend[p.id]) : null);
-    const spr = pic ? rotateSprite(pic.rgba, pic.w, pic.h, angle, pic.pivot) : (p.id === "held" ? turnThing : rotateSprite)(p.rgba, p.w, p.h, angle, pv);
+    const spr = LATE[rig?.body]?.has(p.id) ? NOTHING : pic ? rotateSprite(pic.rgba, pic.w, pic.h, angle, pic.pivot) : (p.id === "held" ? turnThing : rotateSprite)(p.rgba, p.w, p.h, angle, pv);
     const tl = placeSprite(spr, P);
     map.set(p.id, { part: p, id: p.id, z: zOf(p), angle, P, spr, x: tl.x, y: tl.y, ...(form ? { form } : {}) });
   }
@@ -970,11 +970,11 @@ function soleOf(p, angle) {
  * Put a foot on a place; the leg follows. side: "front" | "back"; dx: whole pixels from where the foot stands at rest;
  * up: pixels above the feet line; shin: turn of the lower leg (0 = the foot is flat). A standing foot never slides: turned
  * back (+) it rests on the toe, turned forward (−) on the heel, at the place where toe / heel are when it is flat.
- * What thigh and shin are too long or too short for, the thigh is moved at the hip: the belt and the skirt cover it.
+ * hip: the thigh comes from that many pixels in front of its joint (the hips turn with a step). What thigh and shin are too long or too short for, the thigh is moved at the hip: the belt and the skirt cover it.
  */
 const putFoot = (rig, pose, side, at) => putLeg(rig, pose, { upper: `leg_${side}_upper`, lower: `leg_${side}_lower` }, at);
 /** … the same for any leg of two parts hanging on `body` */
-function putLeg(rig, pose, { upper: u, lower: l, body: trunk = "torso" }, { dx = 0, up = 0, shin = 0 } = {}) {
+function putLeg(rig, pose, { upper: u, lower: l, body: trunk = "torso" }, { dx = 0, up = 0, shin = 0, hip = 0 } = {}) {
   const { byId, has } = chain(rig);
   if (!has(l)) return pose;
   const whole = byId.get(l).parent === u && byId.get(u).parent === trunk, up0 = byId.get(u), lo = byId.get(l), rest = placements(rig, {}).map, by = restInfo(rig).by, K0 = rest.get(l).P;
@@ -990,7 +990,7 @@ function putLeg(rig, pose, { upper: u, lower: l, body: trunk = "torso" }, { dx =
   const body = placements(rig, pose).map.get(trunk), tpv = pivotOf(byId.get(trunk)), at = atOf(up0), lat = atOf(lo), upv = pivotOf(up0);
   const [hx, hy] = turn(at.x - tpv.x, at.y - tpv.y, body.angle), bx = lat.x - upv.x, bz = lat.y - upv.y, len = Math.hypot(bx, bz);
   const vx = kx - body.P.x - hx, vy = ky - body.P.y - hy;
-  const toward = Math.hypot(vx, vy) > 0.4 * len ? Math.atan2(vy, vx) / DEG : 60;
+  const toward = Math.hypot(vx - hip, vy) > 0.4 * len ? Math.atan2(vy, vx - hip) / DEG : 60;
   const w = Math.round(toward - Math.atan2(bz, bx) / DEG), [tx, ty] = turn(bx, bz, w);
   const back = (x, y, a) => { const [X, Y] = turn(x, y, -a); return { x: clean(X), y: clean(Y) }; };
   const r3 = p => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000 });
@@ -1043,46 +1043,97 @@ const notUnder = (rig, pose) => { const up = groundPose(rig, pose); return up.y 
 
 /** the near arm carrying a weapon: elbow bent, the fist in front of the belly, so the blade doesn't cover the face */
 const GUARD = { fu: 88, fl: 38 };
+/**
+ * … on the way and standing: the arm hangs, the blade points down behind, clear of the face and the legs. One that would
+ * touch the ground like that (spear, great sword) is held up in front as in GUARD.
+ */
+const LOW = { fu: 100, fl: 80, wp: 135 };
+function holdOf(rig, W) {
+  const h = isRobe(rig) ? null : handFor(rig, poseFromWorld(rig, { dir: { arm_front_upper: LOW.fu, arm_front_lower: LOW.fl } }));
+  return h && -h.dy - W.drop(cleanWeaponDir(LOW.wp, W.aim)) >= 0.06 * legsOf(rig).L ? LOW : { ...GUARD, wp: -45 };
+}
 const carry = (lift, by = 0) => ({ arm_front_upper: liftDir(GUARD.fu + by, lift), arm_front_lower: liftDir(GUARD.fl, lift) });
 
+/**
+ * What the legs measure: L = from the hips to the ground. Steps, lifts and knees go by it, not by the height: a big head on short
+ * legs takes small steps. at(v): v of the leg length in whole pixels, at least `least`.
+ */
+function legsOf(rig) {
+  const rest = placements(rig, {}).map, H = num(rig.height) || restInfo(rig).height || 54, hips = ["front", "back"].map(s => rest.get(`leg_${s}_upper`)).filter(Boolean).map(m => restInfo(rig).by + 1 - m.P.y);
+  const L = Math.max(0.12 * H, Math.min(0.62 * H, hips.length ? hips.reduce((a, b) => a + b, 0) / hips.length : 0.36 * H));
+  return { L, H, at: (v, least = 0) => Math.sign(v) * Math.max(least, Math.round(Math.abs(v) * L)) };
+}
+
+/**
+ * Walking, 8 frames: contact, down, passing, up, then the same on the other leg. One leg over the cycle: heel strike, flat and down,
+ * under the body, behind it, up on the toe, then it peels off, passes low beside the standing leg and reaches out.
+ * x: the foot, in d = what the ground moves per frame (a standing foot goes back by exactly d every frame); up: of the leg length.
+ */
+const STEP = [
+  { x: 2, shin: -20 }, { x: 1 }, { x: 0 }, { x: -1 }, { x: -2, shin: 18 },
+  { x: -1.3, shin: 24, up: 0.05 }, { x: 0.35, shin: 16, up: 0.14 }, { x: 1.8, shin: -12, up: 0.08 }
+];
+
 function walkCut(rig, opts) {
-  const px = pxOf(rig), H = num(rig.height) || restInfo(rig).height || 54, d = Math.max(2, Math.round(H / 15));
-  // one leg over the cycle: heel strike, down, passing, up, push-off on the toe, then the swing: lifted, passing, reaching.
-  // x: the foot, in d = what the ground moves per frame: a standing foot goes back by exactly d every frame
-  const leg = [
-    { x: 2, shin: -16 }, { x: 1 }, { x: 0 }, { x: -1 }, { x: -2, shin: 22 },
-    { x: -1.7, shin: 38, up: 3 }, { x: 0.2, shin: 24, up: 4 }, { x: 1.9, shin: -6, up: 2 }
-  ];
-  const bob = [0, 1, 0, -1];                                  // contact, down, passing, up
+  const px = pxOf(rig), { at: ofLeg, H, L } = legsOf(rig), d = ofLeg(0.19, 2), b = ofLeg(0.035, 1), lean = H >= 110 ? 2 : 0;   // (a few degrees only roughen a small picture)
+  const bob = [0, 1, 0, b > 1 ? -0.5 : -1];                   // contact, down, passing, up (higher, and the leg behind doesn't reach the ground)
   const wave = [1, 1, 0, -1, -1, -1, 0, 1];                   // near leg in front … far leg in front
   const at = (list, i) => list[((i % list.length) + list.length) % list.length];
-  const { byId, has } = chain(rig), rest = placements(rig, {}).map, W = weaponInfo(rig, opts), armed = Boolean(opts && opts.weapon), held = heldOf(rig), frames = [];
+  const { byId, has } = chain(rig), rest = placements(rig, {}).map, W = weaponInfo(rig, opts), armed = Boolean(opts && opts.weapon), hold = holdOf(rig, W), held = heldOf(rig), frames = [];
   const legs = ["front", "back"].filter(s => has(`leg_${s}_lower`)), hips = legs.map(s => (rest.get(`leg_${s}_upper`) || rest.get(`leg_${s}_lower`)).P.x);
   const mid = hips.reduce((a, b) => a + b, 0) / Math.max(1, hips.length);
   const home = Object.fromEntries(legs.map(s => [s, mid - rest.get(`leg_${s}_lower`).P.x - ankleOf(byId.get(`leg_${s}_lower`)).x]));
+  // the foot has no ankle: a shin turned back lifts the heel, the further the longer the foot is. Never more than about a fifth of the leg
+  const foot = Object.fromEntries(legs.map(s => { const q = soleOf(byId.get(`leg_${s}_lower`), 0); return [s, Math.max(1, q.toe - q.heel + 1)]; }));
+  const shinOf = (side, f, up) => (f.shin > 0 ? Math.min(f.shin, Math.max(8, Math.round(Math.asin(Math.max(0, Math.min(1, (0.21 * L - up) / foot[side]))) / DEG))) : f.shin || 0);
+  /**
+   * The leg of one frame. The thigh may hardly be moved down or sideways at the hip (its round top only just covers the cut; up under the
+   * belt nobody sees it), so the turn of the shin gives way a little until thigh and shin reach. Where the foot is and how high never changes:
+   * both legs take the same step, or he limps. (The same sums as in putLeg, only what the thigh needs.)
+   */
+  const by = restInfo(rig).by, bones = Object.fromEntries(legs.filter(s => has(`leg_${s}_upper`) && byId.get(`leg_${s}_lower`).parent === `leg_${s}_upper`).map(s => {
+    const u = byId.get(`leg_${s}_upper`), lo = byId.get(`leg_${s}_lower`), upv = pivotOf(u), lat = atOf(lo), flat = soleOf(lo, 0), K0 = rest.get(lo.id).P, bx = lat.x - upv.x, bz = lat.y - upv.y, low = Math.floor(K0.y) + flat.low;
+    return [s, { u, lo, flat, K0, ankle: ankleOf(lo), bx, bz, dir: Math.atan2(bz, bx), line: by - low > 0.05 * H ? by - low : 0 }];
+  }));
+  const offHip = (B, body, { dx, up, shin, hip }) => {
+    const s = soleOf(B.lo, shin), [ax] = turn(B.ankle.x, B.ankle.y, shin), kx = B.K0.x + dx + (up ? B.ankle.x - ax : shin > 0 ? B.flat.toe - s.toe : shin < 0 ? B.flat.heel - s.heel : 0), ky = B.K0.y + B.line + B.flat.low - s.low - up;
+    const tpv = pivotOf(byId.get("torso")), at0 = atOf(B.u), [hx, hy] = turn(at0.x - tpv.x, at0.y - tpv.y, body.angle), vx = kx - body.P.x - hx, vy = ky - body.P.y - hy, [tx, ty] = turn(B.bx, B.bz, Math.round((Math.atan2(vy, vx - hip) - B.dir) / DEG));
+    return { x: vx - tx, y: vy - ty };
+  };
+  const legAt = (side, k, body) => {
+    const f = at(STEP, k), B = bones[side], up0 = f.up ? ofLeg(f.up, 1) : 0, dx0 = Math.round(home[side]) + Math.round(f.x * d), hipX = B ? (mid - rest.get(B.u.id).P.x) / 2 + 0.09 * L * Math.cos(Math.PI * k / 4) : 0;
+    if (!B || !body) return { dx: dx0, up: up0, shin: shinOf(side, f, up0) };
+    const small = Math.max(1, Math.round(0.03 * L)), most = 0.02 * H;
+    let best = null;
+    for (const a of f.shin ? [0, -4, 4, -8, 8] : [0]) for (const h of [1, 0.5, 0]) {
+      const leg = { dx: dx0, up: up0, shin: shinOf(side, { shin: (f.shin || 0) + (f.shin < 0 ? Math.max(a, -4) : a) }, up0), hip: h * hipX }, v = offHip(B, body, leg), off = Math.hypot(v.x, Math.max(0, v.y), 0.3 * Math.min(0, v.y));
+      const cost = (4 * Math.max(0, off - most) + 0.5 * off) / small + Math.abs(a) / 8 + (1 - h) / 2;
+      if (!best || cost < best.cost - 1e-9) best = { cost, leg };
+    }
+    return best.leg;
+  };
   for (let i = 0; i < 8; i++) {
-    const s = wave[i], late = at(wave, i - 1), y = px(at(bob, i)), was = px(at(bob, i - 1));
+    const s = wave[i], late = at(wave, i - 1), y = Math.round(b * at(bob, i)), was = Math.round(b * at(bob, i - 1)), turnOf = (t, a) => a * Math.cos(Math.PI * t / 4);
     const shift = shifts({
-      // the shoulders turn against the hips, the elbows follow a frame later, the head and the cape bob a frame later
-      // (the far arm only moves, it doesn't turn: a hand half behind the body would seem to swell and shrink)
-      arm_front_upper: { x: px(-s) }, arm_front_lower: { x: px(-late) }, arm_back_upper: { x: px(s) + px(1) }, arm_back_lower: { x: px(late) },
-      head: { y: was - y }, cape: { y: was - y },
+      // the shoulders turn against the hips, the elbows follow a frame later, the cape bobs a frame later. The head follows the
+      // body a little late too, but never further off it than a pixel: the collar would open
+      arm_front_upper: { x: px(-s) }, arm_back_upper: { x: px(s) },
+      head: { y: Math.max(-1, Math.min(1, was - y)) }, cape: { y: was - y },
       // the thigh that comes forward pushes the skirt, then it falls back (moved, not turned: a turn breaks its pattern)
       skirt: { x: px([1, 1, 0, -1][i % 4]), y: was - y }
     });
-    frames.push(holdWeapon(rig, W, -45, (lift, wp) => {
+    const body = placements(rig, poseFromWorld(rig, { y, world: { torso: lean, head: 0 } })).map.get("torso"), step = [["back", i + 4], ["front", i]].filter(([side]) => legs.includes(side)).map(([side, k]) => [side, legAt(side, k % 8, body)]);
+    frames.push(holdWeapon(rig, W, armed ? hold.wp : -45, (lift, wp) => {
       let pose = poseFromWorld(rig, {
         y, shift,
         world: {
-          ...(armed ? {} : { arm_front_upper: 20 * Math.cos(Math.PI * i / 4) - lift, arm_front_lower: 20 * Math.cos(Math.PI * (i - 1) / 4) - 14 - lift }),
+          ...(armed ? {} : { arm_front_upper: turnOf(i, 18) - lift, arm_front_lower: turnOf(i - 1, 18) - 12 - lift }),
+          arm_back_upper: -turnOf(i, 12), arm_back_lower: -turnOf(i - 1, 12) - 6, torso: lean, head: 0,
           cape: [9, 7, 4, 6][i % 4]
         },
-        dir: armed ? carry(lift, 10 * s) : {}, weapon: wp
+        dir: !armed ? {} : hold === LOW ? { arm_front_upper: liftDir(hold.fu + turnOf(i, 10), lift), arm_front_lower: liftDir(hold.fl + turnOf(i - 1, 10), lift) } : carry(lift, 10 * s), weapon: wp
       });
-      for (const [k, side] of [["front", i], ["back", i + 4]].map(([a, b]) => [b, a])) if (legs.includes(side)) {
-        const f = at(leg, k);
-        pose = putFoot(rig, pose, side, { dx: Math.round(home[side]) + Math.round(f.x * d), up: px(f.up || 0), shin: f.shin || 0 });
-      }
+      for (const [side, leg] of step) pose = putFoot(rig, pose, side, leg);
       return held ? carryHeld(rig, pose, held, held.stands && !(armed && held.side === "front") ? STICK[i] : null, d) : pose;
     }));
   }
@@ -1090,26 +1141,72 @@ function walkCut(rig, opts) {
 }
 
 function idleCut(rig, opts) {
-  const px = pxOf(rig), W = weaponInfo(rig, opts), armed = Boolean(opts && opts.weapon), held = heldOf(rig), { has } = chain(rig);
+  const W = weaponInfo(rig, opts), armed = Boolean(opts && opts.weapon), hold = holdOf(rig, W), held = heldOf(rig), { has } = chain(rig);
   // breathing in: the chest rises, then the shoulders, then the head, last the hand with the weapon; out in the same order
-  const chest = [0, 1, 1, 1, 0, 0, 0, 0], arms = [0, 1, 1, 1, 1, 0, 0, 0], head = [0, 0, 1, 1, 1, 1, 0, 0], hand = [0, 0, 0, 1, 1, 1, 0, 0], cape = [0, 0, 0, 3, 3, 3, 3, 0];
-  const frames = chest.map((c, i) => holdWeapon(rig, W, -45, (lift, wp) => {
-    const up = -px(c), legs = { y: -up }, of = (v, par) => -px(v) - par;
+  // (a big picture rises by two pixels, one at a time: the head is never more than a pixel off the collar)
+  const A = Math.max(1, Math.round((num(rig.height) || restInfo(rig).height || 54) / 100)), big = A > 1, cape = [0, 0, 0, 3, 3, 3, 3, 0];
+  const chest = big ? [0, 1, 2, 2, 1, 0, 0, 0] : [0, 1, 1, 1, 0, 0, 0, 0], arms = big ? [0, 1, 2, 2, 2, 1, 0, 0] : [0, 1, 1, 1, 1, 0, 0, 0];
+  const head = big ? [0, 0, 1, 2, 2, 1, 0, 0] : [0, 0, 1, 1, 1, 1, 0, 0], hand = big ? [0, 0, 0, 1, 2, 2, 1, 0] : [0, 0, 0, 1, 1, 1, 0, 0], by = v => Math.round(big ? v * Math.min(A, 3) / 2 : v);
+  const frames = chest.map((c, i) => holdWeapon(rig, W, armed ? hold.wp : -45, (lift, wp) => {
+    const up = -by(c), legs = { y: -up }, of = (v, par) => -by(v) - par;
     const pose = poseFromWorld(rig, {
       y: up,
       shift: shifts({
         leg_front_upper: legs, leg_back_upper: legs, skirt: legs,
         ...(has("leg_front_upper") ? {} : { leg_front_lower: legs }), ...(has("leg_back_upper") ? {} : { leg_back_lower: legs }), cape: { y: of(arms[i], up) }, head: { y: of(head[i], up) },
         arm_front_upper: { y: of(arms[i], up) }, arm_back_upper: { y: of(arms[i], up) },
-        arm_front_lower: { y: px(arms[i]) - px(hand[i]) }, arm_back_lower: { y: px(arms[i]) - px(hand[i]) }
+        arm_front_lower: { y: by(arms[i]) - by(hand[i]) }, arm_back_lower: { y: by(arms[i]) - by(hand[i]) }
       }),
       world: { cape: cape[i], ...(lift ? { arm_front_upper: -lift, arm_front_lower: -lift } : {}) },
-      dir: armed ? carry(lift) : {}, weapon: wp
+      dir: armed ? { arm_front_upper: liftDir(hold.fu, lift), arm_front_lower: liftDir(hold.fl, lift) } : {}, weapon: wp
     });
     // (leaning on a staff: hand and staff stay where they are)
     return held ? carryHeld(rig, pose, held, held.stands && !(armed && held.side === "front") ? { x: 0 } : null) : pose;
   }));
   return { id: "idle", fps: 5, loop: true, frames };
+}
+
+/** how far the near shoulder is from the far one, pixels: what it can come forward when the body turns into a blow */
+const wideOf = rig => { const m = placements(rig, {}).map, f = m.get("arm_front_upper"), b = m.get("arm_back_upper"), H = num(rig.height) || 54; return Math.max(0.12 * H, Math.min(0.24 * H, f && b ? b.P.x - f.P.x : 0.18 * H)); };
+
+/**
+ * Attack with bare hands: a straight punch with the near hand. The far foot steps out, the fist is drawn back beside the chest with
+ * the shoulder, then the body turns in and the arm shoots out level, in front of everything, and stays there for three frames (7–9
+ * are the hit, as in swingCut), the far hand in front of the chest; back to standing as drawn.
+ * x, y, far, near: of the leg length; turn: how far the near shoulder comes round (of the width of the shoulders); fu / fl, bu / bl:
+ * where the near and the far arm point.
+ */
+function punchCut(rig) {
+  const K = [
+    {},
+    { x: -0.03, y: 0.03, turn: -0.1, fu: 118, fl: 50, bu: 78, bl: 30 },
+    { x: -0.1, y: 0.06, lean: -4, turn: -0.2, fu: 146, fl: 14, bu: 62, bl: -14, far: { x: 0.1, up: 0.06, shin: -6 } },
+    { x: -0.12, y: 0.07, lean: -6, turn: -0.25, fu: 154, fl: 8, bu: 58, bl: -20, far: { x: 0.35, up: 0.1, shin: -10 } },
+    { x: 0.04, y: 0.04, lean: 0, turn: 0, fu: 112, fl: 4, bu: 64, bl: -20, far: { x: 0.85, up: 0.05, shin: -10 }, near: { shin: 6 } },
+    { x: 0.2, y: 0.08, lean: 6, turn: 0.5, fu: 30, fl: 4, bu: 96, bl: -24, far: { x: 1 }, near: { shin: 16 } },
+    { x: 0.28, y: 0.1, lean: 10, turn: 0.8, fu: 6, fl: 6, bu: 112, bl: -20, far: { x: 1 }, near: { shin: 24 } },
+    { x: 0.28, y: 0.1, lean: 10, turn: 0.8, fu: 6, fl: 6, bu: 112, bl: -20, far: { x: 1 }, near: { shin: 24 } },
+    { x: 0.25, y: 0.09, lean: 8, turn: 0.65, fu: 14, fl: 2, bu: 110, bl: -16, far: { x: 1 }, near: { shin: 20 } },
+    { x: 0.12, y: 0.05, lean: 3, turn: 0.1, fu: 124, fl: 30, bu: 98, bl: 30, far: { x: 0.5, up: 0.05, shin: -4 }, near: { shin: 8 } },
+    { x: 0.02, y: 0.02, turn: 0, fu: 108, fl: 82, bu: 84, bl: 76, far: { x: 0.05 } }
+  ];
+  const { at } = legsOf(rig), rest = placements(rig, {}).map, cloth = rest.get("skirt"), kf = rest.get("leg_back_lower"), kn = rest.get("leg_front_lower"), wide = wideOf(rig);
+  // a skirt down to the ground: small steps, the body stays up, the hem comes after (also when there are legs under it)
+  const robe = isRobe(rig) || Boolean(cloth && cloth.spr.w && cloth.y + cloth.spr.h - 1 >= restInfo(rig).by - 0.08 * (num(rig.height) || 54));
+  // the stance: the feet most of a leg length apart, however they were drawn; at least a small step
+  const step = Math.max(at(0.2), at(robe ? 0.4 : 0.95) - (kf && kn ? Math.max(0, Math.round(kf.P.x - kn.P.x)) : 0));
+  const foot = f => ({ dx: Math.round((f?.x || 0) * step), up: f?.up ? at(f.up, 1) : 0, shin: robe ? 0 : f?.shin || 0 });
+  const frames = K.map((k, i) => {
+    const was = K[Math.max(0, i - 1)], bx = at(k.x || 0), dir = k.fu === undefined ? {} : { arm_front_upper: k.fu, arm_front_lower: k.fl, arm_back_upper: k.bu, arm_back_lower: k.bl };
+    let pose = poseFromWorld(rig, {
+      x: bx, y: robe ? 0 : at(k.y || 0), shift: shifts({ arm_front_upper: { x: Math.round((k.turn || 0) * wide) } }), bend: robe && bx ? { skirt: { x: -Math.round(0.6 * bx) } } : null,
+      world: { torso: robe ? (k.lean || 0) / 2 : k.lean || 0, head: 0, skirt: 0, cape: Math.max(-6, Math.min(16, 40 * ((k.x || 0) - (was.x || 0)))) }, dir
+    });
+    pose = putFoot(rig, putFoot(rig, pose, "back", foot(k.far)), "front", foot(k.near));
+    pose = offGround(rig, pose, robe ? ["cape"] : undefined);
+    return notUnder(rig, robe ? robeUp(rig, pose) : pose);
+  });
+  return { id: "swing", fps: 14, loop: false, frames };
 }
 
 /** swingCut / swingHeld: which arm does what. arm: the one that strikes; a sword drawn in the far hand is swung by the far arm */
@@ -1118,23 +1215,33 @@ function swingCut(rig, opts) {
   const guard = { x: 0, y: 0, lean: 0, ...GUARD, wp: -45, bu: 85, bl: 80 };
   const K = [
     { ...guard },
-    { x: -1, y: 0, lean: 0, fu: 108, fl: -78, wp: -90, bu: 82, bl: 72 },
+    { x: -1, y: 0, lean: 0, fu: 132, fl: -100, wp: -90, bu: 82, bl: 72 },
     { x: -3, y: 1, lean: -8, fu: 190, fl: -110, wp: -135, behind: true, bu: 65, bl: 45, far: { dx: -1, up: 1, shin: -6 } },
     { x: -4, y: 1, lean: -10, fu: 205, fl: -120, wp: -135, behind: true, bu: 60, bl: 40, far: { dx: 0, up: 3, shin: -10 } },
-    { x: 2, y: 0, lean: 2, fu: -80, fl: -60, wp: -90, bu: 90, bl: 70, far: { dx: 6, up: 4, shin: -12 }, near: { shin: 8 } },
-    { x: 6, y: 2, lean: 8, fu: -20, fl: 0, wp: 0, bu: 110, bl: 100, far: { dx: 10, shin: -12 }, near: { shin: 18 } },
-    { x: 8, y: 4, lean: 14, fu: 25, fl: 35, wp: 45, bu: 130, bl: 125, far: { dx: 10 }, near: { shin: 26 } },
-    { x: 8, y: 4, lean: 14, fu: 30, fl: 40, wp: 45, bu: 132, bl: 130, far: { dx: 10 }, near: { shin: 26 } },
-    { x: 7, y: 3, lean: 10, fu: 40, fl: 40, wp: 45, bu: 120, bl: 110, far: { dx: 10 }, near: { shin: 22 } },
+    { x: 2, y: 0, lean: 2, fu: -108, fl: -92, wp: -90, bu: 90, bl: 70, far: { dx: 6, up: 4, shin: -12 }, near: { shin: 8 } },
+    { x: 6, y: 2, lean: 8, turn: 0.5, fu: 4, fl: 4, wp: 0, bu: 110, bl: 100, far: { dx: 10, shin: -12 }, near: { shin: 18 } },
+    { x: 8, y: 4, lean: 14, turn: 0.5, fu: 25, fl: 35, wp: 45, bu: 130, bl: 125, far: { dx: 10 }, near: { shin: 26 } },
+    { x: 8, y: 4, lean: 14, turn: 0.5, fu: 30, fl: 40, wp: 45, bu: 132, bl: 130, far: { dx: 10 }, near: { shin: 26 } },
+    { x: 7, y: 3, lean: 10, turn: 0.4, fu: 40, fl: 40, wp: 45, bu: 120, bl: 110, far: { dx: 10 }, near: { shin: 22 } },
     { x: 4, y: 1, lean: 5, fu: 65, fl: 25, wp: 0, bu: 100, bl: 90, far: { dx: 6, up: 2, shin: -4 }, near: { shin: 10 } },
     { x: 1, y: 0, lean: 0, fu: 84, fl: 34, wp: -45, bu: 88, bl: 82, far: { dx: 1 } }
   ];
-  const px = pxOf(rig), W = weaponInfo(rig, opts), rest = placements(rig, {}).map, kf = rest.get("leg_back_lower"), kn = rest.get("leg_front_lower");
+  const px = pxOf(rig), W = weaponInfo(rig, opts), rest = placements(rig, {}).map, low0 = Boolean(opts?.weapon) && holdOf(rig, W) === LOW;
+  // carried low behind: it comes up from there, and goes back down past the leg
+  if (low0) {
+    Object.assign(K[0], LOW);
+    Object.assign(K[1], { fu: 140, fl: 170, wp: 180 });
+    Object.assign(K[9], { fu: 70, fl: 60, wp: 90 });
+    Object.assign(K[10], { fu: 96, fl: 76, wp: 135 });
+  }
+  const kf = rest.get("leg_back_lower"), kn = rest.get("leg_front_lower");
   // a sword drawn in the hand (no weapon from the library): the hand that has it strikes, with it
   const held = heldOf(rig), blade = held && !opts?.weapon ? held : null, robe = isRobe(rig), A = blade?.side === "back" ? ["back", "front"] : ["front", "back"];
   // a figure drawn with its feet together steps further, so the lunge has a stance too
   const wide = kf && kn ? Math.max(0, Math.round(0.3 * (num(rig.height) || 54)) - px(10) - Math.max(0, Math.round(kf.P.x - kn.P.x))) : 0;
-  const foot = f => ({ dx: px(f?.dx || 0) + Math.round(wide * Math.max(0, f?.dx || 0) / 10), up: px(f?.up || 0), shin: f?.shin || 0 });
+  // short legs don't lunge as far
+  const { L, H } = legsOf(rig), low = v => px(v * Math.min(1, L / (0.36 * H)));
+  const foot = f => ({ dx: low(f?.dx || 0) + Math.round(wide * Math.max(0, f?.dx || 0) / 10), up: low(f?.up || 0), shin: f?.shin || 0 });
   const frames = K.map((k, i) => {
     const was = K[Math.max(0, i - 1)];
     const asDrawn = blade && (i === 0 || i === K.length - 1);   // starts and ends the way it stands
@@ -1142,7 +1249,7 @@ function swingCut(rig, opts) {
     const cloth = robe ? { bend: { skirt: { x: -Math.round(px(k.x) * 0.6) } } } : {};   // the hem comes after the body
     const pose = offGround(rig, holdWeapon(rig, W, k.wp, (lift, wp) => {
       let pose = poseFromWorld(rig, {
-        x: px(k.x), y: px(robe ? k.y / 2 : k.y), ...cloth,
+        x: low(k.x), y: low(robe ? k.y / 2 : k.y), ...cloth, shift: blade?.side === "back" ? null : shifts({ arm_front_upper: { x: Math.round((k.turn || 0) * wideOf(rig)) } }),
         world: { torso: k.lean, head: 0, skirt: 0, cape: Math.max(-6, Math.min(16, 3 * (k.x - was.x))), ...(stay ? { arm_back_upper: 0, arm_back_lower: 0 } : {}) },
         dir: asDrawn ? {} : { [`arm_${A[0]}_upper`]: liftDir(k.fu, lift), [`arm_${A[0]}_lower`]: liftDir(k.fl, lift), ...(stay ? {} : { [`arm_${A[1]}_upper`]: k.bu, [`arm_${A[1]}_lower`]: k.bl }) },
         weapon: wp, weaponBehind: Boolean(k.behind)
@@ -1167,8 +1274,9 @@ function tuckCape(rig, build) {
  * A lying figure rests on the ground with its whole length, not on whatever hangs lowest (the near arm or the cape would
  * hold it up and it floats): the body goes down to the line first, then the head, the near arm, the cape and (legs) the
  * legs are each moved onto it, up or down, a few pixels at their joint. The far leg lies behind the near one, a bit higher.
+ * nod: the head is turned up by at least that much.
  */
-function lieDown(rig, pose, legs, more = p => p) {
+function lieDown(rig, pose, legs, more = p => p, nod = 0) {
   const by = restInfo(rig).by, px = pxOf(rig), has = chain(rig);
   /** how far the lowest pixel of these parts is above the line */
   const gap = (p, ids) => { const m = placements(rig, p).map, l = ids.map(id => m.get(id)).filter(v => v && v.spr.w).map(v => by - (v.y + v.spr.h - 1)); return l.length ? Math.min(...l) : null; };
@@ -1184,7 +1292,7 @@ function lieDown(rig, pose, legs, more = p => p) {
   if (g === null) return groundPose(rig, pose);
   pose = { ...pose, y: num(pose.y) + g - px(1) };
   // a wide hat behind the head: the head lies on it, turned up as little as brings its edge to the line
-  for (let t = 0, h = pose; t <= 55; t += 5) {
+  for (let t = nod, h = pose; t <= 55; t += 5) {
     h = t ? { ...pose, rot: { ...pose.rot, head: normAngle(num(pose.rot && pose.rot.head) + t) } } : pose;
     if ((gap(h, ["head"]) ?? 0) >= -px(7) - 1) { pose = h; break; }
     if (t === 55) pose = { ...pose, rot: { ...pose.rot, head: normAngle(num(pose.rot && pose.rot.head) + 45) } };
@@ -1234,23 +1342,39 @@ function deathCut(rig) {
     { x: -7, y: 2, torso: -18, head: -10, fu: -40, fl: -80, bu: -40, bl: -70, cape: -6, near: { dx: -7, shin: 12 }, far: { shin: -20 } },
     { x: -10, y: 5, torso: -30, head: -24, fu: -60, fl: -95, bu: -55, bl: -85, cape: -20, near: { dx: -7, shin: 10 }, far: { dx: 2, up: 5, shin: -30 } },
     { x: -12, y: 12, torso: -52, head: -46, fu: -90, fl: -115, bu: -80, bl: -105, cape: -40, near: { dx: 4, shin: -14 }, far: { dx: 7, up: 10, shin: -48 } },
-    { x: -12, torso: -76, head: -70, fu: -110, fl: -130, bu: -100, bl: -125, f: [-95, -50], b: [-100, -62], cape: -70 },
+    { x: -12, torso: -76, head: -70, fu: -110, fl: -130, bu: -100, bl: -125, f: [-112, -82], b: [-122, -96], cape: -70 },
     { x: -12, torso: -90, head: -90, fu: -120, fl: -135, bu: -110, bl: -130, f: [-104, -70], b: [-115, -82], cape: -90, lie: 1 },
     { x: -12, torso: -90, head: -84, fu: -90, fl: -90, bu: -94, bl: -98, f: [-90 - lf, -93], b: [-94 - lb, -96], cape: -90, lie: 2 },
     { x: -12, torso: -90, head: -90, fu: -90, fl: -90, bu: -90, bl: -90, f: [-90 - lf, -90], b: [-90 - lb, -90], cape: -90, lie: 2 }
   ];
   const foot = f => ({ dx: px(f.dx || 0), up: px(f.up || 0), shin: f.shin || 0 });
+  const build = (f, more, up = 0) => poseFromWorld(rig, {
+    x: px(f.x), y: px(f.y || 0),
+    world: {
+      torso: f.torso + up, head: f.head, cape: f.cape - (f.torso < -60 ? more : 0),
+      ...(f.f ? { leg_front_upper: f.f[0], leg_front_lower: f.f[1], leg_back_upper: f.b[0], leg_back_lower: f.b[1] } : {}),
+      arm_front_upper: f.fu, arm_front_lower: f.fl, arm_back_upper: f.bu + up, arm_back_lower: f.bl + up
+    }
+  });
+  const lying = (f, tilt, nod) => { const q = lieDown(rig, tuckCape(rig, more => build(f, more, tilt)), f.lie > 1, undefined, nod); return f.lie > 1 ? armDown(rig, q) : q; };
+  // a head much thicker than the body would have to lie far above the neck: the shoulders come up with it and the head is turned up,
+  // as little as brings it back to the collar
+  const off = (tilt, nod) => { const s = lying(K[7], tilt, nod).shift?.head; return s ? Math.hypot(s.x, s.y) : 0; };
+  let tilt = 0, nod = 0;
+  if (rest.has("head") && off(0, 0) > px(6)) {
+    let best = Infinity;
+    for (let a = 0; a <= 20; a += 4) for (let b = 0; b <= 35; b += 5) { const v = off(a, b) / px(1) + a / 8 + b / 12; if (v < best - 1e-9) { best = v; tilt = a; nod = b; } }
+  }
+  // sinking down on short legs the knee comes so near the hip that the thigh would stick out of the body: the foot goes further forward then
+  const { L, H } = legsOf(rig), reach = (pose, side, at) => {
+    const id = `leg_${side}_upper`, off = q => { const v = q.shift?.[id]; return v ? Math.hypot(v.x, v.y) : 0; };
+    let best = putFoot(rig, pose, side, at), least = off(best);
+    if (least > 0.06 * H) for (let k = 1; k <= 10; k++) for (const s of [0, -12, -24]) { const q = putFoot(rig, pose, side, { ...at, dx: at.dx + Math.round(0.1 * k * L), shin: at.shin + s }), v = off(q) + 0.004 * k * H - 0.0004 * s * H; if (v < least - 1e-9) { least = v; best = q; } }
+    return best;
+  };
   const frames = K.map(f => {
-    const build = more => poseFromWorld(rig, {
-      x: px(f.x), y: px(f.y || 0),
-      world: {
-        torso: f.torso, head: f.head, cape: f.cape - (f.torso < -60 ? more : 0),
-        ...(f.f ? { leg_front_upper: f.f[0], leg_front_lower: f.f[1], leg_back_upper: f.b[0], leg_back_lower: f.b[1] } : {}),
-        arm_front_upper: f.fu, arm_front_lower: f.fl, arm_back_upper: f.bu, arm_back_lower: f.bl
-      }
-    });
-    if (f.f || !rest.has("leg_front_lower")) return f.lie ? lieDown(rig, tuckCape(rig, build), f.lie > 1) : tuckCape(rig, build);
-    return notUnder(rig, offGround(rig, putFoot(rig, putFoot(rig, build(0), "back", foot(f.far)), "front", foot(f.near))));   // (short legs: the knee)
+    if (f.f || !rest.has("leg_front_lower")) return f.lie ? lying(f, tilt, nod) : tuckCape(rig, more => build(f, more, tilt / 2));
+    return notUnder(rig, offGround(rig, reach(reach(build(f, 0), "back", foot(f.far)), "front", foot(f.near))));   // (short legs: the knee)
   });
   return { id: "death", fps: 10, loop: false, frames };
 }
@@ -1557,7 +1681,7 @@ export function idle(rig, opts = {}) {
  * (opts.weapon, see weaponInfo).
  */
 export function swing(rig, opts = {}) {
-  if (isCut(rig)) { const h = heldOf(rig); return h && !opts?.weapon && !h.blade ? swingHeld(rig, h) : swingCut(rig, opts); }
+  if (isCut(rig)) { const h = heldOf(rig); return opts?.weapon || h?.blade ? swingCut(rig, opts) : h ? swingHeld(rig, h) : punchCut(rig); }
   const K = [
     // torso lean (+ = forward), front arm upper / lower direction, weapon direction, back arm, legs (thigh / shin,
     // world; the back shin stays near upright so the toe of a long foot doesn't lift the body)
@@ -1613,9 +1737,9 @@ export function death(rig, opts = {}) {
 export const ANIMATION_TEMPLATES = { walk, idle, swing, death };
 /**
  * Goes up when the templates of a rig cut from the standing picture move differently: actions saved from an older version
- * and never changed by hand get the new motion (rig.json: anims.<action>.v / own). Version 1 is kept in rig-old.js.
+ * and never changed by hand get the new motion (rig.json: anims.<action>.v / own). Versions 1 and 2 are kept in rig-old.js.
  */
-export const TEMPLATE_VERSION = 2;
+export const TEMPLATE_VERSION = 3;
 
 /** an animation template by id ("walk" / "idle" / "swing" / "death"), or null. opts: { weapon } */
 export function animationFor(rig, id, opts = {}) {
@@ -1634,7 +1758,7 @@ export function posePlacements(rig, pose = {}) {
 }
 
 /** for rig-old.js only */
-export const templateTools = { chain, pivotOf, boxOf, turn, wrapDeg, num, DEG, sizeOf, weaponInfo, liftDir, holdWeapon, ankleOf };
+export const templateTools = { chain, pivotOf, boxOf, turn, wrapDeg, num, DEG, sizeOf, weaponInfo, liftDir, holdWeapon, ankleOf, turnThing };
 
 /**
  * For the templates of the other kinds of body (shared/bodies/): the parts in order (chain), where a pose draws them (placements), a leg or a
@@ -2169,3 +2293,152 @@ function joinedTo(m, on) {
 const SHAPERS = { __proto__: null, snake: bandOf, spider: thinLegs };
 /** for shared/bodies/spider.js: where the far end of a leg is, and the legs drawn into a map like the one of placements() */
 export const limbTools = { endOf, draw: thinLegs };
+
+// ─── neck, tail and wings of a dragon (rig.body "dragon") ──────────────────────
+
+/**
+ * Long and wide parts that are turned one by one look like cards on pins and show the ground between them. So (only pictures and places of this one placements() call):
+ * - the neck and the tail are one bent band each, from the trunk to the head or to the end, drawn by the code of the long bodies above (its names for the segments are used for it);
+ * - the outer half of a wing (the fingers with the skin between them) opens and shuts like a fan: where it meets the arm it goes with the arm, its leading edge goes where the pose turns it,
+ *   everything between them in proportion.
+ * As it stands nothing is touched.
+ */
+const SOFT_CHAINS = [{ root: "chest", ids: ["neck_top", "neck"], as: ["front2", "front1"], end: "head" }, { root: "body", ids: ["tail", "tail_mid", "tail_tip"], as: ["back1", "back2", "tail"], end: null }];
+function softParts(rig, pose, map) {
+  const drawn = new Set();
+  if (pose && [pose.rot, pose.shift, pose.size].some(o => o && Object.keys(o).length)) {
+    const fk = forwardKinematics(rig, pose), rest = forwardKinematics(rig, {});
+    for (const c of SOFT_CHAINS) softChain(c, pose, map, fk, rest, drawn);
+    for (const s of ["front", "back"]) { const m = map.get(`wing_${s}_tip`), q = m && map.get(m.part.parent); if (q && q.id === `wing_${s}` && m.part.w * m.part.h > 1 && q.part.w * q.part.h > 1 && fanned(m, q, pose)) drawn.add(m.id); }
+  }
+  // placements() left these to us (LATE): what isn't drawn here is turned the way every other part is
+  for (const id of LATE.dragon) { const m = map.get(id); if (m && !drawn.has(id)) { const p = m.part, pic = m.form || (pose && pose.bend && pose.bend[id] ? bent(p, pose.bend[id]) : null); m.spr = pic ? rotateSprite(pic.rgba, pic.w, pic.h, m.angle, pic.pivot) : rotateSprite(p.rgba, p.w, p.h, m.angle, pivotOf(p)); Object.assign(m, placeSprite(m.spr, m.P)); } }
+}
+
+function softChain({ root, ids, as, end }, pose, map, fk, rest, drawn) {
+  // (from the trunk on, as far as there is a piece on the piece before it)
+  const line = end ? ids.slice().reverse() : ids, have = [];
+  for (const id of line) { const m = map.get(id); if (!m || m.part.parent !== (have.at(-1) || root) || m.part.w * m.part.h <= 1) break; have.push(id); }
+  const R = map.get(root), h = end && map.get(end), top = h && h.part.parent === have.at(-1) ? h : null;
+  if (!R || !have.length || (end && !top)) return;
+  const still = id => !wrapDeg(fk[id].angle) && Math.abs(fk[id].x - rest[id].x - fk[have[0]].x + rest[have[0]].x) < 1e-6 && Math.abs(fk[id].y - rest[id].y - fk[have[0]].y + rest[have[0]].y) < 1e-6;
+  if (!wrapDeg(fk[root].angle) && have.every(still) && (!top || still(end))) return;
+  const name = new Map([[root, "body"], ...have.map(id => [id, as[ids.indexOf(id)]]), ...(top ? [[end, "head"]] : [])]), run = ids.filter(id => have.includes(id)).map(id => name.get(id));
+  // (counted from where the trunk is drawn, which is on whole pixels)
+  const ox = R.P.x - fk[root].x, oy = R.P.y - fk[root].y, asMap = new Map(), at = {}, was = {};
+  for (const [id, n] of name) { const m = map.get(id); asMap.set(n, { ...m, id: n, part: { ...m.part, id: n, parent: name.get(m.part.parent) || null } }); at[n] = { x: fk[id].x + ox, y: fk[id].y + oy, angle: fk[id].angle }; was[n] = rest[id]; }
+  // (it comes out of the trunk the way it was drawn; bent far it gives way there too, or the bend would be a knot)
+  const base = wrapDeg(fk[root].angle + 0.6 * wrapDeg(fk[have[0]].angle - fk[root].angle)), B = bandRest(null, asMap, run, "body", was), X = Math.round(at[run[0]].x), Y = Math.round(at[run[0]].y), q = B.stations.map(s => stationAt(s, at, X, Y));
+  // (another size across the way it goes = thicker or thinner there, as in bandOf)
+  const fat = run.map((n, i) => { const p = asMap.get(n).part, v = pose.size && pose.size[ids[as.indexOf(n)]]; return v ? Math.max(0.3, Math.min(3, B.upright[i] ? (p.w + Math.round(num(v.w))) / p.w : (p.h + Math.round(num(v.h))) / p.h)) : 1; }), key = q.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join("|") + `~${base.toFixed(1)}~${fat.map(v => v.toFixed(2)).join()}`;
+  let pics = B.drawn.get(key);
+  if (!pics) { pics = drawBand(B, q, fat, base); if (B.drawn.size > 160) B.drawn.delete(B.drawn.keys().next().value); B.drawn.set(key, pics); }
+  // (bent over so far that its lower end would be seen it comes out from behind the trunk)
+  const under = Math.abs(wrapDeg(fk[have[0]].angle - fk[root].angle)) > 115;
+  for (const id of have) {
+    const m = map.get(id), s = pics.get(name.get(id)), pv = pivotOf(m.part), fx = frac(pv.x), fy = frac(pv.y), t = at[name.get(id)];
+    map.set(id, { ...m, ...(under ? { z: Math.min(m.z, R.z - 0.01 * (1 + have.indexOf(id))) } : {}), P: { x: roundPx(t.x - fx) + fx, y: roundPx(t.y - fy) + fy }, spr: s || NOTHING, x: s ? X + s.x : m.x, y: s ? Y + s.y : m.y });
+    if (s) drawn.add(id);   // (not a pixel of it in the band: turned as usual)
+  }
+  if (!top) return;
+  // the head and what hangs on it: where the line ends, not where rounding joint after joint got to
+  const pv = pivotOf(top.part), fx = frac(pv.x), fy = frac(pv.y), dx = roundPx(at.head.x - fx) + fx - top.P.x, dy = roundPx(at.head.y - fy) + fy - top.P.y, on = new Set([end]);
+  if (dx || dy) { for (let k = 0; k < 3; k++) for (const m of map.values()) if (on.has(m.part.parent)) on.add(m.id); for (const id of on) { const m = map.get(id); map.set(id, { ...m, P: { x: m.P.x + dx, y: m.P.y + dy }, x: m.x + dx, y: m.y + dy }); } }
+}
+
+const fanCache = new WeakMap(), FAN = 4;
+/**
+ * The leading edge of the outer half of a wing, seen from its joint: where its pixels are furthest away, but not back along the arm (feathers hang from all of it). root: the way to the root of the wing.
+ * → { x, y: the end of it, dir (radians), most: how far any pixel is }
+ */
+function fanLead(p, root) {
+  const pv = pivotOf(p), src = keysCached(p.rgba, p.w, p.h), back = Math.atan2(root.y, root.x), all = [], open = [];
+  for (let i = 0; i < p.w * p.h; i++) if (src[i]) { const x = i % p.w + 0.5 - pv.x, y = Math.floor(i / p.w) + 0.5 - pv.y, v = [Math.hypot(x, y), x, y], a = Math.atan2(y, x) - back; all.push(v); if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) > 0.8) open.push(v); }
+  const l = Math.hypot(root.x, root.y) > 1 && open.length > 0.1 * all.length ? open : all, few = l.sort((a, b) => b[0] - a[0]).slice(0, Math.max(1, Math.ceil(0.03 * l.length))), x = few.reduce((s, f) => s + f[1], 0) / Math.max(1, few.length), y = few.reduce((s, f) => s + f[2], 0) / Math.max(1, few.length);
+  return { x, y, dir: Math.atan2(y, x), most: all.reduce((m, v) => Math.max(m, v[0]), 1) };
+}
+/** what doesn't change with the pose: every quarter pixel of the outer wing seen from its joint: where it is, and how far it is from the arm (0) to the leading edge (1) */
+function fanRest(p, q) {
+  const pv = pivotOf(p), at = atOf(p), key = `${p.w},${p.h},${pv.x},${pv.y},${at.x},${at.y},${q.w},${q.h}`, had = fanCache.get(p.rgba);
+  if (had && had.key === key && had.q === q.rgba) return had;
+  const { w, h } = p, src = keysCached(p.rgba, w, h), arm = keysCached(q.rgba, q.w, q.h), over = (x, y) => { const a = Math.floor(x + 0.5 - pv.x + at.x), b = Math.floor(y + 0.5 - pv.y + at.y); return a >= 0 && b >= 0 && a < q.w && b < q.h && arm[b * q.w + a] !== 0; };
+  const qv = pivotOf(q), { dir: lead, most } = fanLead(p, { x: qv.x - at.x, y: qv.y - at.y });
+  const off = (x, y) => { const a = Math.atan2(y, x) - lead; return Math.atan2(Math.sin(a), Math.cos(a)); };
+  // the seam, on both sides of it: its direction at every distance from the joint
+  const n = Math.ceil(most) + 2, seam = [-1, 1].map(() => ({ s: new Float64Array(n), k: new Float64Array(n) }));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (src[y * w + x] && !over(x, y) && (over(x - 1, y) || over(x + 1, y) || over(x, y - 1) || over(x, y + 1))) { const a = off(x + 0.5 - pv.x, y + 0.5 - pv.y), r = Math.round(Math.hypot(x + 0.5 - pv.x, y + 0.5 - pv.y)), t = seam[a < 0 ? 0 : 1]; t.s[r] += Math.abs(a); t.k[r]++; }
+  const sides = seam.map(({ s, k }) => {
+    const there = k.reduce((c, v) => c + (v ? 1 : 0), 0);
+    if (there < Math.max(2, 0.2 * most)) return null;
+    const out = new Float64Array(n); let last = -1;
+    for (let r = 0; r < n; r++) if (k[r]) { out[r] = s[r] / k[r]; for (let j = last + 1; j < r; j++) out[j] = last < 0 ? out[r] : out[last] + (out[r] - out[last]) * (j - last) / (r - last); last = r; }
+    for (let j = last + 1; j < n; j++) out[j] = out[last];
+    return Float64Array.from(out, (_, r) => { let t = 0, c = 0; for (let j = Math.max(0, r - 3); j <= Math.min(n - 1, r + 3); j++) { t += out[j]; c++; } return Math.max(0.2, t / c); });
+  });
+  let k = src, cw = w, ch = h; for (let z = 1; z < FAN; z *= 2) { k = scale2x(k, cw, ch); cw *= 2; ch *= 2; }
+  const e = edgeOf(p.rgba, w, h), X = [], Y = [], G = [], K = [], E = [];
+  for (let y = -FAN; y < ch + FAN; y++) for (let x = -FAN; x < cw + FAN; x++) {
+    const px = (x + 0.5) / FAN - pv.x, py = (y + 0.5) / FAN - pv.y, inside = x >= 0 && y >= 0 && x < cw && y < ch, c = inside ? k[y * cw + x] : 0;
+    // (of what is empty only the rim is needed)
+    if (!c) { let by = false; for (let b = -FAN; b <= FAN && !by; b += FAN) for (let a = -FAN; a <= FAN && !by; a += FAN) { const u = x + a, v = y + b; by = u >= 0 && v >= 0 && u < cw && v < ch && k[v * cw + u] !== 0; } if (!by) continue; }
+    const a = off(px, py), r = Math.min(n - 1, Math.round(Math.hypot(px, py))), s = sides[a < 0 ? 0 : 1], i = inside ? Math.floor(y / FAN) * w + Math.floor(x / FAN) : -1;
+    X.push(px); Y.push(py); G.push(s ? Math.max(0, Math.min(1, 1 - Math.abs(a) / s[r])) : 1); K.push(c); E.push(c && i >= 0 && src[i] && e.d[i] <= e.wide ? 1 : 0);
+  }
+  const made = { key, q: q.rgba, X: Float32Array.from(X), Y: Float32Array.from(Y), G: Float32Array.from(G), K: Uint32Array.from(K), E: Uint8Array.from(E), drawn: new Map(), loose: !sides[0] && !sides[1] };
+  fanCache.set(p.rgba, made);
+  return made;
+}
+/** [a, b, c, d]: what turning and another size do to a point seen from the joint (x → a x + b y, y → c x + d y) */
+function fanMatrix(m, v) { const [c, s] = cosSin(m.angle), g = v && !v.shut ? stretched(m.part, v) : null, kx = g ? g.kx : 1, ky = g ? g.ky : 1, l = g && g.lean ? -g.lean * ky / Math.max(1, g.h - 1) : 0; return [c * kx, c * l - s * ky, s * kx, s * l + c * ky]; }
+
+function fanned(m, q, pose) {
+  const size = pose.size || {}, by = num(pose.rot && pose.rot[m.id]);
+  if (!by && !size[m.id] && !size[q.id]) return false;   // it goes with the arm as it is
+  const F = fanRest(m.part, q.part);
+  if (F.loose) return false;
+  const A = fanMatrix(q, size[q.id]), C = fanMatrix(m, size[m.id]), pv = pivotOf(m.part), fx = frac(pv.x), fy = frac(pv.y), key = [...A, ...C].map(v => v.toFixed(3)).join();
+  let spr = F.drawn.get(key);
+  if (!spr) { spr = drawFan(F, A, C, by * DEG, fx, fy); if (F.drawn.size > 60) F.drawn.delete(F.drawn.keys().next().value); F.drawn.set(key, spr); }
+  if (!spr.w) return false;
+  m.spr = spr; Object.assign(m, placeSprite(spr, m.P));
+  return true;
+}
+function drawFan(F, A, C, by, fx, fy) {
+  const n = F.X.length, tx = new Float32Array(n), ty = new Float32Array(n);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = F.X[i], y = F.Y[i], g = F.G[i];
+    let u = A[0] * x + A[1] * y, v = A[2] * x + A[3] * y;
+    if (g > 0) {
+      const a = C[0] * x + C[1] * y, b = C[2] * x + C[3] * y;
+      if (g === 1) { u = a; v = b; }
+      else { const r1 = Math.hypot(u, v), r2 = Math.hypot(a, b), w1 = Math.atan2(v, u); let d = Math.atan2(b, a) - w1 - by; d = Math.atan2(Math.sin(d), Math.cos(d)) + by; const w = w1 + g * d, r = r1 + g * (r2 - r1); u = r * Math.cos(w); v = r * Math.sin(w); }
+    }
+    u += fx; v += fy; tx[i] = u; ty[i] = v;
+    if (F.K[i]) { if (u < x0) x0 = u; if (u > x1) x1 = u; if (v < y0) y0 = v; if (v > y1) y1 = v; }
+  }
+  x0 = Math.floor(x0) - 1; y0 = Math.floor(y0) - 1;
+  const W = Math.ceil(x1) + 2 - x0, H = Math.ceil(y1) + 2 - y0;
+  if (!(W > 0 && H > 0 && W * H < 4e6)) return NOTHING;
+  // every quarter pixel has a vote where it gets to; the most common colour wins, the outline is taken from the outline
+  const head = new Int32Array(W * H).fill(-1), next = new Int32Array(n), out = new Uint32Array(W * H);
+  for (let i = 0; i < n; i++) { const X = Math.floor(tx[i]) - x0, Y = Math.floor(ty[i]) - y0; if (X < 0 || Y < 0 || X >= W || Y >= H) { next[i] = -1; continue; } const k = Y * W + X; next[i] = head[k]; head[k] = i; }
+  const keys = [], cnt = [], vote = (k, only) => { keys.length = cnt.length = 0; for (let i = head[k]; i >= 0; i = next[i]) { if (only && !F.E[i]) continue; const c = F.K[i], z = keys.indexOf(c); if (z < 0) { keys.push(c); cnt.push(1); } else cnt[z]++; } let b = -1; for (let z = 0; z < keys.length; z++) if (b < 0 || cnt[z] > cnt[b]) b = z; return b < 0 ? 0 : keys[b]; };
+  const there = new Uint8Array(W * H);
+  for (let k = 0; k < W * H; k++) { let s = 0, a = 0; for (let i = head[k]; i >= 0; i = next[i]) { a++; if (F.K[i]) s++; } there[k] = s && 2 * s >= a ? 1 : 0; }
+  // (pulled wide a pixel may get no vote at all)
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const k = y * W + x; if (!there[k] && head[k] < 0 && there[k - 1] + there[k + 1] + there[k - W] + there[k + W] >= 3) there[k] = 2; }
+  for (let k = 0; k < W * H; k++) if (there[k] === 1) { const x = k % W, y = (k / W) | 0, rim = !x || !y || x === W - 1 || y === H - 1 || !there[k - 1] || !there[k + 1] || !there[k - W] || !there[k + W]; let c = rim ? vote(k, true) : 0; if (!c) { c = vote(k, false); if (!c) for (let i = head[k]; i >= 0; i = next[i]) if (F.K[i]) { c = F.K[i]; break; } } out[k] = c; }
+  for (let k = 0; k < W * H; k++) if (there[k] === 2) out[k] = out[k - 1] || out[k + 1] || out[k - W] || out[k + W];
+  // (a few pixels that broke off a thin point are left out, as in drawBand)
+  const seen = new Uint8Array(W * H), loose = []; let most = 0;
+  for (let k = 0; k < W * H; k++) if (out[k] && !seen[k]) { const px = [k]; seen[k] = 1; for (let a = 0; a < px.length; a++) { const x = px[a] % W, y = (px[a] / W) | 0; for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(W - 1, x + 1); u++) if (out[v * W + u] && !seen[v * W + u]) { seen[v * W + u] = 1; px.push(v * W + u); } } most = Math.max(most, px.length); if (px.length < 6) loose.push(...px); }
+  if (most >= 24) for (const k of loose) out[k] = 0;
+  const cr = cropKeys(out, W, H);
+  return cr ? { rgba: rgbaOf(cr.keys), w: cr.w, h: cr.h, ox: x0 + cr.x, oy: y0 + cr.y, fx, fy } : NOTHING;
+}
+/** for shared/bodies/dragon-moves.js */
+export const fanTools = { leadOf: fanLead };
+SHAPERS.dragon = softParts;
+/** parts placements() doesn't turn, because the shaper of that kind draws them (or turns them itself): turning a wing twice takes most of the time */
+const LATE = { __proto__: null, dragon: new Set(["neck", "neck_top", "tail", "tail_mid", "tail_tip", "wing_front_tip", "wing_back_tip"]) };

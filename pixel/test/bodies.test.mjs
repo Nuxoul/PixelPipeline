@@ -21,7 +21,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), human = KINDS[0]
 
 // ── the list ──
 check(human.id === "human" && new Set(KINDS.map(k => k.id)).size === KINDS.length && KINDS.every(k => isKind(k.id) && kindOf({ body: k.id }) === k), `${KINDS.length} 种体型：${KINDS.map(k => k.name).join("、")}，人在第一个`);
-check([undefined, null, {}, { body: null }, { body: "dragon" }, { body: "toString" }].every(r => kindOf(r) === human && bodyTypeOf(r) === "human") && !isKind("toString") && !isKind(undefined), "没写、不认识的体型都当人");
+check([undefined, null, {}, { body: null }, { body: "robot" }, { body: "toString" }].every(r => kindOf(r) === human && bodyTypeOf(r) === "human") && !isKind("toString") && !isKind(undefined), "没写、不认识的体型都当人");
 check(same(human.parts, S.SLICE_PARTS) && same(human.joints.map(({ id, name, part }) => ({ id, name, part })), S.SLICE_JOINTS) && same(HUMAN.parts, S.SLICE_PARTS.map(p => p.id)), "人的部件和关节还是原来那张表");
 
 // ── the human, seen through its module: the same as without it ──
@@ -69,7 +69,7 @@ check(cuts.every(c => ["walk", "idle", "swing", "death"].every(id => same(animat
   check(/other parts/.test(err), "别的体型的数据不会拿来给人用");
   const wide = { w: 100, h: 40, rgba: new Uint8ClampedArray(16000).fill(200).map((v, i) => (i % 4 === 3 ? 255 : v)) }, P = look(wide), at = other.placing(P), pic = seen(P, at), on = (x, y) => pic[(y * SIZE + x) * 5 + 3] > 0;
   check(on(0, SIZE - 1) && on(SIZE - 1, SIZE - 1) && !on(0, 0) && same(placing(P), HUMAN.placing(P)) && placing(P).k === SIZE / 40, "比高还宽的也整个看得见，站在下边上；人还是按身高");
-  const h = await load("human"), no = []; for (const id of ["slime", "dragon", "../x"]) await load(id).catch(e => no.push(e.message));
+  const h = await load("human"), no = []; for (const id of ["slime", "robot", "../x"]) await load(id).catch(e => no.push(e.message));
   check(h.net === HUMAN && h.label("cape") === 1 && typeof h.figure === "function" && no.length === 3, `训练工具按体型找：${no.join("；")}`);
 }
 
@@ -90,7 +90,7 @@ try {
   const blob = await make("史莱姆", slimeFigure(7, { H: 36, shape: "dome", line: 1, core: "ball", top: "crown" }).f), man = await make("人", castFigure(12).f);
   const blade = { w: 12, h: 12, rgba: new Uint8ClampedArray(576) }; for (let i = 1; i < 11; i++) blade.rgba.set([220, 220, 240, 255], ((11 - i) * 12 + i) * 4);
   const sword = (await call("POST", "/api/assets", { name: "剑", kind: "weapon", png: url(blade) })).body.asset.id;
-  let r = await call("POST", `/api/rig/${blob}/slice`, { body: "dragon" });
+  let r = await call("POST", `/api/rig/${blob}/slice`, { body: "robot" });
   check(r.status === 400 && /体型/.test(r.body.error) && !fs.existsSync(dir(blob, "char/rig/rig.json")), `不认识的体型：${r.body.error}`);
   r = await call("POST", `/api/rig/${blob}/slice`, {});
   check(r.body.rig.body === "slime" && r.body.report.match === 1 && json(blob, "char/rig/rig.json").body === "slime" && r.body.slice.own === false && r.body.slice.v === slime.cutVersion(), "没说体型、也没有骨骼：看图决定，记下来");

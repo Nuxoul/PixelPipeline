@@ -96,8 +96,8 @@ function motion(name, rig, H, up = 2) {
   check(Math.min(...bodyX.slice(0, hit)) < 0 && bodyX[hit] >= 0.1 * H && dirs[hit] === 45 && dirs[hit + 1] === 45 && Math.abs(bodyX.at(-1)) <= 2, `${name}：挥砍先往后坐、再冲出去、砍中停一下、回到原处（身体 ${bodyX.join(" ")}）`);
   const near = sw.map(p => sole(p, "front")), far = sw.map(p => sole(p, "back"));
   check(near.every(s => s.toe === near[0].toe && s.up === 0) && far[hit].heel - far[0].heel >= 0.1 * H && far.some(s => s.up > 0), `${name}：后脚不滑，前脚抬起来往前跨一步（${far[hit].heel - far[0].heel} 像素）`);
-  const guard = animationFor(rig, "idle", { weapon }).frames[0], h0 = handFor(rig, guard);
-  check(Math.hypot(h0.dx - hands[0].dx, h0.dy - hands[0].dy) < 1 && hands[0].angle === -45 && Math.hypot(h0.dx - hands.at(-1).dx, h0.dy - hands.at(-1).dy) < 0.08 * H, `${name}：挥砍从待机的姿势开始，也回到那里`);
+  const guard = animationFor(rig, "idle", { weapon }).frames[0], h0 = handFor(rig, guard, { snap: true, aim: -45 });
+  check(Math.hypot(h0.dx - hands[0].dx, h0.dy - hands[0].dy) < 1 && hands[0].angle === h0.angle && hands.at(-1).angle === h0.angle && Math.hypot(h0.dx - hands.at(-1).dx, h0.dy - hands.at(-1).dy) < 0.08 * H, `${name}：挥砍从待机的姿势开始，也回到那里`);
 
   const id = animationFor(rig, "idle", { weapon }), cv = canvasForAnimation(rig, id.frames);
   const ys = id.frames.map(p => { const m = posePlacements(rig, p).map; return ["torso", "head", "arm_front_lower"].map(k => m.get(k).P.y); });

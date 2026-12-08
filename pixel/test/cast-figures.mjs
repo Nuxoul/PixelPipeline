@@ -43,6 +43,9 @@ export function castFigure(seed, want = {}) {
   choose("rings", yes(0.3)); choose("shorts", o.lower !== "gown" && yes(0.12)); choose("tassets", yes(o.armour ? 0.5 : 0.07)); choose("knees", yes(o.armour ? 0.6 : 0.08)); choose("ink2", yes(0.12)); choose("wobble", yes(0.6) ? U(0.002, 0.011) : 0);
   if (o.kind === "bones") { o.build = "bony"; o.sleeve = "none"; o.glove = "bare"; o.bracer = o.pauldron = false; if (!("hat" in want)) o.hat = yes(0.25) ? pick("hood", "open helmet") : null; o.hair = "bald"; o.legs = "bare"; o.boots = "foot"; o.beard = false; }
   if (o.lower === "gown" && !("shield" in want)) o.shield = false;
+  // loose trousers are only drawn when asked for (the other people stay as they are): true or "slack" (gathered at the ankle) | "straight" | "wide" | "harem" | "shorts"
+  o.baggy = want.baggy ? (want.baggy === true ? pick("slack", "slack", "slack", "straight", "wide", "harem", "shorts") : want.baggy) : null;
+  if (o.baggy) { if (o.kind === "bones") o.kind = "person"; if (!("legs" in want)) o.legs = yes(0.75) ? "trousers" : "same"; if (!("lower" in want)) o.lower = yes(0.75) ? "none" : pick("tabard", "tunic"); o.shorts = o.tassets = false; o.strap = "strap" in want ? want.strap : yes(0.3); }
   // ── colours ──
   const tone = [U(0, 360), U(0.15, 0.8), U(0.3, 0.75)], cloth = () => { const k = r(); if (o.one && k < 0.75) return hsv((tone[0] + U(-8, 8) + 360) % 360, clamp(tone[1] + U(-0.08, 0.08), 0, 1), clamp(tone[2] + U(-0.12, 0.12), 0.1, 1)); if (o.one) return hsv(U(0, 360), U(0, 0.8), U(0.25, 0.9)); return k < 0.55 ? hsv(U(0, 360), U(0.3, 0.85), U(0.25, 0.8)) : k < 0.75 ? hsv(U(12, 42), U(0.2, 0.6), U(0.25, 0.75)) : hsv(U(0, 360), U(0, 0.16), U(0.25, 0.95)); };
   const metal = yes(0.75) ? hsv(U(210, 280), U(0.02, 0.14), U(0.5, 0.82)) : hsv(U(30, 45), U(0.4, 0.65), U(0.65, 0.88)), leather = hsv(U(12, 34), U(0.4, 0.68), U(0.28, 0.62)), gold = hsv(U(36, 44), U(0.5, 0.7), U(0.8, 0.95)), white = hsv(40, 0.06, 0.93);
@@ -133,7 +136,21 @@ export function castFigure(seed, want = {}) {
   };
   if (o.farArm || reach) arm(sb, eb, hb, "back", dimFar);
   const shortC = cloth();
+  // loose trousers: how wide they are at the hip, the knee and the end, where they end, how far down the legs are one piece
+  const loose1 = o.baggy && { hip: legR * U(1.25, 1.75), knee: legR * { slack: U(1.35, 2), straight: U(1.15, 1.5), wide: U(1.4, 1.9), harem: U(1.5, 2.1), shorts: U(1.4, 1.9) }[o.baggy], end: legR * { slack: U(0.9, 1.5), straight: U(1, 1.4), wide: U(1.7, 2.6), harem: U(0.8, 1.1), shorts: U(1.4, 2) }[o.baggy], to: { slack: U(0.45, 0.85), straight: U(0.7, 0.95), wide: U(0.6, 0.92), harem: U(0.55, 0.85), shorts: U(-0.25, 0.1) }[o.baggy], crotch: hipY + (kneeY - hipY) * (o.baggy === "harem" ? U(0.4, 0.8) : U(0.05, 0.4)), cuff: yes(0.4), strap: pick(0, 1) };
+  const trouserLeg = (h, k, a, side, dim) => {
+    const up = `leg_${side}_upper`, lo = `leg_${side}_lower`, t = loose1, toe = bar({ x: a.x - legR * 0.4, y: a.y }, { x: a.x + Math.max(1.5, legR * U(1.1, 1.9)), y: a.y + sole * 0.15 }, sole, sole * 0.9), low = rows(0, a.y + sole * 0.8 + 0.01), end = t.to > 0 ? mix(k, a, t.to) : mix(k, h, -t.to), boot = o.boots === "foot" ? skin : bootC;
+    const shin = o.baggy === "shorts" ? (o.boots === "high" ? boot : skin) : o.boots === "foot" ? skin : boot;
+    put(lo, shin, bar(k, a, legR * 0.85, legR * 0.72), { dim }); put(lo, boot, both(any(toe, bar(mix(k, a, 0.75), a, legR * 0.8)), low), { dim, soft: true });
+    // the leg of the trousers is one piece of cloth with folds, cut at the knee only for the truth
+    const whole = t.to > 0 ? any(limb(h, k, t.hip, t.knee), both(limb(k, end, t.knee, t.end), (x, y) => y < end.y + 0.5 * t.end)) : both(limb(h, k, t.hip, t.knee), (x, y) => y < end.y + 0.3 * t.end);
+    put(up, trousers, whole, { dim, deco: pick("folds", "plates", null) });
+    for (let i = 0; i < n; i++) if (main[i] === L[up] && ((i / W) | 0) + 0.5 > k.y) { main[i] = L[lo]; ok[i] = 1 << L[lo]; }
+    if (t.cuff) put(t.to > 0.1 ? lo : up, pick(bootC, trimC, trousers), bar(mix(h, end, 0.97), end, (t.to > 0 ? t.end : t.knee) * 1.05), { dim, soft: true });
+    if (o.strap && (side === "front") === !t.strap) { const q = U(0.35, 0.7), z = t.hip * 1.06; put(up, pick(white, leather, cloth()), limb(mix(h, k, q), mix(h, k, q + 0.2), z), { dim }); if (yes(0.5)) put(up, pick(leather, bootC), oval({ x: h.x + (k.x - h.x) * q - z * U(0.5, 1), y: h.y + (k.y - h.y) * (q + 0.1) }, z * 0.6, z * 0.8), { dim }); }
+  };
   const leg = (h, k, a, side, dim) => {
+    if (o.baggy) return trouserLeg(h, k, a, side, dim);
     const up = `leg_${side}_upper`, lo = `leg_${side}_lower`, deco = o.armour ? "plates" : "folds", toe = bar({ x: a.x - legR * 0.4, y: a.y }, { x: a.x + Math.max(1.5, legR * U(1.1, 1.9)), y: a.y + sole * 0.15 }, sole, sole * 0.9), low = rows(0, a.y + sole * 0.8 + 0.01), baggy = o.kind !== "bones" && o.legs === "trousers" ? U(0.95, 1.25) : 1;
     put(lo, o.boots === "high" ? bootC : trousers, o.kind === "bones" ? any(bar(k, a, legR), oval(k, legR * 1.4)) : bar(k, a, legR * 0.95, legR * 0.72), { dim, deco });
     put(up, trousers, bar(h, mix(h, k, 0.92), legR * 1.12 * baggy, legR * 0.95 * baggy), { dim, soft: true, deco });
@@ -144,6 +161,11 @@ export function castFigure(seed, want = {}) {
     put(lo, bootC, both(any(toe, bar(mix(k, a, 0.8), a, legR * 0.75)), low), { dim, soft: true });
   };
   leg(hipB, knB, anB, "back", dimFar); leg(hipF, knF, anF, "front", 1);
+  if (o.baggy) {   // the hips: the same cloth, no line towards the legs; the line between the legs ends at the crotch
+    const t = loose1, c = t.crotch, f = limb(hipF, hipB, t.hip * 1.02), tw = cx - sw * 0.85 * wide, te = cx + sw * 0.85 * wide, mid = (hipF.x + hipB.x) / 2 + U(0, 0.6) * hx;
+    put("torso", trousers, both(any(f, poly([tw, waistY - 1], [te, waistY - 1], [Math.max(te, hipB.x + t.hip), hipY], [hipB.x + t.hip, c], [hipF.x - t.hip, c], [Math.min(tw, hipF.x - t.hip), hipY])), (x, y) => y < c - Math.abs(x - mid) * 0.15), { line: false });
+    if (yes(0.5)) put("torso", trousers, both(cols(mid - 0.5, mid + 0.7), rows(waistY, c)), { line: false, dim: 0.7 });
+  }
   // ── body ──
   const hemY = { none: 0, tunic: hipY + (kneeY - hipY) * U(0.15, 0.8), skirt: hipY + (kneeY - hipY) * U(0.4, 1.15), tabard: neckY + (kneeY - neckY) * U(0.92, 1.08), gown: ground - Math.max(1.5, B * U(0.03, 0.08)) }[o.lower], belly = o.build === "stout" ? U(0, 0.07) * B : 0;
   const wl = cx - sw * U(0.75, 1) * wide, wr = cx + sw * U(0.75, 1) * wide + belly, flare = { tunic: U(0, 0.06), skirt: U(0.02, 0.14), gown: U(0.06, 0.24) }[o.lower] * B, tail = o.lower === "tunic" || o.kind === "bones" ? ["torso"] : [], point = yes(0.4), ragged = yes(0.25) ? U(0.02, 0.07) * B : 0, jag = U(0, 9);
@@ -151,7 +173,7 @@ export function castFigure(seed, want = {}) {
   if (o.lower === "tabard") put("skirt", lowerC, torn((() => { const a = cx + swf * U(-0.5, 0.35), b = Math.max(a + 0.09 * B, wr + swf * U(-0.5, 0.05)), k = U(-0.03, 0.04) * B; return poly([a, waistY - 1], [b, waistY - 1], [b + k, hemY], [(a + b) / 2 + k, hemY + (point ? 0.05 * B : 0)], [a + k * U(0.5, 1.5), hemY]); })()), { deco: pick("trim", "folds") });
   else if (o.lower !== "none") put("skirt", lowerC, torn(poly([wl, waistY - 1], [wr, waistY - 1], [Math.max(wr, hipB.x + legR) + flare, hemY], [Math.min(wl, hipF.x - legR) - flare * U(0.6, 1.4), hemY])), { also: tail, deco: pick("trim", "folds", "folds") });
   if (o.tassets) for (const [q, up, d] of [[hipB, "leg_back_upper", dimFar], [hipF, "leg_front_upper", 1]]) put("skirt", yes(0.7) ? metal : leather, any(oval({ x: q.x, y: hipY + 0.02 * B }, legR * 1.25, 0.09 * B)), { dim: d, also: ["torso", up], deco: "plates" });
-  const low = o.lower === "none" ? hipY + 0.035 * B : waistY, chest = sw * U(1, 1.12) * wide, trunk = poly([neck.x - swf * 0.7, neckY - 1], [neck.x + swf * 0.7, neckY - 1], [neck.x + chest, neckY + 0.1 * B], [(neck.x + cx) / 2 + chest, neckY + 0.2 * B], [wr, low - 0.05 * B], [wr, low], [wl, low], [neck.x - chest, neckY + 0.1 * B]);
+  const low = o.baggy ? waistY + U(0, 0.03) * B : o.lower === "none" ? hipY + 0.035 * B : waistY, chest = sw * U(1, 1.12) * wide, trunk = poly([neck.x - swf * 0.7, neckY - 1], [neck.x + swf * 0.7, neckY - 1], [neck.x + chest, neckY + 0.1 * B], [(neck.x + cx) / 2 + chest, neckY + 0.2 * B], [wr, low - 0.05 * B], [wr, low], [wl, low], [neck.x - chest, neckY + 0.1 * B]);
   if (o.kind === "bones") {
     put("torso", skin, limb({ x: neck.x - 0.2 * sw, y: neckY }, { x: cx, y: hipY }, Math.max(0.8, armR)), {}); for (let k = 0; k < 3; k++) put("torso", skin, limb({ x: neck.x - sw * 0.8, y: neckY + B * (0.1 + k * 0.07) }, { x: neck.x + sw * 0.8, y: neckY + B * (0.12 + k * 0.07) }, Math.max(0.6, armR * 0.6)), {});
     if (yes(0.7)) put("torso", top, both(trunk, (x, y) => y < neckY + B * (0.12 + 0.08 * Math.sin(x * 1.7 + jag)) + (x - neck.x) * 0.4), {});
@@ -199,6 +221,8 @@ export function castFigure(seed, want = {}) {
   for (const [p, s, q] of [[ef, "front", "arm"], [eb, "back", "arm"], [knF, "front", "leg"], [knB, "back", "leg"]]) seam(p, `${q}_${s}_upper`, `${q}_${s}_lower`);
   seam({ y: waistY }, "torso", "skirt");
   if (o.lower === "none") for (const s of ["front", "back"]) seam({ y: hipY + 0.02 * B }, "torso", `leg_${s}_upper`);
+  // (hips and thighs of one cloth: anywhere between the hip and the crotch)
+  if (o.baggy) for (let i = 0; i < n; i++) if (main[i] === L.torso || main[i] === L.leg_front_upper || main[i] === L.leg_back_upper) { const y = ((i / W) | 0) + 0.5, t = 1 << L.torso; if (y > waistY && y < loose1.crotch + D) ok[i] |= t | (main[i] === L.torso ? (1 << L.leg_front_upper) | (1 << L.leg_back_upper) : 0); }
   if (o.lower === "gown") for (const s of ["front", "back"]) for (let i = 0; i < n; i++) if (main[i] === L[`leg_${s}_upper`]) ok[i] |= 1 << L.skirt;
   // ── crop ──
   let x0 = W, x1 = -1, y0 = H, y1 = -1;
