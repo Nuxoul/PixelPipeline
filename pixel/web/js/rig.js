@@ -1621,7 +1621,7 @@ function posePanel() {
     ...(S.doc.weapon ? WPN.panel() : []),
     h("div", { class: "row center nowrap rig-btns" },
       h("label", { class: "check small", title: "这一帧把剑画在整个身体后面（比如举到头后面蓄力）" }, behind, "剑在身后"), h("span", { class: "grow" }),
-      S.doc.weapon ? actBtn("straighten", "摆正", "把剑转到最近的清楚角度", straighten, "ghost") : null,
+      S.doc.weapon ? actBtn("straighten", "摆正", "把剑转到最近的清楚角度（「后面的帧一起改」开着时后面的帧各转到自己最近的清楚角度；选了几帧时是选中的那几帧）", straighten, "ghost") : null,
       isWeapon ? actBtn("reset-part", "归零", "这一帧手腕归零、回到手上、不翻：剑顺着前臂", resetPart, "ghost") : null),
     turn) : null;
   return [isWeapon ? weapon : partBox, body, isWeapon ? null : weapon, FT.box(),
@@ -2062,6 +2062,7 @@ const getShift = id => ({ x: poseNow().shift?.[id]?.x || 0, y: poseNow().shift?.
 
 /** inside edit() / liveEdit() only */
 function setRot(id, v) {
+  if (id === "weapon") { WPN.turnTo(v); return; }   // (with 「后面的帧一起改」 the later frames turn as much)
   const p = ownPose(), old = p.rot?.[id] || 0;
   p.rot = p.rot || {};
   const put = (k, a) => { const n = round(wrap(a), 1000); if (n) p.rot[k] = n; else delete p.rot[k]; };
@@ -2098,12 +2099,21 @@ const resetPart = () => edit(() => {
 const resetFrame = () => edit(() => { ownFrames()[S.frame] = standPose(); });
 const groundFrame = () => edit(() => { const f = ownFrames(); f[S.frame] = R.groundPose(rigOut(), f[S.frame]); });
 const groundAll = () => edit(() => { const f = ownFrames(); f.forEach((p, i) => { f[i] = R.groundPose(rigOut(), p); }); });
+/** every frame it goes to (「后面的帧一起改」, picked frames) to its own nearest clean angle */
 function straighten() {
-  const w = weaponNow(), hand = w && R.handFor(rigNow(), poseNow());
-  if (!hand) return;
-  // (mirrored, the picture turns the other way when the wrist turns)
-  const t = HD.weaponTurn(hand, w.aim), to = Math.round(t / 90) * 90;
-  edit(() => setRot("weapon", (poseNow().rot?.weapon || 0) + wrap(to - t) * (hand.flip ? -1 : 1)));
+  const w = weaponNow();
+  if (!w || !R.handFor(rigNow(), poseNow())) return;
+  edit(() => {
+    const f = ownFrames();
+    for (const i of WPN.targets()) {
+      const hand = R.handFor(rigNow(), f[i]);
+      if (!hand) continue;
+      // (mirrored, the picture turns the other way when the wrist turns)
+      const t = HD.weaponTurn(hand, w.aim), n = round(wrap((f[i].rot?.weapon || 0) + wrap(Math.round(t / 90) * 90 - t) * (hand.flip ? -1 : 1)), 1000);
+      f[i].rot = f[i].rot || {};
+      if (n) f[i].rot.weapon = n; else delete f[i].rot.weapon;
+    }
+  });
 }
 
 /** move a joint (or the grip) by whole pixels; the part's picture stays where it stands */
@@ -2731,7 +2741,7 @@ const FXT = createFx({
 
 /** the weapon's frame on the canvas (rig-weapon.js) */
 const WPN = createWeapon({
-  state: () => S, showWeapon, poseNow, ownPose, ownFrames, frameCount, picked: () => FR.pickedList(), weaponNow, handFor: R.handFor, rigOut, snapOpts, handAt, restNow, toScreen, toWorld, dpr, mirrored,
+  state: () => S, wrap, showWeapon, poseNow, ownPose, ownFrames, frameCount, picked: () => FR.pickedList(), weaponNow, handFor: R.handFor, rigOut, snapOpts, handAt, restNow, toScreen, toWorld, dpr, mirrored,
   canvas: () => U.canvas, edit, liveEdit, requestDraw, tag, color: COLORS.sel, actBtn, numberRow, syncs: () => U.syncs
 });
 
