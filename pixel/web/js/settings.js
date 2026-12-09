@@ -230,7 +230,7 @@ export { esc };
 /** how Claude Code, Codex and others are told about the workbench: texts to copy, with the real place on this computer */
 async function otherAisCard() {
   if (!info.mcp) return null;
-  const file = info.mcp, q = /[\s()&]/.test(file) ? `"${file}"` : file, chars = (await api("/api/assets").catch(() => ({ assets: [] }))).assets.filter(a => a.kind === "character");
+  const file = info.mcp, quoted = f => (/[\s()&]/.test(f) ? `"${f}"` : f), node = info.node || "node", q = `${quoted(node)} ${quoted(file)}`, chars = (await api("/api/assets").catch(() => ({ assets: [] }))).assets.filter(a => a.kind === "character");
   const who = chars[0]?.name || "鸣人";
   const copyBox = (id, title, where, text) => {
     const pre = h("pre", { class: "mcp-text mono", tabindex: "0" }, text);
@@ -246,9 +246,9 @@ async function otherAisCard() {
     h("h3", {}, "让别的 AI 来用"),
     h("div", { class: "text-2" }, "Claude Code、Codex、Cursor 这些 AI 可以直接操作这个工作台：看人物、做动作、加特效、烘动画、导出。装一次就行，用哪个就复制哪一段。"),
     h("div", { class: "mcp-grid" },
-      copyBox("claude", "Claude Code", "打开命令行窗口，粘贴，回车", `claude mcp add --scope user pixel-workbench -- node ${q}`),
-      copyBox("codex", "Codex", "打开命令行窗口，粘贴，回车", `codex mcp add pixel-workbench -- node ${q}`),
-      copyBox("other", "Cursor 和其他", "粘贴到它的 MCP 设置里（Cursor：设置 → MCP → 新增）", JSON.stringify({ mcpServers: { "pixel-workbench": { command: "node", args: [file] } } }, null, 2))),
+      copyBox("claude", "Claude Code", "打开命令行窗口，粘贴，回车", `claude mcp add --scope user pixel-workbench -- ${q}`),
+      copyBox("codex", "Codex", "打开命令行窗口，粘贴，回车", `codex mcp add pixel-workbench -- ${q}`),
+      copyBox("other", "Cursor 和其他", "粘贴到它的 MCP 设置里（Cursor：设置 → MCP → 新增）", JSON.stringify({ mcpServers: { "pixel-workbench": { command: node, args: [file] } } }, null, 2))),
     h("div", { class: "callout" }, icon("sparkle", 15), h("div", {}, "装好以后重新打开那个 AI，就可以这样说：", h("b", {}, `「给${who}做一个后空翻踢腿」`))),
-    h("div", { class: "muted small" }, "它改了什么，这里马上会提示，能撤回；你没保存的改动不会被盖掉。它不能出图（不花你的钱），看不到密钥，也不能删东西。"));
+    h("div", { class: "muted small" }, "它改了什么，这里马上会提示，能撤回；你没保存的改动不会被盖掉。它出图用的是你在「AI 服务」里填的服务，会花你的钱；它看不到密钥；它删的东西在回收站里能拿回来。"));
 }

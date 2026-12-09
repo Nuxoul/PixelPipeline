@@ -211,8 +211,11 @@ class Tray : ApplicationContext
 
     // ─── start.mjs ───────────────────────────────────────────────────────────────
 
-    static string FindNode()
+    /** the one that comes with the package (tools/pack), else the one of this computer */
+    static string FindNode(string root)
     {
+        string own = Path.Combine(root, "runtime", "node.exe");
+        if (File.Exists(own)) return own;
         List<string> dirs = new List<string>((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'));
         try { using (RegistryKey k = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Node.js")) if (k != null) dirs.Add(k.GetValue("InstallPath") as string); } catch { }
         dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs"));
@@ -222,7 +225,7 @@ class Tray : ApplicationContext
 
     void Start()
     {
-        string exe = Environment.GetEnvironmentVariable("PP_APP_NODE") ?? FindNode();   // (PP_APP_NODE: for the test)
+        string exe = Environment.GetEnvironmentVariable("PP_APP_NODE") ?? FindNode(root);   // (PP_APP_NODE: for the test)
         if (exe == null || !File.Exists(exe))
         {
             Log("[没有 Node.js]");

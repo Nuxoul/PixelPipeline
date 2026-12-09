@@ -311,7 +311,7 @@ const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, ex
 async function handleApi(req, res, url) {
   const p = url.pathname, m = req.method || "GET";
 
-  if (p === "/api/info") return sendJson(res, 200, { ok: true, app: "pixelpipeline", root: path.join(DIR, ".."), mcp: [path.join(DIR, "..", "mcp", "server.mjs")].find(f => fs.existsSync(f)) || null, vfxUrl: VFX_URL, dataDir: DATA_DIR, formats: AI_FORMATS, targets: SPRITE_TARGETS, life: life.info() });
+  if (p === "/api/info") return sendJson(res, 200, { ok: true, app: "pixelpipeline", root: path.join(DIR, ".."), mcp: [path.join(DIR, "..", "mcp", "server.mjs")].find(f => fs.existsSync(f)) || null, node: process.execPath === path.join(DIR, "..", "runtime", "node.exe") ? process.execPath : "node", vfxUrl: VFX_URL, dataDir: DATA_DIR, formats: AI_FORMATS, targets: SPRITE_TARGETS, life: life.info() });
   if (p === "/api/restart") return life.restart(req, res);
   if (p === "/api/page-settings") return handlePageSettings(req, res, path.join(DATA_DIR, "page-settings.json"), url.searchParams.has("take"));
   if (p === "/api/presets" && m === "GET") return sendJson(res, 200, { ok: true, ...loadPresets() });
