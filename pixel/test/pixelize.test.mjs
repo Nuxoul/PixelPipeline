@@ -105,5 +105,30 @@ for (const [n, pitch, off, seed] of [[32, 29.3, 7, 1], [48, 21.0, 3, 2], [24, 40
   console.log(`${good ? "OK  " : "FAIL"} uneven pixels ~23 (±20%), transparent → pitch=${res.grid.pitchX.toFixed(2)}${res.grid.estimated ? " (from runs)" : ""} | out ${res.w}x${res.h} vs ${cmp.ow}x${cmp.oh} match=${cmp.match}% skin cells=${skin}/16 colors=${res.palette.length} (${Date.now() - t0}ms)`);
 }
 
+// the outline stays on every side with a given pixel size and a wide margin. (A guard only: the fault of 2026-12-09, cells
+// starting at the picture's corner and reaching the figure out of step, shows on real AI pictures, not on made-up ones)
+{
+  for (const frac of [0.3, 0.45, 0.6, 0.75]) {
+  const n = 20, P = 29.6, M = Math.round((10 + frac) * P), W = Math.round(M * 2 + n * P), H = W, img = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < img.length; i += 4) img.set([255, 255, 255, 255], i);
+  // pixels of uneven size, as an image service draws them (the same every run)
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648), edges = [0];
+  for (let i = 0; i < n; i++) edges.push(edges[i] + P * (0.8 + 0.4 * rnd()));
+  const at = v => Math.round(M + edges[v] * (n * P) / edges[n]);
+  for (let cy = 0; cy < n; cy++) for (let cx = 0; cx < n; cx++) {
+    const edge = cx === 0 || cy === 0 || cx === n - 1 || cy === n - 1, col = edge ? [20, 12, 16] : [200, 160, 60];
+    for (let y = at(cy); y < at(cy + 1); y++) for (let x = at(cx); x < at(cx + 1); x++) img.set([...col, 255], (y * W + x) * 4);
+  }
+  const res = pixelize(img, W, H, { pixelSize: P, colors: 4, orphans: false, outline: "none" });
+  const dark = (x, y) => res.rgba[(y * res.w + x) * 4 + 3] && res.rgba[(y * res.w + x) * 4] < 80;
+  let side = { top: 0, bottom: 0, left: 0, right: 0 };
+  for (let i = 1; i < res.w - 1; i++) { if (dark(i, 0)) side.top++; if (dark(i, res.h - 1)) side.bottom++; }
+  for (let i = 1; i < res.h - 1; i++) { if (dark(0, i)) side.left++; if (dark(res.w - 1, i)) side.right++; }
+  const good = res.w === n && res.h === n && Object.values(side).every(v => v >= n - 3);
+  if (!good) fails++;
+  console.log(`${good ? "OK  " : "FAIL"} outline kept on every side with a given pixel size and a margin of ${10 + frac} pixels → out ${res.w}x${res.h}, dark edge cells ${JSON.stringify(side)}`);
+  }
+}
+
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(fails ? 1 : 0);

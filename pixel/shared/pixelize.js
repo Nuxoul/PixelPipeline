@@ -323,9 +323,21 @@ export function sampleGrid(rgba, W, H, { pixelSize = 0, snap = true, lines = {},
   if (!grid.found) return { ...sampleCells(rgba, W, H, grid), grid };
   if (!snap) return { ...sampleCells(rgba, W, H, grid), grid };
   const { col, row } = profiles(rgba, W, H);
-  const xs = gridLines(col, grid.pitchX, grid.offsetX, W, lines);
-  const ys = gridLines(row, grid.pitchY, grid.offsetY, H, lines);
+  // no phase from the comb (AI pixels of uneven size): start the cells at the picture's first real edge (the figure's outline),
+  // not at the corner of the picture. From the corner the lines run across empty background with nothing to hold on to and
+  // reach the top / left of the figure out of step: the outline there was split between two cells and went missing
+  const phase = (prof, p, o) => (grid.offsetKnown === false || (!o && (grid.estimated || grid.manual)) ? firstEdge(prof, p) : o);
+  const xs = gridLines(col, grid.pitchX, phase(col, grid.pitchX, grid.offsetX), W, lines);
+  const ys = gridLines(row, grid.pitchY, phase(row, grid.pitchY, grid.offsetY), H, lines);
   return { ...sampleCellsAt(rgba, W, H, xs, ys, sample), grid: { ...grid, snapped: true } };
+}
+
+/** where the first strong colour edge of a profile is (the outside of the figure), as a phase for cells of size p */
+function firstEdge(prof, p) {
+  let max = 0;
+  for (let i = 1; i < prof.length; i++) if (prof[i] > max) max = prof[i];
+  for (let i = 1; i < prof.length; i++) if (prof[i] >= max * 0.2) return i % p;
+  return 0;
 }
 
 // ─── sampling ──────────────────────────────────────────────────────────────────

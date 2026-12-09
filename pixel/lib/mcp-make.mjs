@@ -13,6 +13,7 @@
  *   POST directions { who, views: 4 | 8, pictures?: { down: picture }, draw?: [directions], replace_drawn?, note?, style?, service?, model?, dry? } → front, back … of a character
  *   GET  cut?who=  POST cut { who, body?, paint?: [{ part, box | pixels }], joints?: { id: [x, y] | null }, restart?, replace_edited?, base? } → the skeleton, with a picture
  */
+import { estimatePitchByRuns } from "../shared/pixelize.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fail, one, find, actionOf, readJson, undoable, picture as motionPicture, listed } from "./mcp-routes.mjs";
@@ -125,6 +126,8 @@ function clean(ctx, b) {
     if (!r.w || !r.palette.length) throw fail(422, "整理完什么都不剩了：背景容差太大，或者原图是空的。background_tolerance 调小，或者 background: \"keep\"");
     if (grid.found === false && p.pixelSize === "auto") notes.push(`没找到明显的像素格子，先按横向 ${p.fallbackWidth} 格切的。用 height 说人物要多少像素高，或者用 pixel_size 说原图里一个像素多宽`);
     if (r.w > 256 || r.h > 256) notes.push("结果很大，可能像素大小找错了：用 height 或 pixel_size 说清楚");
+    // fewer cells than the picture's own pixels: that is shrinking it, thin outlines can fall away on any side
+    if (p.pixelSize !== "auto" && p.outline !== "add") { const own = estimatePitchByRuns(from.rgba, from.w, from.h); if (own >= 2 && p.pixelSize > own * 1.15) notes.push(`比原图自己的像素粗 ${(p.pixelSize / own).toFixed(1)} 倍（原图一格约 ${own.toFixed(1)}），等于把图缩小了：细的描边可能会丢。要保住描边：不传 height / pixel_size（按原图自己的格子），或者加 outline: true 补一圈`); }
   }
   let rgba = Uint8ClampedArray.from(im.rgba), edited = Boolean(src.clean && !changed && src.meta.edited), { w, h } = im;
   if (b.mirror) rgba = C.mirrorFrame({ rgba, w, h, ax: 0, by: 0 }).rgba;
