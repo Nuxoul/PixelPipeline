@@ -1,0 +1,39 @@
+{
+  "groupRole": "fire_tornado",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "funnel_body",
+      "name": "锥形烈焰漏斗与螺旋带",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "orbit_embers",
+      "name": "底部旋环与绕轴公转火星",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      56
+    ],
+    "impactPoint": [
+      64,
+      56
+    ],
+    "groundY": 104
+  }
+}

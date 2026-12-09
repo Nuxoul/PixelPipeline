@@ -1,0 +1,39 @@
+{
+  "groupRole": "void_orb",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "void_vortex_arms",
+      "name": "虚空旋涡涡流与内吸微粒",
+      "zOrder": 22,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "black_sphere",
+      "name": "黑曜暗球与游走亮边视界",
+      "zOrder": 36,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

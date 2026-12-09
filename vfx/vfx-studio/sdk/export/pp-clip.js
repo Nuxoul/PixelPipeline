@@ -15,7 +15,7 @@
 import { prepareFrames, buildHeadTargets } from "./engine-export.js";
 import { BEAM_DEFAULTS } from "../core/beam.js";
 
-/** the reference figure's height (app/pp/ref-figure.js) and how much lower the preview draws ground effects (22 screen pixels at zoom 2) */
+/** the reference figure's height (the old page's pp/ref-figure.js) and how much lower the preview draws ground effects (22 screen pixels at zoom 2) */
 const REF_HEIGHT = 54, GROUND_LOWER = 11;
 /** whose place on the figure an effect has by itself: anchor.type → mark */
 const MARK_OF = { body: "body", target: "body", weapon: "body", ground: "ground", caster: "hand", caster_to_target: "hand" };
@@ -44,21 +44,23 @@ export function effectMarks(file, render, project) {
     return { body: p, ground: p, hand: p, part: p };
   }
   const type = file?.anchor?.type || "weapon", around = type === "body" || type === "target" || type === "ground";
-  const x = W * (around ? 0.5 : 0.42), feet = Math.round(H * (around ? 0.825 : 0.82)) - 1 - (type === "ground" ? GROUND_LOWER : 0), mid = at(W / 2, H / 2);
+  // (the figure stands in the 128 x 128 in the middle of the picture, whatever size that has)
+  const x = W / 2 - (around ? 0 : 128 * 0.08), feet = Math.round(H / 2 + 128 * (around ? 0.325 : 0.32)) - 1 - (type === "ground" ? GROUND_LOWER : 0), mid = at(W / 2, H / 2);
   return { body: at(x, feet - REF_HEIGHT / 2), ground: at(x, feet), hand: mid, part: mid };
 }
 
 /** the same render with room around it: moving a frame onto its head must not cut anything off */
 function padded(render, P) {
-  const { width: W, height: H } = render, w = W + 2 * P, h = H + 2 * P;
+  // (and square: prepareFrames gives square frames)
+  const { width: W, height: H } = render, w = Math.max(W, H) + 2 * P, h = w, px = (w - W) >> 1, py = (h - H) >> 1;
   const grow = src => {
     const out = new Uint8ClampedArray(w * h * 4);
-    for (let y = 0; y < H; y++) out.set(src.subarray(y * W * 4, (y + 1) * W * 4), ((y + P) * w + P) * 4);
+    for (let y = 0; y < H; y++) out.set(src.subarray(y * W * 4, (y + 1) * W * 4), ((y + py) * w + px) * 4);
     return out;
   };
   return {
     ...render, width: w, height: h, frames: render.frames.map(f => ({ front: grow(f.front), back: grow(f.back) })),
-    telemetry: (render.telemetry || []).map(t => (t.headX == null || t.headY == null ? t : { ...t, headX: t.headX + P, headY: t.headY + P }))
+    telemetry: (render.telemetry || []).map(t => (t.headX == null || t.headY == null ? t : { ...t, headX: t.headX + px, headY: t.headY + py }))
   };
 }
 
@@ -66,7 +68,7 @@ export function buildClip({ file, render, project }) {
   const marks = effectMarks(file, render, project), o = originOf(file, render, project), flies = Boolean(o?.flies);
   let P = 0;
   if (flies) for (const t of buildHeadTargets(render, { layers: o.layers }).targets) if (t) P = Math.max(P, Math.ceil(Math.abs(render.width / 2 - t.x)) + 1, Math.ceil(Math.abs(render.height / 2 - t.y)) + 1);
-  const big = P ? padded(render, P) : render, W = big.width, H = big.height;
+  const big = P || render.width !== render.height ? padded(render, P) : render, W = big.width, H = big.height, px = (W - render.width) >> 1, py = (H - render.height) >> 1;
   const prep = prepareFrames(big, flies ? { ...project, layers: o.layers } : project, file, { anchor: flies ? "head" : "none", trim: "none", margin: 0, trimFrames: true });
   const N = prep.N;
 
@@ -91,7 +93,7 @@ export function buildClip({ file, render, project }) {
     const dist = Math.hypot(end[0], end[1]), sec = frames / prep.fps;
     cellMarks = { body: head, ground: head, hand: head, part: head };
     travel = { path, frames, sec: +sec.toFixed(4), dist: +dist.toFixed(2), speed: +(dist / sec).toFixed(2), angle: +(Math.atan2(end[1], end[0]) * 180 / Math.PI).toFixed(2) || 0 };
-  } else cellMarks = Object.fromEntries(Object.entries(marks).map(([k, m]) => [k, { x: m.x - x0, y: m.y - y0 }]));
+  } else cellMarks = Object.fromEntries(Object.entries(marks).map(([k, m]) => [k, { x: m.x + px - x0, y: m.y + py - y0 }]));
   const own = cellMarks[MARK_OF[prep.anchorType] || "body"];
   return {
     fps: prep.fps, count: N, loop: prep.mode === "loop", w, h, marks: cellMarks, ax: own.x, ay: own.y,

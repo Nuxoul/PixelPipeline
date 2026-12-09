@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "blizzard_vortex",
+  "name": "极寒暴雪旋涡",
+  "triggers": [
+    "暴风雪涡",
+    "暴风雪",
+    "雪龙卷",
+    "blizzard_vortex"
+  ],
+  "tags": [
+    "过程",
+    "寒冰",
+    "旋风",
+    "风雪",
+    "持续",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "ice",
+  "subCategory": "暴雪旋风",
+  "paletteId": "elem_ice",
+  "summary": "倾斜呼啸的冰雪龙卷风：风带螺旋攀升、雪片与棱晶冰粒绕漏斗前后公转，底部白雪沸腾翻涌、核心泛出幽冷寒光。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "snow_funnel",
+      "name": "暴雪螺旋风带与寒光核心",
+      "material": "wind",
+      "timing": "0-23"
+    },
+    {
+      "role": "orbit_crystals",
+      "name": "公转雪花冰粒与沸腾雪底",
+      "material": "ice",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

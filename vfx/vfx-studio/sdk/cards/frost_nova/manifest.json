@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "frost_nova",
+  "name": "极寒冰环新星",
+  "triggers": [
+    "冰环新星",
+    "冰环",
+    "冰霜新星",
+    "frost_nova",
+    "nova"
+  ],
+  "tags": [
+    "完整复合",
+    "寒冰",
+    "冰晶",
+    "AOE",
+    "新星",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "composite",
+  "themeCategory": "ice",
+  "subCategory": "冰霜新星",
+  "paletteId": "elem_ice",
+  "summary": "复刻 patch-gg/pixelfx 冰霜新星：寒气向心聚成旋转六瓣雪花，随即向外轰然绽放三层 3D 分面冰晶丛、寒霜地毯、飘雪与融冰水滴。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "frost_charge",
+      "name": "旋聚六瓣雪花与寒霜地毯",
+      "material": "wind",
+      "timing": "0-27"
+    },
+    {
+      "role": "crystal_rings",
+      "name": "三圈 3D 分面冰晶绽放",
+      "material": "ice",
+      "timing": "6-28"
+    },
+    {
+      "role": "ice_shards_snow",
+      "name": "飞溅冰碴、星芒与寒雾",
+      "material": "ice",
+      "timing": "6-29"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 121,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

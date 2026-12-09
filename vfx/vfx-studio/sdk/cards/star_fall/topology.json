@@ -1,0 +1,39 @@
+{
+  "groupRole": "star_fall",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 10,
+    "dissipateFrame": 28
+  },
+  "parts": [
+    {
+      "role": "falling_stars",
+      "name": "五颗错峰流星与星辉长尾",
+      "zOrder": 34,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 21,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "star_impacts",
+      "name": "落星地面星环与迸射火花",
+      "zOrder": 42,
+      "frameStart": 4,
+      "peakFrame": 12,
+      "frameEnd": 28,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      96
+    ],
+    "impactPoint": [
+      64,
+      96
+    ],
+    "groundY": 96
+  }
+}

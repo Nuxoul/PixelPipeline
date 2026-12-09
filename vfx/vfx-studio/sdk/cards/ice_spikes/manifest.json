@@ -1,0 +1,56 @@
+{
+  "format": "vfx-card/1",
+  "id": "ice_spikes",
+  "name": "寒霜地裂冰刺浪",
+  "triggers": [
+    "冰刺突袭",
+    "冰刺",
+    "地冰刺",
+    "ice_spikes"
+  ],
+  "tags": [
+    "过程",
+    "寒冰",
+    "地刺",
+    "推进",
+    "冰晶",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "ice",
+  "subCategory": "推进冰刺",
+  "paletteId": "elem_ice",
+  "summary": "地面霜线自左向右极速推进，沿途依次冲出一浪高过一浪的锯齿分面冰刃簇，齐齐闪白后集体碎裂飞溅。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "frost_seam",
+      "name": "推进霜线与地雾",
+      "material": "wind",
+      "timing": "0-24"
+    },
+    {
+      "role": "spike_wave",
+      "name": "五簇递升 3D 分面冰刃",
+      "material": "ice",
+      "timing": "2-21"
+    },
+    {
+      "role": "spike_shatter",
+      "name": "集体爆碎冰碴与寒雾",
+      "material": "ice",
+      "timing": "18-26"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

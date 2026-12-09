@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "lightning_charge",
+  "name": "高压雷核蓄电起势",
+  "triggers": [
+    "雷蓄力",
+    "蓄电",
+    "高压蓄能",
+    "lightning_charge",
+    "charge_up"
+  ],
+  "tags": [
+    "起势",
+    "雷电",
+    "蓄力",
+    "电弧",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "lightning",
+  "subCategory": "雷核蓄势",
+  "paletteId": "elem_thunder",
+  "summary": "向心流光与鞭状电弧从四周抽吸汇入剧烈脉动的雷电核心，脉动频率持续加快后骤然白闪四向放雷。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "whip_arcs",
+      "name": "向心抽吸电弧与脉动雷核",
+      "material": "lightning",
+      "timing": "0-18"
+    },
+    {
+      "role": "charge_discharge",
+      "name": "蓄满白闪与四向放雷",
+      "material": "lightning",
+      "timing": "14-25"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

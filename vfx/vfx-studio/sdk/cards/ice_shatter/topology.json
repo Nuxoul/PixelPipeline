@@ -1,0 +1,39 @@
+{
+  "groupRole": "ice_shatter",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 6,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "ice_block",
+      "name": "震颤开裂多面冰晶核",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 9,
+      "audioMaterial": "ice"
+    },
+    {
+      "role": "shatter_chunks",
+      "name": "爆散旋转冰块与寒雾",
+      "zOrder": 42,
+      "frameStart": 5,
+      "peakFrame": 8,
+      "frameEnd": 24,
+      "audioMaterial": "ice"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      58,
+      76
+    ],
+    "impactPoint": [
+      58,
+      76
+    ],
+    "groundY": 102
+  }
+}

@@ -14,7 +14,7 @@ import { createRegistry } from "../assets/registry.js";
 import { renderClip, resolveLayerPalette } from "../core/pipeline.js";
 import { encodePngRgba } from "../core/media-encode.js";
 import { createVfxFile, validateVfxFile, dropRemovedMcParts } from "../core/vfx-file.js";
-import { compileFile } from "../../app/graph-state.js";
+import { compileVfxFile as compileFile } from "../core/vfx-file.js";
 import { encodeTrimmedWav } from "./node-export.mjs";
 import { safeBaseName } from "./engine-export.js";
 import { buildClip } from "./pp-clip.js";

@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "fire_tornado",
+  "name": "烈焰螺旋龙卷",
+  "triggers": [
+    "火龙卷",
+    "烈焰旋风",
+    "炎涡",
+    "fire_tornado",
+    "tornado"
+  ],
+  "tags": [
+    "过程",
+    "火焰",
+    "旋风",
+    "龙卷",
+    "持续",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "fire",
+  "subCategory": "旋涡火柱",
+  "paletteId": "elem_fire",
+  "summary": "高速旋转的锥形烈焰漏斗：螺旋炽热气带缠绕攀升、火舌自两侧甩出，底部回旋火环配绕轴公转的火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "funnel_body",
+      "name": "锥形烈焰漏斗与螺旋带",
+      "material": "fire",
+      "timing": "0-23"
+    },
+    {
+      "role": "orbit_embers",
+      "name": "底部旋环与绕轴公转火星",
+      "material": "wind",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

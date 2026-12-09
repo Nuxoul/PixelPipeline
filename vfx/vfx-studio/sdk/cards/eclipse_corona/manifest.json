@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "eclipse_corona",
+  "name": "黑日蚀光冕钻环",
+  "triggers": [
+    "日蚀光冕",
+    "日蚀",
+    "黑日",
+    "eclipse_corona",
+    "eclipse"
+  ],
+  "tags": [
+    "完整复合",
+    "暗影",
+    "日蚀",
+    "光冕",
+    "天象",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "composite",
+  "themeCategory": "shadow",
+  "subCategory": "天象日蚀",
+  "paletteId": "elem_void",
+  "summary": "复刻 patch-gg/pixelfx 经典日全食：黑曜暗月悬空，呼吸起伏的细丝光冕与长流光沿赤道飘展，边缘一颗炽白钻石星珠耀眼绽放。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "corona_streamers",
+      "name": "呼吸光冕与赤道细丝长流光",
+      "material": "wind",
+      "timing": "0-23"
+    },
+    {
+      "role": "black_moon_bead",
+      "name": "黑曜暗月与边缘炽白钻石珠",
+      "material": "arcane",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "thunderclap",
+  "name": "雷鸣震地电暴",
+  "triggers": [
+    "雷鸣震击",
+    "雷鸣",
+    "雷暴震地",
+    "thunderclap"
+  ],
+  "tags": [
+    "消散",
+    "雷电",
+    "冲击波",
+    "AOE",
+    "震地",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "lightning",
+  "subCategory": "雷爆震波",
+  "paletteId": "elem_thunder",
+  "summary": "中心瞬爆致盲白闪，数道分叉雷弧向四周刺入地面，紧接着厚重气浪冲击环撕裂地面卷起尘土与飞射电火花。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "forked_stabs",
+      "name": "六向刺地分叉雷弧与白闪",
+      "material": "lightning",
+      "timing": "0-14"
+    },
+    {
+      "role": "thunder_ring",
+      "name": "撕地冲击波与滚尘火星",
+      "material": "impact",
+      "timing": "1-22"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

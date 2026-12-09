@@ -1,0 +1,39 @@
+{
+  "groupRole": "scythe_reap",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 8,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "dark_scythe_arc",
+      "name": "黑曜暗腹死神镰弧",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 8,
+      "frameEnd": 20,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "reap_vapour",
+      "name": "卷曲冷雾与鬼火残息",
+      "zOrder": 24,
+      "frameStart": 5,
+      "peakFrame": 12,
+      "frameEnd": 24,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      96,
+      77
+    ],
+    "impactPoint": [
+      90,
+      82
+    ],
+    "groundY": 96
+  }
+}

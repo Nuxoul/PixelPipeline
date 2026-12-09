@@ -7,7 +7,9 @@ import { renderClip, renderClipFrame } from "../../sdk/core/pipeline.js";
 import { renderTexturePreview } from "../../sdk/core/preview.js";
 import { bakeClipAudio } from "../../sdk/audio/clip-audio.js";
 import { IndexSurface } from "../../sdk/core/index-surface.js";
+import { auditRenderedAudio } from "../../sdk/audio/sfx-critic.js";
 import { mulberry32 } from "../../sdk/core/math.js";
+import { cardFrames } from "../../sdk/core/pp-card-frames.js";
 import { checkAsset } from "../sandbox-worker.mjs";
 
 // taken before anything foreign runs
@@ -39,19 +41,28 @@ export function add(kind, id, asset) {
 }
 export function failed(e) { return stringify({ error: whatWentWrong(e) }); }
 
-const registryFor = j => createRegistry(j.palettes, assets.map(({ kind, id, asset }, i) => { const a = { ...asset, type: kind, id: asset.id || id }; for (const k of Object.keys(a)) if (typeof a[k] === "function") a[k] = watched(a[k], i); return a; }));
+const registryFor = j => createRegistry(j.palettes, assets.map(({ kind, id, asset }, i) => { const a = { ...asset, type: kind, id }; delete a.stageWidth; delete a.stageHeight; if (j.stages?.[i]) { a.stageWidth = j.stages[i].stageWidth; a.stageHeight = j.stages[i].stageHeight; } for (const k of Object.keys(a)) if (typeof a[k] === "function") a[k] = watched(a[k], i); return a; }));
 const OPS = {
   describe: () => ({ assets: assets.map(({ kind, id, asset }) => ({ kind, id, does: Object.keys(asset).filter(k => typeof asset[k] === "function").slice(0, 20), meta: plain(asset) })) }),
-  check: j => ({ meta: checkAsset(assets[0]?.asset, { kind: j.kind, customAudio: Boolean(j.customAudio), IndexSurface, mulberry32 }) }),
+  check: j => ({ meta: checkAsset(assets[0]?.asset, { kind: j.kind, customAudio: Boolean(j.customAudio), contractCheck: j.contractCheck || null, IndexSurface, mulberry32, auditRenderedAudio }) }),
   /** one frame, while he drags something */
   frame(j) {
     const r = renderClipFrame(j.project, registryFor(j), j.frame, { whitebox: Boolean(j.whitebox) }), all = new U8(r.front.length + r.back.length);
     all.set(r.front); all.set(r.back, r.front.length);
     bytes = all;
-    return {};
+    return { bounds: r.layerBoundsById };
   },
   /** the small picture of a texture on its node */
   texture(j) { const t = renderTexturePreview(registryFor(j).get("texture", j.id), j.w, j.h, j.rgb), all = new U8(t.length); all.set(t); bytes = all; return {}; },
+  /** the looping picture of a reference card */
+  card(j) {
+    const a = assets[0]?.asset;
+    if (typeof a?.draw !== "function") return { ok: false, error: "The card has no draw()" };
+    const frames = cardFrames(a, j.rgb, j.count), size = frames[0].length, all = new U8(size * frames.length);
+    frames.forEach((f, i) => all.set(f, i * size));
+    bytes = all;
+    return { frames: frames.length };
+  },
   /** project: what is drawn; heard: what the sound is made for, when that is another one (the white model has the sound of the coloured one) */
   render(j) {
     const registry = registryFor(j), r = renderClip(j.project, registry), size = r.width * r.height * 4;

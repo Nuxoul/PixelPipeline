@@ -20,13 +20,16 @@ npm-debug.log*
 .env.*
 vfx-studio/projects/
 
-# Exports, Archives & Legacy Prototypes
+# Exports, Archives & Build Outputs
 out/
+dist-electron/
+# (PixelPipeline: vfx-studio/ui-dist/ is committed, nobody who uses it has to build)
 vfx-studio/promo/
 *.zip
 *.skill
 vfx-canvas/
 /*.ts
+!vite.config.ts
 /*_prompt.md
 /*_spec.json
 

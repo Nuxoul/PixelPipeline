@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "ice_lance",
+  "name": "极寒分面冰枪",
+  "triggers": [
+    "冰枪",
+    "冰矛",
+    "寒冰长枪",
+    "ice_lance"
+  ],
+  "tags": [
+    "过程",
+    "寒冰",
+    "弹道",
+    "穿刺",
+    "冰晶",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "ice",
+  "subCategory": "极寒弹道",
+  "paletteId": "elem_ice",
+  "summary": "高速向右穿刺的多面棱晶冰枪：枪心流动脉冲光流，枪尖不断切出竖直冷气破风环，尾部剥离霜雾与闪耀冰屑。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "lance_body",
+      "name": "多面棱晶冰枪与核心光脉",
+      "material": "ice",
+      "timing": "0-23"
+    },
+    {
+      "role": "cold_wake",
+      "name": "枪尖冷气切环与尾迹霜雾",
+      "material": "wind",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

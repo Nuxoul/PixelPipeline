@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "claw_swipe",
+  "name": "三连利爪撕裂",
+  "triggers": [
+    "利爪",
+    "爪击",
+    "兽爪",
+    "claw_swipe",
+    "claw"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "利爪",
+    "撕裂",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "利爪撕裂",
+  "paletteId": "crimson",
+  "summary": "三道平行弧形爪痕错峰掠下：白热抓出、由橙红冷却，随后从两端向中点拉链合拢留存点状血痕与飞溅滴落火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "claw_rakes",
+      "name": "三道错峰利爪抓痕",
+      "material": "steel",
+      "timing": "0-18"
+    },
+    {
+      "role": "claw_flecks",
+      "name": "撕裂飞溅火星与滴落碎屑",
+      "material": "impact",
+      "timing": "2-20"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -1,0 +1,39 @@
+{
+  "groupRole": "lightning_charge",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 16,
+    "dissipateFrame": 25
+  },
+  "parts": [
+    {
+      "role": "whip_arcs",
+      "name": "向心抽吸电弧与脉动雷核",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 15,
+      "frameEnd": 18,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "charge_discharge",
+      "name": "蓄满白闪与四向放雷",
+      "zOrder": 42,
+      "frameStart": 14,
+      "peakFrame": 16,
+      "frameEnd": 25,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

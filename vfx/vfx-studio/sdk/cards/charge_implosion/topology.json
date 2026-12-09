@@ -1,0 +1,48 @@
+{
+  "groupRole": "charge_implosion",
+  "beats": {
+    "anticipationFrame": 4,
+    "impactFrame": 17,
+    "dissipateFrame": 27
+  },
+  "parts": [
+    {
+      "role": "inward_streams",
+      "name": "向心螺旋流光与收缩张力环",
+      "zOrder": 22,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 17,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "void_core",
+      "name": "坍缩黑曜暗球与震颤奇点",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 15,
+      "frameEnd": 19,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "implosion_pop",
+      "name": "奇点释放星刺与碎屑环",
+      "zOrder": 44,
+      "frameStart": 16,
+      "peakFrame": 18,
+      "frameEnd": 27,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

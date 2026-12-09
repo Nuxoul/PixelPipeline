@@ -1,0 +1,39 @@
+{
+  "groupRole": "ice_lance",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 10,
+    "dissipateFrame": 22
+  },
+  "parts": [
+    {
+      "role": "lance_body",
+      "name": "多面棱晶冰枪与核心光脉",
+      "zOrder": 34,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 23,
+      "audioMaterial": "ice"
+    },
+    {
+      "role": "cold_wake",
+      "name": "枪尖冷气切环与尾迹霜雾",
+      "zOrder": 24,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      104,
+      64
+    ],
+    "impactPoint": [
+      104,
+      64
+    ],
+    "groundY": 96
+  }
+}

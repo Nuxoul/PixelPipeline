@@ -1,0 +1,58 @@
+{
+  "format": "vfx-card/1",
+  "id": "sword",
+  "name": "太虚飞剑贯落",
+  "triggers": [
+    "剑",
+    "飞剑",
+    "巨剑",
+    "剑阵",
+    "sword",
+    "万剑"
+  ],
+  "tags": [
+    "过程",
+    "武器",
+    "剑",
+    "天降",
+    "剑阵",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "weapon_martial",
+  "subCategory": "天穹飞剑",
+  "paletteId": "elem_holy",
+  "summary": "天穹 6 柄垂直飞剑环绕聚剑，凝结双刃雕塑圣光巨剑垂直贯落，撞地炸出透视剑环、十字星芒与弹跳金属火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "orbit_swords",
+      "name": "天穹垂直环绕小飞剑",
+      "material": "steel",
+      "timing": "0-15"
+    },
+    {
+      "role": "giant_sword",
+      "name": "太虚圣光巨剑贯落",
+      "material": "steel",
+      "timing": "2-24"
+    },
+    {
+      "role": "sword_impact",
+      "name": "落剑地面剑环与弹跳火星",
+      "material": "impact",
+      "timing": "10-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

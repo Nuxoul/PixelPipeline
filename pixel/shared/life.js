@@ -1,6 +1,6 @@
 /**
  * 工作台有更新，重启才生效: the note, the restart, and what happens to the page meanwhile. Both pages use this file: the pixel workbench through web/js/restart.js,
- * the VFX workbench through app/pp/restart.js (its server hands it out as /pp-shared/life.js). The servers' side: pixel/lib/restart.mjs.
+ * the VFX workbench through vfx-studio/ui/src/pp/ (its server hands it out as /pp-shared/life.js). The servers' side: pixel/lib/restart.mjs.
  *
  * Restarting the server loses nothing that is on the page; only loading the page again would. So the page is loaded again only when it has newer code AND there
  * is nothing in his hands at that very moment (inHand()). Otherwise it stays as it is and says that it can be loaded again when he is done.

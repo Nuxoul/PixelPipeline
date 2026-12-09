@@ -1,0 +1,48 @@
+{
+  "groupRole": "ice_spikes",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 26
+  },
+  "parts": [
+    {
+      "role": "frost_seam",
+      "name": "推进霜线与地雾",
+      "zOrder": 18,
+      "frameStart": 0,
+      "peakFrame": 8,
+      "frameEnd": 24,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "spike_wave",
+      "name": "五簇递升 3D 分面冰刃",
+      "zOrder": 32,
+      "frameStart": 2,
+      "peakFrame": 14,
+      "frameEnd": 21,
+      "audioMaterial": "ice"
+    },
+    {
+      "role": "spike_shatter",
+      "name": "集体爆碎冰碴与寒雾",
+      "zOrder": 44,
+      "frameStart": 18,
+      "peakFrame": 20,
+      "frameEnd": 26,
+      "audioMaterial": "ice"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      93,
+      74
+    ],
+    "impactPoint": [
+      114,
+      74
+    ],
+    "groundY": 102
+  }
+}

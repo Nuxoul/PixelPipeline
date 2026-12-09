@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "shadow_tendrils",
+  "name": "深渊暗影触须",
+  "triggers": [
+    "暗影触须",
+    "黑触须",
+    "影鞭",
+    "shadow_tendrils",
+    "tendrils"
+  ],
+  "tags": [
+    "过程",
+    "暗影",
+    "触须",
+    "地面",
+    "控制",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "shadow",
+  "subCategory": "暗影触须",
+  "paletteId": "elem_void",
+  "summary": "地面裂开深渊暗池，5 条黑曜躯干配苍白亮边与钩刺尖端的暗影触须飞溅冲出、剧烈扭动挥击后再缩回暗池。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "dark_pool",
+      "name": "深渊暗池与飞溅暗滴",
+      "material": "arcane",
+      "timing": "0-26"
+    },
+    {
+      "role": "writhing_tentacles",
+      "name": "五条亮边钩刺暗影触须",
+      "material": "wind",
+      "timing": "2-25"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

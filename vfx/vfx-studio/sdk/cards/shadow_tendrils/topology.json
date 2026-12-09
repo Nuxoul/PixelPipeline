@@ -1,0 +1,39 @@
+{
+  "groupRole": "shadow_tendrils",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 9,
+    "dissipateFrame": 26
+  },
+  "parts": [
+    {
+      "role": "dark_pool",
+      "name": "深渊暗池与飞溅暗滴",
+      "zOrder": 16,
+      "frameStart": 0,
+      "peakFrame": 8,
+      "frameEnd": 26,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "writhing_tentacles",
+      "name": "五条亮边钩刺暗影触须",
+      "zOrder": 34,
+      "frameStart": 2,
+      "peakFrame": 12,
+      "frameEnd": 25,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      48
+    ],
+    "impactPoint": [
+      64,
+      48
+    ],
+    "groundY": 100
+  }
+}

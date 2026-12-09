@@ -1,0 +1,48 @@
+{
+  "groupRole": "earth_spike",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 7,
+    "dissipateFrame": 26
+  },
+  "parts": [
+    {
+      "role": "earth_crack",
+      "name": "发光地裂与喷涌尘浪",
+      "zOrder": 16,
+      "frameStart": 0,
+      "peakFrame": 7,
+      "frameEnd": 25,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "stone_spikes",
+      "name": "三簇 3D 分面巨型岩刺",
+      "zOrder": 32,
+      "frameStart": 4,
+      "peakFrame": 9,
+      "frameEnd": 23,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "rock_rubble",
+      "name": "高抛翻滚碎岩与瓦砾",
+      "zOrder": 44,
+      "frameStart": 5,
+      "peakFrame": 10,
+      "frameEnd": 26,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      60
+    ],
+    "impactPoint": [
+      64,
+      60
+    ],
+    "groundY": 102
+  }
+}

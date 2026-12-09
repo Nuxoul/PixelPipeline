@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "spirit_flame",
+  "name": "幽冥鬼火浮燃",
+  "triggers": [
+    "幽火",
+    "鬼火",
+    "灵魂火",
+    "spirit_flame",
+    "wisp_flame"
+  ],
+  "tags": [
+    "起势",
+    "火焰",
+    "幽冥",
+    "鬼火",
+    "灵异",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "fire",
+  "subCategory": "幽冥浮焰",
+  "paletteId": "elem_ice",
+  "summary": "悬浮半空的冰青幽冥鬼火：黑曜中空暗核外裹炽亮轮廓，波形曳尾摇曳攀升，碎卷焰瓣剥离并飘起冷火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "ghost_core",
+      "name": "黑核亮边鬼火主体",
+      "material": "fire",
+      "timing": "0-23"
+    },
+    {
+      "role": "cold_sparks",
+      "name": "升腾冷火星与碎焰卷",
+      "material": "wind",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -3,7 +3,7 @@
  * (name, length, settings, as the helper process read them, client.mjs); what they draw is drawn in the helper.
  *   studioRegistry(projectsDir)                → registry as createRegistry gives it, but an AI-made asset has no code in it
  *   renderAny(project, registry, { audio })    → { render, audio }: here when everything in it is built in, otherwise in the helper. The same pixels either way
- *   frameAny(project, registry, frame, { whitebox }) → { front, back }, one frame for a preview
+ *   frameAny(project, registry, frame, { whitebox }) → { front, back, layerBoundsById }, one frame for a preview
  *   modulesOf(registry)                        → [{ kind, id, type, source, error? }], also the ones that can't be used (error: why)
  */
 import fs from "node:fs";
@@ -11,11 +11,12 @@ import path from "node:path";
 import { createRegistry } from "../../sdk/assets/registry.js";
 import { renderClip, renderClipFrame } from "../../sdk/core/pipeline.js";
 import { bakeClipAudio } from "../../sdk/audio/clip-audio.js";
-import { namesIn } from "../../app/pp/ai-uses.js";
+import { namesIn } from "../../sdk/core/pp-ai-uses.js";
 import { describeModules, frameInHelper, renderInHelper, EXPORT_MS, PREVIEW_MS } from "./client.mjs";
 
 const NAME = /^[a-z0-9_-]{1,80}$/i, MAX = 256 * 1024, about = new WeakMap(), texts = new Map();
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
+const side = v => Math.max(32, Math.min(512, Math.round(Number(v) || 128))), stageOf = s => (s.stageWidth ? { stageWidth: side(s.stageWidth), stageHeight: side(s.stageHeight) } : null);
 const never = what => () => { throw new Error(`${what}: AI-made assets are drawn in the helper process only (renderAny)`); };
 
 export async function studioRegistry(projectsDir) {
@@ -26,16 +27,20 @@ export async function studioRegistry(projectsDir) {
       const f = path.join(root, a.kind, `${a.id}.js`), st = fs.lstatSync(f), v = `${st.mtimeMs}|${st.size}`;
       if (!st.isFile() || st.size > MAX) continue;
       if (texts.get(f)?.v !== v) texts.set(f, { v, source: fs.readFileSync(f, "utf8") });
-      modules.push({ kind: a.kind, id: a.id, source: texts.get(f).source });
+      modules.push({ kind: a.kind, id: a.id, title: typeof a.title === "string" ? a.title.slice(0, 60) : "", source: texts.get(f).source, stage: a.kind === "body" && a.stageWidth ? { stageWidth: a.stageWidth, stageHeight: a.stageHeight } : null });
     } catch { /* gone */ }
   }
   const told = modules.length ? await describeModules(modules) : [], extra = [];
   modules.forEach((m, i) => {
     const t = told[i];
     if (t.error) { m.error = t.error; m.refused = Boolean(t.refused); return; }
-    // (what kind it is says the list, like in the page; what it is called says the module)
-    m.type = m.kind; m.as = String(t.meta.id || m.id); m.name = t.meta.name; m.told = t;
-    extra.push({ ...t.meta, type: m.type, id: m.as, ...Object.fromEntries(t.does.map(k => [k, never(`${m.as}.${k}`)])) });
+    // (what kind it is and what it is called says the list, whatever the module says: so it can't take the place of a built-in one)
+    m.type = m.kind; m.as = m.id; m.name = m.title || t.meta.name;   // (title: the name he gave it, pp-lists.mjs)
+    // the size of the picture it was written for: what it says itself, otherwise the list. The helper gets the same numbers (client.mjs)
+    m.stage = m.kind === "body" ? stageOf({ ...m.stage, ...(t.meta.stageWidth ? { stageWidth: t.meta.stageWidth, stageHeight: t.meta.stageHeight } : {}) }) : null;
+    const { stageWidth: _w, stageHeight: _h, ...rest } = t.meta;
+    m.told = { ...t, meta: { ...rest, ...(m.title ? { name: m.title } : {}), ...m.stage } };
+    extra.push({ ...m.told.meta, type: m.type, id: m.as, ...Object.fromEntries(t.does.map(k => [k, never(`${m.as}.${k}`)])) });
   });
   const registry = createRegistry(palettes, extra);
   about.set(registry, { palettes, modules });

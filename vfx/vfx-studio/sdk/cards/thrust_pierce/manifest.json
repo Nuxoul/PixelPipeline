@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "thrust_pierce",
+  "name": "破空疾风突刺",
+  "triggers": [
+    "突刺",
+    "枪刺",
+    "穿刺",
+    "thrust_pierce",
+    "thrust"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "突刺",
+    "穿刺",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "高速突刺",
+  "paletteId": "azure",
+  "summary": "多股速度线束骤然向前突刺汇聚成针尖，尖端瞬间绽放细长四角星芒、竖直透视破风环与密集冲击火花。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "thrust_cone",
+      "name": "突刺速度线束与炽白矛心",
+      "material": "steel",
+      "timing": "0-15"
+    },
+    {
+      "role": "pierce_rings",
+      "name": "竖直破风环与尖端星爆",
+      "material": "wind",
+      "timing": "2-18"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

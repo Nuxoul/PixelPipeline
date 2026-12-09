@@ -1,0 +1,39 @@
+{
+  "groupRole": "feather_burst",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 2,
+    "dissipateFrame": 26
+  },
+  "parts": [
+    {
+      "role": "holy_pop",
+      "name": "洁白圣光爆团与光环",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 2,
+      "frameEnd": 11,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "rocking_feathers",
+      "name": "摇摆飘落像素圣羽与金绒",
+      "zOrder": 42,
+      "frameStart": 1,
+      "peakFrame": 8,
+      "frameEnd": 26,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      54
+    ],
+    "impactPoint": [
+      64,
+      54
+    ],
+    "groundY": 96
+  }
+}

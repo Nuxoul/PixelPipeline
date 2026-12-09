@@ -1,0 +1,48 @@
+{
+  "groupRole": "lightning_strike",
+  "beats": {
+    "anticipationFrame": 4,
+    "impactFrame": 7,
+    "dissipateFrame": 25
+  },
+  "parts": [
+    {
+      "role": "ground_sigil",
+      "name": "地面锁定电印与贴地裂纹电弧",
+      "zOrder": 16,
+      "frameStart": 0,
+      "peakFrame": 8,
+      "frameEnd": 24,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "main_bolt",
+      "name": "多段频闪主雷柱与分叉枝",
+      "zOrder": 34,
+      "frameStart": 5,
+      "peakFrame": 8,
+      "frameEnd": 21,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "strike_sparks",
+      "name": "落雷爆星与弹跳电火星",
+      "zOrder": 46,
+      "frameStart": 6,
+      "peakFrame": 9,
+      "frameEnd": 25,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      100
+    ],
+    "impactPoint": [
+      64,
+      100
+    ],
+    "groundY": 100
+  }
+}

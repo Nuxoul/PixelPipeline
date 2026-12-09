@@ -1,0 +1,39 @@
+{
+  "groupRole": "ember_dissolve_plume",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 3,
+    "dissipateFrame": 26
+  },
+  "parts": [
+    {
+      "role": "plume_flash",
+      "name": "爆心初燃与冲击环",
+      "zOrder": 34,
+      "frameStart": 0,
+      "peakFrame": 2,
+      "frameEnd": 11,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "cooling_smoke",
+      "name": "分层冷却烟浪与升腾余烬",
+      "zOrder": 26,
+      "frameStart": 1,
+      "peakFrame": 8,
+      "frameEnd": 26,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      80
+    ],
+    "impactPoint": [
+      64,
+      80
+    ],
+    "groundY": 96
+  }
+}

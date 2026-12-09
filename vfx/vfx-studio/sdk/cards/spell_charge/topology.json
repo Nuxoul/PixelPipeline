@@ -1,0 +1,39 @@
+{
+  "groupRole": "spell_charge",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "spiral_motes",
+      "name": "螺旋内吸奥术流光与收缩环",
+      "zOrder": 22,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "charged_orb",
+      "name": "脉动奥术球核与游走秘法弧",
+      "zOrder": 34,
+      "frameStart": 0,
+      "peakFrame": 14,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "groupRole": "dark_explosion",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 6,
+    "dissipateFrame": 25
+  },
+  "parts": [
+    {
+      "role": "inversion_star",
+      "name": "黑星反色爆闪与灼边黑球",
+      "zOrder": 36,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "dark_shards_smoke",
+      "name": "飞溅亮边暗屑与虚空浓烟",
+      "zOrder": 44,
+      "frameStart": 5,
+      "peakFrame": 9,
+      "frameEnd": 25,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 104
+  }
+}

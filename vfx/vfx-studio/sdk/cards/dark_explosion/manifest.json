@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "dark_explosion",
+  "name": "暗星反转虚空爆",
+  "triggers": [
+    "暗影爆裂",
+    "暗爆",
+    "黑星爆",
+    "dark_explosion"
+  ],
+  "tags": [
+    "消散",
+    "暗影",
+    "爆炸",
+    "反色",
+    "虚空",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "shadow",
+  "subCategory": "反色暗爆",
+  "paletteId": "elem_void",
+  "summary": "复刻 patch-gg/pixelfx 反色暗影大爆：微粒卷入脉动暗核，黑色十字星劈开白热闪光，灼边黑曜巨球抛出亮边碎块与浓烟后坍缩。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "inversion_star",
+      "name": "黑星反色爆闪与灼边黑球",
+      "material": "arcane",
+      "timing": "0-23"
+    },
+    {
+      "role": "dark_shards_smoke",
+      "name": "飞溅亮边暗屑与虚空浓烟",
+      "material": "impact",
+      "timing": "5-25"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

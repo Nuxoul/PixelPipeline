@@ -1,0 +1,39 @@
+{
+  "groupRole": "emp_blast",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 6,
+    "dissipateFrame": 27
+  },
+  "parts": [
+    {
+      "role": "emp_dome",
+      "name": "滚动扫描线故障撕裂穹顶",
+      "zOrder": 30,
+      "frameStart": 5,
+      "peakFrame": 12,
+      "frameEnd": 24,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "emp_arcs",
+      "name": "引爆辐射电弧与死像素崩落",
+      "zOrder": 44,
+      "frameStart": 0,
+      "peakFrame": 7,
+      "frameEnd": 27,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      78
+    ],
+    "impactPoint": [
+      64,
+      78
+    ],
+    "groundY": 96
+  }
+}

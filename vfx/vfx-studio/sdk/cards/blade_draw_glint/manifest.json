@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "blade_draw_glint",
+  "name": "拔刀寒芒起势",
+  "triggers": [
+    "拔刀",
+    "寒芒",
+    "居合",
+    "blade_draw_glint",
+    "剑光预闪"
+  ],
+  "tags": [
+    "起势",
+    "居合",
+    "寒芒",
+    "斩击前摇",
+    "近战"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "melee",
+  "subCategory": "居合蓄势",
+  "paletteId": "azure",
+  "summary": "刀镡气旋向心收缩，紧接着爆出非对称水平长寒芒与 2 帧锐利停顿，附带微弱刀鞘余晖。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "draw_charge",
+      "name": "刀镡聚气旋流",
+      "material": "wind",
+      "timing": "0-10"
+    },
+    {
+      "role": "draw_glint",
+      "name": "非对称居合寒芒",
+      "material": "steel",
+      "timing": "5-15"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

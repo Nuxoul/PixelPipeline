@@ -12,7 +12,7 @@ import { createRegistry } from "./sdk/assets/registry.js";
 import { encodePngRgba } from "./sdk/core/media-encode.js";
 import { buildClip } from "./sdk/export/pp-clip.js";
 import { keepUndo, textRev } from "./sdk/export/pp-effects.mjs";
-import { compileFile } from "./app/graph-state.js";
+import { compileVfxFile as compileFile } from "./sdk/core/vfx-file.js";
 import { PLAIN_NAME, buildPromptForTarget, normalizeImportsToSdkWeb, staticSafetyCheck, runSandboxTest, readGeneratedManifest, writeGeneratedManifest, saveBackupSnapshot, hasBackupSnapshot } from "./ai/generator.mjs";
 import { describeModules, renderInHelper, whyNot, PREVIEW_MS } from "./ai/pp-sandbox/client.mjs";
 import { studioRegistry, modulesOf } from "./ai/pp-sandbox/studio.mjs";
@@ -35,7 +35,7 @@ async function passed(b) {
   if (typeof b.code !== "string" || !b.code.trim()) throw fail(400, "code is missing");
   const source = normalizeImportsToSdkWeb(b.code.replace(/^\s*```(?:js|javascript|mjs)?\s*\r?\n|\r?\n```\s*$/g, "").trim()), s = staticSafetyCheck(source);
   if (!s.ok) throw fail(422, s.issues.join("\n"), { problems: s.issues });
-  const t = await runSandboxTest(source, kind, 2500, b.sound === true);
+  const t = await runSandboxTest(source, kind, 2500, b.sound === true, null, { craft: false });
   if (!t.ok) throw fail(422, t.error, { problems: [t.error] });
   if (!PLAIN_NAME.test(t.meta?.id || "")) throw fail(422, "The id must be a plain name: letters, digits, _ and -, at most 80");
   const id = t.meta.id, [d] = await describeModules([{ kind, id, source }]);

@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "black_hole_vortex",
+  "name": "引力透镜黑洞漩涡",
+  "triggers": [
+    "黑洞漩涡",
+    "黑洞",
+    "引力奇点",
+    "black_hole_vortex",
+    "black_hole"
+  ],
+  "tags": [
+    "起势",
+    "暗影",
+    "黑洞",
+    "引力",
+    "虚空",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "shadow",
+  "subCategory": "引力黑洞",
+  "paletteId": "elem_void",
+  "summary": "复刻 patch-gg/pixelfx 引力透镜黑洞：倾斜分层吸积盘在黑洞上方与下方发生真实光线弯曲，伴随多普勒亮暗差、光子环与被拉丝吞噬的碎岩。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "accretion_lens",
+      "name": "引力弯曲吸积盘与黑曜视界",
+      "material": "arcane",
+      "timing": "0-23"
+    },
+    {
+      "role": "infall_debris",
+      "name": "螺旋吸入流光与潮汐拉丝碎岩",
+      "material": "wind",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

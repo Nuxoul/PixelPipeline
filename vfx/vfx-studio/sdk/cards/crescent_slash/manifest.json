@@ -1,0 +1,58 @@
+{
+  "format": "vfx-card/1",
+  "id": "crescent_slash",
+  "name": "弯月疾斩",
+  "triggers": [
+    "月牙",
+    "斩击",
+    "刀光",
+    "剑气",
+    "crescent_slash",
+    "slash"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "斩击",
+    "刀光",
+    "弯月",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "高速斩弧",
+  "paletteId": "azure",
+  "summary": "复刻 patch-gg/pixelfx 经典斜椭圆锥形刀光：2 帧极速挥斩、白热外刃、内层回声弧、Bayer 点迹拖尾与弹跳火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "echo_arc",
+      "name": "内层刀风回声弧",
+      "material": "wind",
+      "timing": "1-14"
+    },
+    {
+      "role": "main_slash",
+      "name": "主弯月白刃斩弧",
+      "material": "steel",
+      "timing": "0-16"
+    },
+    {
+      "role": "slash_sparks",
+      "name": "斩末星芒与弹跳火星",
+      "material": "steel",
+      "timing": "2-18"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 140,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

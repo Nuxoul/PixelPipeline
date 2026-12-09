@@ -1,0 +1,49 @@
+{
+  "format": "vfx-card/1",
+  "id": "spin_slash",
+  "name": "旋风周身回斩",
+  "triggers": [
+    "旋风斩",
+    "回旋斩",
+    "360斩",
+    "spin_slash"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "AOE",
+    "环斩",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "周身环斩",
+  "paletteId": "jade",
+  "summary": "刀刃在倾斜透视平面绕身 360° 疾旋：远半环切入后景、近半环凌厉掠过前景，闭合瞬间白闪并甩出离心火花。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "spin_ring",
+      "name": "360°倾斜透视旋风斩环",
+      "material": "steel",
+      "timing": "0-17"
+    },
+    {
+      "role": "spin_sparks",
+      "name": "离心切线火星与风尘",
+      "material": "wind",
+      "timing": "3-19"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "void_orb",
+  "name": "虚空吞噬暗球",
+  "triggers": [
+    "虚空暗球",
+    "暗球",
+    "虚空球",
+    "void_orb"
+  ],
+  "tags": [
+    "起势",
+    "暗影",
+    "虚空",
+    "黑球",
+    "引力",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "shadow",
+  "subCategory": "虚空暗球",
+  "paletteId": "elem_void",
+  "summary": "悬空黑曜暗球表面爬行苍白电光边缘，周围卷起幽暗螺旋漩涡不断向内拉扯微粒与弯曲星芒。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "void_vortex_arms",
+      "name": "虚空旋涡涡流与内吸微粒",
+      "material": "wind",
+      "timing": "0-23"
+    },
+    {
+      "role": "black_sphere",
+      "name": "黑曜暗球与游走亮边视界",
+      "material": "arcane",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

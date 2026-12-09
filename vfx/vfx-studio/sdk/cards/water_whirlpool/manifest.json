@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "water_whirlpool",
+  "name": "激流螺旋水涡",
+  "triggers": [
+    "水涡激浪",
+    "漩涡",
+    "水涡",
+    "水浪",
+    "water_whirlpool",
+    "whirlpool"
+  ],
+  "tags": [
+    "过程",
+    "水流",
+    "漩涡",
+    "水花",
+    "持续",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "water_nature_scifi",
+  "subCategory": "水流漩涡",
+  "paletteId": "azure",
+  "summary": "复刻 patch-gg/pixelfx 俯视深海漩涡：对数螺旋白沫水臂急速旋入深邃涡眼，远侧漏斗壁受光泛亮，泡沫碎沫沿流线飞旋闪烁。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "vortex_water",
+      "name": "对数螺旋泡沫水涡与深眼",
+      "material": "wind",
+      "timing": "0-23"
+    },
+    {
+      "role": "foam_flecks",
+      "name": "旋入白沫细丝与闪耀水光",
+      "material": "wind",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

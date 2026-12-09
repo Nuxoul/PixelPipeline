@@ -1,0 +1,48 @@
+{
+  "groupRole": "holy_pillar",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 9,
+    "dissipateFrame": 27
+  },
+  "parts": [
+    {
+      "role": "sun_iris",
+      "name": "天顶圣阳虹膜与刻度光芒",
+      "zOrder": 36,
+      "frameStart": 0,
+      "peakFrame": 9,
+      "frameEnd": 26,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "fan_shafts",
+      "name": "七道扇形汇聚圣光柱",
+      "zOrder": 24,
+      "frameStart": 2,
+      "peakFrame": 11,
+      "frameEnd": 27,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "floor_sigil_holy",
+      "name": "地面汇聚圣印与飘升星尘",
+      "zOrder": 16,
+      "frameStart": 6,
+      "peakFrame": 12,
+      "frameEnd": 27,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      102
+    ],
+    "impactPoint": [
+      64,
+      102
+    ],
+    "groundY": 102
+  }
+}

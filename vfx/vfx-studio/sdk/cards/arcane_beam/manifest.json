@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "arcane_beam",
+  "name": "双螺旋奥术射线",
+  "triggers": [
+    "奥术光束",
+    "奥术射线",
+    "螺旋光束",
+    "arcane_beam"
+  ],
+  "tags": [
+    "过程",
+    "奥术",
+    "光束",
+    "射线",
+    "螺旋",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "arcane",
+  "subCategory": "螺旋射线",
+  "paletteId": "amethyst",
+  "summary": "炽白核心激光向右持续贯射，双股逆向螺旋能量丝缠绕奔涌、能量脉冲节节推进，发射端聚闪而命中端狂喷星火。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "beam_core",
+      "name": "炽白奥术主光束与脉冲节",
+      "material": "arcane",
+      "timing": "0-23"
+    },
+    {
+      "role": "helical_strands",
+      "name": "双股缠绕螺旋能量丝与尾端火花",
+      "material": "lightning",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

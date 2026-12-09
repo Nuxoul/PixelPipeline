@@ -1,0 +1,39 @@
+{
+  "groupRole": "rift_shatter_fade",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 4,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "void_rift",
+      "name": "黑曜暗核锯齿裂隙拉链缝合",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 21,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "crystal_shards",
+      "name": "旋转棱面碎晶与闭合星芒",
+      "zOrder": 44,
+      "frameStart": 1,
+      "peakFrame": 6,
+      "frameEnd": 23,
+      "audioMaterial": "ice"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

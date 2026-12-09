@@ -1,0 +1,85 @@
+/* PixelPipeline: the export window, its menu and the line at the bottom; the AI settings and what we added to the generation (ai-*.tsx). On upstream's tokens, dark and light */
+.ppx-dim { color: var(--text-3); font-size: 11.5px; line-height: 1.55; }
+.ppx-grow { flex: 1; }
+.ppx-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; }
+.ppx-title .ppx-dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-modal.ppx-engine { width: min(660px, 94vw); background: var(--bg-surface-1); }
+.v2-modal.ppx-small { width: min(480px, 92vw); background: var(--bg-surface-1); }
+.ppx-form { display: flex; flex-direction: column; gap: 11px; font-size: 12.5px; }
+.ppx-row { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 10px; color: var(--text-2); }
+.ppx-form .v2-input, .ppx-form .v2-select { height: 32px; width: 100%; font-size: 12.5px; }
+.ppx-checks { display: flex; flex-wrap: wrap; gap: 7px; }
+.ppx-checks label { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); cursor: pointer; color: var(--text-2); }
+.ppx-checks label.on { border-color: var(--accent-lime-border); background: var(--accent-lime-soft); color: var(--text-1); }
+.ppx-checks input { accent-color: var(--accent-lime); }
+.ppx-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ppx-grid.two { grid-template-columns: 1fr 2fr; }
+.ppx-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text-3); font-size: 11.5px; }
+.ppx-form fieldset { margin: 0; padding: 8px 12px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); min-width: 0; }
+.ppx-form legend { padding: 0 6px; color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.ppx-warn { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); font-size: 12px; line-height: 1.55; }
+.ppx-warn svg { flex: none; margin-top: 3px; }
+.ppx-result { display: flex; flex-direction: column; gap: 5px; padding: 11px 13px; border: 1px solid var(--accent-lime-border); border-radius: var(--r-md); background: var(--bg-surface-2); line-height: 1.6; overflow-wrap: anywhere; }
+.ppx-result.bad { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.ppx-result code, .ppx-cmd code { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-2); user-select: all; }
+.ppx-ok { display: flex; align-items: center; gap: 7px; color: var(--accent-lime); }
+.ppx-words p { margin: 0 0 10px; font-size: 13px; line-height: 1.7; color: var(--text-2); }
+.ppx-cmd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: var(--r-sm); background: var(--bg-input); border: 1px solid var(--border-strong); }
+
+.v2-pop-menu.ppx-menu { right: 0; width: 316px; padding: 6px; background: var(--bg-surface-1); }
+.ppx-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-1); text-align: left; cursor: pointer; font-family: inherit; }
+.ppx-item svg { flex: none; margin-top: 2px; color: var(--text-3); }
+.ppx-item span { display: flex; flex-direction: column; gap: 2px; }
+.ppx-item b { font-size: 12.5px; font-weight: 600; }
+.ppx-item small { font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.ppx-item:hover:not(:disabled) { background: var(--bg-surface-2b); }
+.ppx-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.ppx-menu-note { padding: 4px 10px 6px; }
+
+.ppx-note { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 95; display: flex; align-items: center; gap: 11px; max-width: min(760px, 92vw); padding: 9px 12px 9px 15px; border-radius: 12px; border: 1px solid var(--accent-lime-border); background: var(--bg-surface-2); color: var(--text-1); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5); font-size: 12.5px; }
+.ppx-note.bad { border-color: var(--danger); }
+.ppx-note-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ppx-note-text span { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+.ppx-note button { flex: none; }
+
+/* the AI settings */
+.ppx-ai { font-size: 12.5px; }
+.ppx-now { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.ppx-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; flex-wrap: wrap; }
+.ppx-line.left { justify-content: flex-start; gap: 6px; }
+.ppx-cli { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
+.ppx-path { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; text-align: left; }
+.ppx-with { display: flex; gap: 7px; min-width: 0; }
+.ppx-with .v2-input { flex: 1; min-width: 0; }
+.ppx-with .v2-btn { height: 32px; flex: none; }
+.ppx-with .v2-btn.icon { width: 32px; }
+.ppx-with-text { display: inline-flex; align-items: center; gap: 10px; }
+.ppx-models { display: flex; flex-direction: column; gap: 7px; margin-left: 102px; padding: 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg-surface-2); }
+.ppx-models .ppx-line { flex-wrap: nowrap; }
+.ppx-models .ppx-line .ppx-dim { flex: none; white-space: nowrap; }
+.ppx-model-list { display: flex; flex-direction: column; max-height: 250px; overflow-y: auto; }
+.ppx-model-list button { display: flex; align-items: center; gap: 8px; flex: none; min-height: 29px; padding: 3px 9px; border: 0; border-radius: 5px; background: none; color: var(--text-1); font-size: 12px; text-align: left; cursor: pointer; }
+.ppx-model-list button:hover { background: var(--bg-surface-3); }
+.ppx-model-list button.on { background: var(--accent-lime-soft); color: var(--accent-lime); }
+.ppx-model-list i { padding: 0 6px; border-radius: 4px; background: rgba(229, 181, 103, 0.18); color: var(--warn); font-size: 11px; font-style: normal; }
+.ppx-model-list small { margin-left: auto; color: var(--text-3); }
+.ppx-form > .ppx-warn { margin-left: 102px; }
+.ppx-engine .ppx-form > .ppx-warn { margin-left: 0; }
+.ppx-probe { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; flex: 1; line-height: 1.6; }
+.ppx-probe span { overflow-wrap: anywhere; }
+.ppx-probe details { font-size: 11px; color: var(--text-3); }
+.ppx-probe summary { cursor: pointer; }
+
+/* generating */
+.ppx-kinds { display: flex; align-items: center; gap: 8px; }
+.ppx-cost { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.ppx-cost .ppx-link:last-child { margin-left: auto; }
+.ppx-link { padding: 0; border: 0; background: none; color: var(--text-3); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-focus); cursor: pointer; }
+.ppx-link:hover { color: var(--text-1); }
+.ppx-fail { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--danger); border-radius: 10px; background: var(--danger-soft); color: var(--text-1); font-size: 12px; }
+.ppx-fail.soft { border-color: var(--warn); background: rgba(229, 181, 103, 0.1); }
+.ppx-fail.soft > svg { color: var(--warn); }
+.ppx-fail > svg { flex: none; margin-top: 3px; color: var(--danger); }
+.ppx-fail .v2-btn { flex: none; }
+.ppx-trace { display: flex; flex-direction: column; gap: 6px; }
+.ppx-trace textarea { width: 100%; height: 128px; font-size: 11.5px; line-height: 1.55; }

@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "magic_circle",
+  "name": "透视符文法阵咏唱",
+  "triggers": [
+    "法阵",
+    "魔法阵",
+    "符文",
+    "magic_circle",
+    "rune_circle"
+  ],
+  "tags": [
+    "起势",
+    "奥术",
+    "法阵",
+    "符文",
+    "光柱",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "arcane",
+  "subCategory": "透视法阵",
+  "paletteId": "amethyst",
+  "summary": "复刻 patch-gg/pixelfx 法阵咏唱：地面透视双环与六芒星逐笔描出、8 枚像素符文依次升浮亮起、双光点追逐加速后冲起破散奥术光柱。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "floor_circle",
+      "name": "自绘透视双环与六芒星",
+      "material": "arcane",
+      "timing": "0-26"
+    },
+    {
+      "role": "floating_runes",
+      "name": "8 枚逐一点亮悬浮像素符文",
+      "material": "arcane",
+      "timing": "4-25"
+    },
+    {
+      "role": "cast_column",
+      "name": "奥术冲天光柱与攀升光环",
+      "material": "arcane",
+      "timing": "12-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

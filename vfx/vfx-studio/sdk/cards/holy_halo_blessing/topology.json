@@ -1,0 +1,39 @@
+{
+  "groupRole": "holy_halo_blessing",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "light_cone",
+      "name": "垂落圣光柔锥与地面光晕",
+      "zOrder": 18,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "golden_halo",
+      "name": "顶部流光圣环与飘落星辉",
+      "zOrder": 36,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      27
+    ],
+    "impactPoint": [
+      64,
+      26
+    ],
+    "groundY": 104
+  }
+}

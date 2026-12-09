@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "ember_dissolve_plume",
+  "name": "炽烬翻涌烟浪消散",
+  "triggers": [
+    "灰烬",
+    "烟散",
+    "爆烟",
+    "余烬",
+    "ember_dissolve_plume",
+    "smoke_bomb"
+  ],
+  "tags": [
+    "消散",
+    "烟雾",
+    "余烬",
+    "爆炸余韵",
+    "火焰",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "烟烬消散",
+  "paletteId": "elem_fire",
+  "summary": "复刻 patch-gg/pixelfx 分层冷却烟爆：爆心焰团逐阶降温并化作柔滑多层半透明像素烟浪翻涌上升，尾段飘散高对比余烬火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "plume_flash",
+      "name": "爆心初燃与冲击环",
+      "material": "fire",
+      "timing": "0-11"
+    },
+    {
+      "role": "cooling_smoke",
+      "name": "分层冷却烟浪与升腾余烬",
+      "material": "wind",
+      "timing": "1-26"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

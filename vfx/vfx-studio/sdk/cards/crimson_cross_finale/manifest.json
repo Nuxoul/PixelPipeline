@@ -1,0 +1,59 @@
+{
+  "format": "vfx-card/1",
+  "id": "crimson_cross_finale",
+  "name": "猩红交叉绝杀·三段范式",
+  "triggers": [
+    "三段绝杀",
+    "猩红绝杀",
+    "绝杀",
+    "复合范式",
+    "crimson_cross_finale",
+    "大招范式"
+  ],
+  "tags": [
+    "完整复合",
+    "起势",
+    "过程",
+    "消散",
+    "三段式",
+    "交叉斩",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "composite",
+  "themeCategory": "weapon_martial",
+  "subCategory": "三段绝杀范式",
+  "paletteId": "crimson",
+  "summary": "贯通「起势居合聚气 -> 过程交叉双斩 -> 消散爆星与余烬烟浪」的完整三幕复合示范卡，展示标准时空编排。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "finale_windup",
+      "name": "居合奇点聚气寒芒",
+      "material": "wind",
+      "timing": "0-9"
+    },
+    {
+      "role": "finale_cross",
+      "name": "猩红交叉双绝斩",
+      "material": "steel",
+      "timing": "6-19"
+    },
+    {
+      "role": "finale_aftermath",
+      "name": "爆星气浪与烟烬消散",
+      "material": "fire",
+      "timing": "10-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

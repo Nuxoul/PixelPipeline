@@ -303,6 +303,16 @@ export function fxDrag(e, frame, ddx, ddy) {
   return { dx: Math.round(x) || 0, dy: Math.round(y) || 0 };
 }
 
+/** a pixel over another one. Solid ones just lie on it; effects of the new page have soft, half transparent ones too */
+function over(dst, d, src, s) {
+  const a = src[s + 3], b = dst[d + 3];
+  if (!a) return;
+  if (a === 255 || !b) { dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]; dst[d + 3] = a; return; }
+  const A = a / 255, B = b / 255, o = A + B * (1 - A);
+  for (let k = 0; k < 3; k++) dst[d + k] = Math.round((src[s + k] * A + dst[d + k] * B * (1 - A)) / o);
+  dst[d + 3] = Math.round(o * 255);
+}
+
 const merged = new WeakMap();
 /** the two pictures of an effect for a layer he chose: all of it in front of him or behind him (its own back part stays under its own front part) → { back, front } */
 export function layerStrips(back, front, layer) {
@@ -310,7 +320,7 @@ export function layerStrips(back, front, layer) {
   let all = back && front ? merged.get(front) : back || front;
   if (!all) {
     all = new Uint8ClampedArray(back);
-    for (let i = 3; i < all.length; i += 4) if (front[i]) { all[i - 3] = front[i - 3]; all[i - 2] = front[i - 2]; all[i - 1] = front[i - 1]; all[i] = front[i]; }
+    for (let i = 0; i < all.length; i += 4) over(all, i, front, i);
     merged.set(front, all);
   }
   return layer === "front" ? { back: null, front: all } : { back: all, front: null };
@@ -394,7 +404,7 @@ export function drawFx(dst, w, h, strip, clip, cell, { cx, base }) {
   const p = fxSprite(strip, clip, cell), X = cx + cell.dx - p.ax, Y = base + cell.dy + 0.5 - p.ay;
   for (let y = Math.max(0, -Y); y < p.h && y + Y < h; y++) for (let x = Math.max(0, -X); x < p.w && x + X < w; x++) {
     const o = (y * p.w + x) * 4, d = ((y + Y) * w + x + X) * 4;
-    if (p.rgba[o + 3]) for (let k = 0; k < 4; k++) dst[d + k] = p.rgba[o + k];
+    over(dst, d, p.rgba, o);
   }
 }
 

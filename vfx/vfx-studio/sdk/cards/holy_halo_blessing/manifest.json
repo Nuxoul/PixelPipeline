@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "holy_halo_blessing",
+  "name": "圣环祝圣光锥",
+  "triggers": [
+    "圣光祝福",
+    "圣环",
+    "祝福",
+    "holy_halo_blessing",
+    "blessing",
+    "halo"
+  ],
+  "tags": [
+    "起势",
+    "圣光",
+    "光环",
+    "增益",
+    "祝福",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "holy",
+  "subCategory": "圣光祝圣",
+  "paletteId": "elem_holy",
+  "summary": "复刻 patch-gg/pixelfx 圣环祝福：头顶浮现流光环绕的金色圣环，柔美圣光锥自上垂落，细碎星辉随光柱飘洒闪烁。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "light_cone",
+      "name": "垂落圣光柔锥与地面光晕",
+      "material": "arcane",
+      "timing": "0-23"
+    },
+    {
+      "role": "golden_halo",
+      "name": "顶部流光圣环与飘落星辉",
+      "material": "arcane",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

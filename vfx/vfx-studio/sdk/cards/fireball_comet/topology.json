@@ -1,0 +1,39 @@
+{
+  "groupRole": "fireball_comet",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 10,
+    "dissipateFrame": 22
+  },
+  "parts": [
+    {
+      "role": "comet_tail",
+      "name": "撕裂焰尾与冷却烟团",
+      "zOrder": 24,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 23,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "fireball_head",
+      "name": "沸腾白热火球核与日冕",
+      "zOrder": 34,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 23,
+      "audioMaterial": "fire"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      98,
+      64
+    ],
+    "impactPoint": [
+      98,
+      64
+    ],
+    "groundY": 96
+  }
+}

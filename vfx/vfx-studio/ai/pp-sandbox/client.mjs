@@ -15,6 +15,7 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { CARD_SIZE } from "../../sdk/core/pp-card-frames.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), STUDIO = path.join(HERE, "..", ".."), [major, minor] = process.versions.node.split(".").map(Number), WIN = process.platform === "win32";
 const START_MS = 15000, MAX_ANSWER = 300 * 1024 * 1024, MAX_HEAD = 10 * 1024 * 1024, MAX_RSS = 900 * 1024 * 1024, IDLE_MS = 5 * 60000;
@@ -175,14 +176,14 @@ export async function describeModules(list, opts) {
 /** can AI-written code be run on this computer? → null, or the sentence for him */
 export async function whyNot() { const [r] = await describeModules([{ kind: "body", id: "try", source: "export default { id: 'try', name: 'try', draw() {} };" }]); return r.refused ? r.error : null; }
 
-export async function checkModule(source, kind, { customAudio = false, ms = 2500, signal = null } = {}) {
+export async function checkModule(source, kind, { customAudio = false, contractCheck = null, ms = 2500, signal = null } = {}) {
   try {
-    const h = headOf((await ask({ op: "check", modules: clean([{ kind, id: "new", source }]), job: JSON.stringify({ op: "check", kind, customAudio }) }, { ms, signal })).m);
+    const h = headOf((await ask({ op: "check", modules: clean([{ kind, id: "new", source }]), job: JSON.stringify({ op: "check", kind, customAudio, contractCheck }) }, { ms, signal })).m);
     return h.ok === true && h.meta ? { ok: true, meta: data(h.meta) } : { ok: false, error: text(h.error, 2000) || "?" };
   } catch (e) { return e.cancelled ? { ok: false, cancelled: true, error: "已取消生成" } : { ok: false, error: e.timeout ? `Sandbox execution timed out after ${ms}ms (possible infinite loop)` : e.said || e.message, ...(e.refused ? { refused: true } : {}) }; }
 }
 
-const job = (op, modules, more, { ms, signal = null }) => careful(modules, ms, async () => { const { m, bytes } = await ask({ op, modules: clean(modules), job: JSON.stringify({ op, ...more }) }, { ms, signal }); return { h: headOf(m), bytes }; });
+const job = (op, modules, more, { ms, signal = null }) => careful(modules, ms, async () => { const { m, bytes } = await ask({ op, modules: clean(modules), job: JSON.stringify({ op, stages: modules.map(m => m.stage || null), ...more }) }, { ms, signal }); return { h: headOf(m), bytes }; });
 /** the sizes of what is asked for, not more than a server can hold */
 function sizes(project) {
   const W = project?.stage?.width, H = project?.stage?.height, N = project?.clip?.frameCount, size = W * H * 4;
@@ -190,13 +191,21 @@ function sizes(project) {
   return { W, H, N, size };
 }
 
-/** one frame → { front, back } */
+/** where a layer is on the canvas (the frame with the handles on the stage): four whole numbers that are on it, else null */
+function box(b, W, H) {
+  const [minX, minY, maxX, maxY] = ["minX", "minY", "maxX", "maxY"].map(k => b?.[k]);
+  return [minX, minY, maxX, maxY].every(Number.isInteger) && minX >= 0 && minY >= 0 && minX <= maxX && minY <= maxY && maxX < W && maxY < H ? { minX, minY, maxX, maxY } : null;
+}
+
+/** one frame → { front, back, layerBoundsById } */
 export async function frameInHelper({ project, palettes = [], modules, frame, whitebox = false }, { ms = PREVIEW_MS, signal = null } = {}) {
-  const { size } = sizes(project), { h, bytes } = await job("frame", modules, { project, palettes, frame, whitebox }, { ms, signal });
+  const { W, H, size } = sizes(project), { h, bytes } = await job("frame", modules, { project, palettes, frame, whitebox }, { ms, signal });
   if (h.ok !== true) throw no(text(h.error, 400) || "特效画不出来");
   if (bytes?.length !== 2 * size) throw no("特效的代码回的画面大小不对");
   const cut = at => new Uint8ClampedArray(Uint8Array.prototype.slice.call(bytes, at, at + size).buffer);
-  return { front: cut(0), back: cut(size) };
+  const bounds = {}, told = h.bounds && typeof h.bounds === "object" ? h.bounds : {};
+  for (const id of new Set(project.layers.flatMap(l => [l.id, l.parentCompositeId]))) if (typeof id === "string" && id !== "__proto__" && Object.hasOwn(told, id)) { const b = box(told[id], W, H); if (b) bounds[id] = b; }
+  return { front: cut(0), back: cut(size), layerBoundsById: bounds };
 }
 
 /** the small picture of a texture → rgba */
@@ -206,14 +215,21 @@ export async function textureInHelper({ module, id, w, h: high, rgb }, { ms = PR
   return new Uint8ClampedArray(Uint8Array.prototype.slice.call(bytes).buffer);
 }
 
+/** the looping picture of a reference card whose code is from outside → [rgba 128×128]. rgb: the seven colours */
+export async function cardInHelper({ module, rgb, count = 24 }, { ms = PREVIEW_MS } = {}) {
+  const size = CARD_SIZE * CARD_SIZE * 4, { h, bytes } = await job("card", [module], { rgb, count }, { ms }), n = (bytes?.length || 0) / size;
+  if (h.ok !== true || !Number.isInteger(n) || n < 1 || n > count) throw no(text(h.error, 400) || "这张卡画不出来");
+  return Array.from({ length: n }, (_, i) => new Uint8ClampedArray(Uint8Array.prototype.slice.call(bytes, i * size, (i + 1) * size).buffer));
+}
+
 export async function renderInHelper({ project, heard = null, palettes = [], modules, audio = false }, { ms = EXPORT_MS, signal = null } = {}) {
   const { W, H, N, size } = sizes(project), { h, bytes } = await job("render", modules, { project, palettes, audio, ...(heard ? { heard } : {}) }, { ms, signal });
   if (h.ok !== true) throw no(text(h.error, 400) || "特效画不出来");
   // the sizes are ours, not what it says
   const samples = h.audio && !h.audio.error ? num(h.audio.samples, 0, 1e7, 0) : 0;
   if (h.frames !== N || !Number.isInteger(samples) || (bytes?.length || 0) !== N * 2 * size + (samples ? 4 * samples * 4 : 0)) throw no("特效的代码回的画面大小不对");
-  const cut = (at, len) => Uint8Array.prototype.slice.call(bytes, at, at + len), frames = Array.from({ length: N }, (_, f) => ({ front: new Uint8ClampedArray(cut(f * 2 * size, size).buffer), back: new Uint8ClampedArray(cut((f * 2 + 1) * size, size).buffer) })), layers = new Set(project.layers.map(l => l.id));
-  const telemetry = (Array.isArray(h.telemetry) ? h.telemetry : []).slice(0, 100000).map(t => { const o = {}; for (const k of t && typeof t === "object" ? Object.keys(t).slice(0, 40) : []) if (KEY.test(k) && !BAD.has(k)) { const v = t[k]; if (k === "layerId") { if (layers.has(v)) o[k] = v; } else if (typeof v === "number" || typeof v === "boolean" || v === null) o[k] = v; } return o; }).filter(t => layers.has(t.layerId));
+  const cut = (at, len) => Uint8Array.prototype.slice.call(bytes, at, at + len), frames = Array.from({ length: N }, (_, f) => ({ front: new Uint8ClampedArray(cut(f * 2 * size, size).buffer), back: new Uint8ClampedArray(cut((f * 2 + 1) * size, size).buffer) })), layers = new Map(project.layers.map(l => [l.id, l.parentCompositeId || null]));
+  const telemetry = (Array.isArray(h.telemetry) ? h.telemetry : []).slice(0, 100000).map(t => { const o = {}; for (const k of t && typeof t === "object" ? Object.keys(t).slice(0, 40) : []) if (KEY.test(k) && !BAD.has(k)) { const v = t[k]; if (k === "layerId") { if (layers.has(v)) o[k] = v; } else if (typeof v === "number" || typeof v === "boolean" || v === null) o[k] = v; } if (layers.has(o.layerId)) { o.parentCompositeId = layers.get(o.layerId); const b = box(t.bounds, W, H); for (const k of ["minX", "minY", "maxX", "maxY"]) { if (b) o[k] = b[k]; else delete o[k]; } } return o; }).filter(t => layers.has(t.layerId));
   const render = { width: W, height: H, frameCount: N, fps: project.clip.fps || 24, frames, telemetry };
   if (!samples) return { render, audio: null };
   const track = i => { const a = new Float32Array(cut(N * 2 * size + i * samples * 4, samples * 4).buffer); for (let k = 0; k < a.length; k++) if (!(Math.abs(a[k]) <= 4)) a[k] = 0; return a; };

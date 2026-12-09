@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "feather_burst",
+  "name": "圣羽漫天飘散",
+  "triggers": [
+    "圣羽飘散",
+    "羽毛",
+    "圣羽",
+    "feather_burst",
+    "feathers"
+  ],
+  "tags": [
+    "消散",
+    "圣光",
+    "羽毛",
+    "飘散",
+    "唯美",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "holy",
+  "subCategory": "圣羽消散",
+  "paletteId": "elem_holy",
+  "summary": "复刻 patch-gg/pixelfx 圣羽绽放：纯净圣白光团爆开，抛出 14 根精致弧形圣羽急刹减速后如树叶般左右摇摆飘沉，伴细绒金尘渐隐。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "holy_pop",
+      "name": "洁白圣光爆团与光环",
+      "material": "arcane",
+      "timing": "0-11"
+    },
+    {
+      "role": "rocking_feathers",
+      "name": "摇摆飘落像素圣羽与金绒",
+      "material": "wind",
+      "timing": "1-26"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

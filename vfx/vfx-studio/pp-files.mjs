@@ -15,12 +15,13 @@ import path from "node:path";
 import { fileOfKey, newEffect, keepUndo, textRev, moveFile, allOrNothing, inUse } from "./sdk/export/pp-effects.mjs";
 import { runEngineExport, loadStudioRegistry } from "./sdk/export/node-export.mjs";
 import { safeBaseName, ENGINE_TARGETS } from "./sdk/export/engine-export.js";
-import { compileFile } from "./app/graph-state.js";
+import { compileVfxFile as compileFile } from "./sdk/core/vfx-file.js";
 import { renderAny } from "./ai/pp-sandbox/studio.mjs";
 import { encodePngRgba, encodeWavPcm16 } from "./sdk/core/media-encode.js";
 import { SR } from "./sdk/audio/dsp_core.js";
+import { overBlack } from "./sdk/export/pp-film.js";
 
-const EXT = ".vfx.json", KEEP_OUT = new Set(["exports"]);
+const EXT = ".vfx.json", KEEP_OUT = new Set(["exports", "_exports"]);
 const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more }), given = v => v !== undefined && v !== null && v !== "";
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } }, one = s => String(s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029"]+/g, " ").trim().slice(0, 60);
 const num = (v, lo, hi, name) => { const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw fail(400, `${name} 要在 ${lo} 到 ${hi} 之间`); return n; };
@@ -178,9 +179,9 @@ const POST = {
     const file = readJson(fileOfKey(b.key, dir), null), registry = await loadStudioRegistry(dir), size = given(b.size) ? Math.round(num(b.size, 256, 2048, "size")) : 1024;
     if (!file) throw fail(422, "这个特效的文件坏了");
     const { render: R, audio } = await renderAny(compileFile(file, registry), registry, { audio: b.sound !== false });
-    const frames = R.frames.map(f => { const out = new Uint8ClampedArray(f.front.length); for (let i = 0; i < out.length; i += 4) { const a = f.front[i + 3] / 255, d = f.back ? f.back[i + 3] / 255 : 0, o = a + d * (1 - a); if (o > 0) { for (let c = 0; c < 3; c++) out[i + c] = (f.front[i + c] * a + (f.back ? f.back[i + c] : 0) * d * (1 - a)) / o; out[i + 3] = o * 255; } } return Buffer.from(encodePngRgba(R.width, R.height, out)).toString("base64"); });
+    const frames = R.frames.map(f => { const out = new Uint8ClampedArray(f.front.length); for (let i = 0; i < out.length; i += 4) { const a = f.front[i + 3] / 255, d = f.back ? f.back[i + 3] / 255 : 0, o = a + d * (1 - a); if (o > 0) { for (let c = 0; c < 3; c++) out[i + c] = (f.front[i + c] * a + (f.back ? f.back[i + c] : 0) * d * (1 - a)) / o; out[i + 3] = o * 255; } } return Buffer.from(encodePngRgba(R.width, R.height, process.platform === "darwin" ? out : overBlack(out))).toString("base64"); });
     let r;
-    try { r = await encodeFramesToMp4({ frames, fps: R.fps, wavBase64: audio?.wetL?.length ? Buffer.from(encodeWavPcm16(audio.wetL, audio.wetR, SR)).toString("base64") : "", transparent: true, outSize: size }); } catch (err) { throw fail(/ENOENT|ffmpeg/i.test(err.message) ? 424 : 500, /ENOENT/i.test(err.message) ? "这台电脑上没有 ffmpeg，导不了 MP4（别的导出不用它）" : `MP4 没做成：${err.message.slice(0, 300)}`); }
+    try { r = await encodeFramesToMp4({ frames, fps: R.fps, wavBase64: audio?.wetL?.length ? Buffer.from(encodeWavPcm16(audio.wetL, audio.wetR, SR)).toString("base64") : "", transparent: true, outSize: size, outWidth: R.width * size / Math.max(R.width, R.height), outHeight: R.height * size / Math.max(R.width, R.height) }); } catch (err) { throw fail(/ENOENT|ffmpeg/i.test(err.message) ? 424 : 500, /ENOENT|没有 ffmpeg/i.test(err.message) ? "这台电脑上没有 ffmpeg，导不了 MP4（别的导出不用它）" : `MP4 没做成：${err.message.slice(0, 300)}`); }
     const name = safeBaseName(file.name || "vfx"), out = path.join(dir, "exports", name), full = path.join(out, `${name}_${size}${r.alphaFallback ? "" : "_alpha"}.mp4`);
     fs.mkdirSync(out, { recursive: true });
     fs.writeFileSync(full, r.buf);

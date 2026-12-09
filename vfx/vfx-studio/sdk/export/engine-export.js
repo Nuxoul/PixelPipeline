@@ -186,6 +186,13 @@ export function scaleNearest(buf, w, h, s) {
   return out;
 }
 
+/** every s-th pixel, the one in the middle of its s × s (for pictures that are too big for a cell) */
+function shrinkNearest(buf, size, s) {
+  const n = Math.floor(size / s), out = new Uint8Array(n * n * 4), m = s >> 1;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const so = ((y * s + m) * size + x * s + m) * 4; out.set(buf.subarray(so, so + 4), (y * n + x) * 4); }
+  return out;
+}
+
 // @section frames:pick | 从 N 帧里均匀挑 M 帧（保留首尾）
 export function pickFrameIndices(N, M) {
   if (!M || M >= N) return Array.from({ length: N }, (_, i) => i);
@@ -481,6 +488,12 @@ function rbxFit(prep, opts, max, cols, rows, pow2) {
   const cellMax = Math.floor(Math.min(max / cols, max / rows));
   const maxScale = opts.roblox.maxScale || 8;
   let size = prep.size, crop = 0;
+  // a picture bigger than the old 128 x 128 that doesn't fit: smaller as a whole, not with its edges cut off
+  const less = Math.max(prep.W, prep.H) > 128 ? Math.ceil(size / cellMax) : 1;
+  if (less > 1) {
+    const px = Math.min(cellMax, Math.ceil(size / less)), cell = pow2 ? Math.min(cellMax, 2 ** Math.ceil(Math.log2(px))) : px;
+    return { cols, rows, cells: cols * rows, cellMax, size: px * less, pad: 0, crop: 0, less, scale: 1 / less, cell, texW: cell * cols, texH: cell * rows };
+  }
   if (size > cellMax) { crop = size - cellMax; size = cellMax; }
   const pad0 = Math.max(0, Math.min(opts.padding, Math.floor((cellMax - size) / 2)));
   // biggest nearest-neighbour scale; padding may shrink for one more step (frames already keep a transparent margin)
@@ -516,7 +529,7 @@ function robloxPlan(prep, opts, warnings) {
       const c = rbxFit(prep, opts, max, cols, rows, false);
       if (!rateOk(c.cells)) continue;
       // sharpness first (up to 4x), then as few repeated cells as possible, then a squarer sheet
-      const score = Math.min(c.scale, 4) * 1000 - (c.cells - F) * 10 - Math.abs(cols - rows) - (c.crop ? 100000 : 0);
+      const score = Math.min(c.scale, 4) * 1000 - (c.cells - F) * 10 - Math.abs(cols - rows) - (c.crop || c.less ? 100000 * (c.less || 1) : 0);
       if (score > bestScore) { best = c; bestScore = score; }
     }
     g = { ...(best || rbxFit(prep, opts, max, Math.min(64, F), Math.ceil(F / Math.min(64, F)), false)), custom: true };
@@ -530,7 +543,7 @@ function robloxPlan(prep, opts, warnings) {
       if (M <= 4 || !rateOk(16)) g = c2;
       else if (M <= 16 || !rateOk(64)) g = c4;
       // more than 16 frames: 8x8 keeps them all, 4x4 has 4x the pixels per cell — keep frames unless 8x8 would be blurry
-      else g = (!c8.crop && (c8.scale >= 2 || c4.scale < 2)) ? c8 : c4;
+      else g = (!c8.crop && !c8.less && (c8.scale >= 2 || c4.scale < 2)) ? c8 : c4;
     }
   }
   const layoutName = g.custom ? `Custom ${g.cols}x${g.rows}` : `Grid${g.cols}x${g.rows}`;
@@ -545,7 +558,8 @@ function robloxPlan(prep, opts, warnings) {
     warnings.push(`Roblox ${layoutName} 只有 ${g.cells} 格，${M} 帧均匀抽成 ${distinct} 帧（命中帧保留）${g.custom ? "" : "；想多留帧可以试「自定义格子」"}`);
   }
   if (g.crop) warnings.push(`Roblox ${layoutName} 每格最多 ${g.cellMax}px，特效内容 ${prep.size}px 放不下，四周各裁掉 ${Math.ceil(g.crop / 2)}px`);
-  if (g.scale < 2) warnings.push(`Roblox ${layoutName} 每格 ${g.cellMax}px，只能按 1 倍放进去，在游戏里会有点糊（Roblox 会平滑粒子贴图）`);
+  if (g.less) warnings.push(`Roblox ${layoutName} 每格最多 ${g.cellMax}px，特效有 ${prep.size}px，整个缩到 1/${g.less} 放进去，细节会少一些${g.cols > 2 && !g.custom ? "；帧不多的话选 2×2 会清楚一些" : ""}`);
+  else if (g.scale < 2) warnings.push(`Roblox ${layoutName} 每格 ${g.cellMax}px，只能按 1 倍放进去，在游戏里会有点糊（Roblox 会平滑粒子贴图）`);
   return {
     ...g, idx, rate, cellSec: 1 / rate, cycleSec: g.cells / rate, distinct, layoutName,
     enumValue: g.custom ? 4 : { 2: 1, 4: 2, 8: 3 }[g.cols],
@@ -614,10 +628,10 @@ function exportRoblox(prep, opts, base, ctx) {
   for (const L of layers) {
     const scaled = new Map();   // repeated cells reuse the same scaled frame
     const frames = plan.idx.map(i => {
-      if (!scaled.has(i)) scaled.set(i, scaleNearest(crop(L.frames[i]), plan.size, plan.size, plan.scale));
+      if (!scaled.has(i)) scaled.set(i, plan.less ? shrinkNearest(crop(L.frames[i]), plan.size, plan.less) : scaleNearest(crop(L.frames[i]), plan.size, plan.size, plan.scale));
       return scaled.get(i);
     });
-    const { rgba } = packGrid(frames, plan.size * plan.scale, {
+    const { rgba } = packGrid(frames, Math.round(plan.size * plan.scale), {
       cols: plan.cols, rows: plan.rows, cell: plan.cell, gap: 0, texW: plan.texW, texH: plan.texH, border: 0
     });
     const img = `${base}${L.key}.png`;
@@ -675,7 +689,7 @@ function exportRoblox(prep, opts, base, ctx) {
   files.push({ path: `${dir}/PixelVfxPlayer.lua`, kind: "text", text: ROBLOX_PLAYER_LUA });
   if (opts.audio && ctx.hasAudio) files.push({ path: `${dir}/${base}.wav`, kind: "audio" });
 
-  const sheetDesc = `${plan.texW}x${plan.texH}，${plan.layoutName}，每格 ${plan.cell}px，像素放大 ${plan.scale} 倍，${C} 格 = ${plan.distinct} 个不同的帧`;
+  const sheetDesc = `${plan.texW}x${plan.texH}，${plan.layoutName}，每格 ${plan.cell}px，像素${plan.less ? `缩到 1/${plan.less}` : `放大 ${plan.scale} 倍`}，${C} 格 = ${plan.distinct} 个不同的帧`;
   const readme = [
     `${ctx.displayName} → Roblox`,
     ``,
@@ -699,7 +713,7 @@ function exportRoblox(prep, opts, base, ctx) {
     trimText(prep) || null,
     `格子：Roblox 会按顺序播完贴图里的「所有」格子，所以导出时让每一格都有画面（帧少就均匀重复，帧多就均匀抽），不会播到空格子。`,
     plan.custom ? `注意：用的是 Roblox 的自定义格子（FlipbookLayout = Custom，FlipbookSizeX = ${plan.cols}，FlipbookSizeY = ${plan.rows}），老版本 Studio 不认这两个属性。` : null,
-    `注意：Roblox 的粒子贴图会做平滑处理，所以导出时已经按最近邻放大了 ${plan.scale} 倍来减轻发糊。`,
+    `注意：Roblox 的粒子贴图会做平滑处理，${plan.less ? "缩小过的会有点糊。" : `所以导出时已经按最近邻放大了 ${plan.scale} 倍来减轻发糊。`}`,
     ...(warnings.length ? ["", "提示：", ...warnings.map(w => `- ${w}`)] : [])
   ].filter(l => l !== null).join("\n");
   files.push({ path: `${dir}/README.txt`, kind: "text", text: readme });
@@ -707,7 +721,7 @@ function exportRoblox(prep, opts, base, ctx) {
   return {
     files,
     info: {
-      target: "roblox", layout: plan.layoutName, texture: plan.texW, textureSize: [plan.texW, plan.texH], cell: plan.cell, scale: plan.scale, contentPx: plan.size,
+      target: "roblox", layout: plan.layoutName, texture: plan.texW, textureSize: [plan.texW, plan.texH], cell: plan.cell, scale: plan.scale, ...(plan.less ? { less: plan.less } : {}), contentPx: plan.size,
       cells: C, frames: plan.distinct, fps: num(Math.min(RBX_MAX_RATE, plan.rate)), duration: num(cycle), hitTime: hit.hitTime,
       sizeStuds: num(sizeStuds), layers: layers.map(l => l.label), warnings
     }

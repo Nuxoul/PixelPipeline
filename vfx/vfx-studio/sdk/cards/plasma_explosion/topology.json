@@ -1,0 +1,39 @@
+{
+  "groupRole": "plasma_explosion",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 3,
+    "dissipateFrame": 21
+  },
+  "parts": [
+    {
+      "role": "plasma_shell",
+      "name": "膨胀减薄等离子能量壳",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 19,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "plasma_arcs",
+      "name": "倾角冲击环与表层电弧",
+      "zOrder": 44,
+      "frameStart": 1,
+      "peakFrame": 5,
+      "frameEnd": 21,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

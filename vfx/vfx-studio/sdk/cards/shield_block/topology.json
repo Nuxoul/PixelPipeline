@@ -1,0 +1,39 @@
+{
+  "groupRole": "shield_block",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 4,
+    "dissipateFrame": 21
+  },
+  "parts": [
+    {
+      "role": "hex_dome",
+      "name": "菱格能量半穹顶与冲击波纹",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 21,
+      "audioMaterial": "ice"
+    },
+    {
+      "role": "deflect_sparks",
+      "name": "受击点星芒与滑弹火星",
+      "zOrder": 44,
+      "frameStart": 1,
+      "peakFrame": 5,
+      "frameEnd": 19,
+      "audioMaterial": "steel"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      88,
+      64
+    ],
+    "impactPoint": [
+      88,
+      64
+    ],
+    "groundY": 96
+  }
+}

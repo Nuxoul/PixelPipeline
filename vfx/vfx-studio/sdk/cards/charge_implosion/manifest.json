@@ -1,0 +1,58 @@
+{
+  "format": "vfx-card/1",
+  "id": "charge_implosion",
+  "name": "黑曜奇点坍缩聚气",
+  "triggers": [
+    "聚气",
+    "蓄力",
+    "内吸",
+    "坍缩",
+    "charge_implosion",
+    "implosion"
+  ],
+  "tags": [
+    "起势",
+    "蓄力",
+    "内吸",
+    "奇点",
+    "虚空",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "向心内吸",
+  "paletteId": "elem_void",
+  "summary": "复刻 patch-gg/pixelfx 奇点内爆：70 枚旋涡碎屑与向心流光急剧吸入坍缩暗球，经极致静止抖动后爆出清脆星芒与细环。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "inward_streams",
+      "name": "向心螺旋流光与收缩张力环",
+      "material": "wind",
+      "timing": "0-17"
+    },
+    {
+      "role": "void_core",
+      "name": "坍缩黑曜暗球与震颤奇点",
+      "material": "arcane",
+      "timing": "0-19"
+    },
+    {
+      "role": "implosion_pop",
+      "name": "奇点释放星刺与碎屑环",
+      "material": "impact",
+      "timing": "16-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 138,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "impact_cross_burst",
+  "name": "瞬帧暴击星爆",
+  "triggers": [
+    "受击",
+    "爆裂",
+    "暴击",
+    "十字闪",
+    "impact_cross_burst",
+    "crit_hit"
+  ],
+  "tags": [
+    "消散",
+    "受击",
+    "暴击",
+    "星爆",
+    "顿帧",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "暴击受击",
+  "paletteId": "aurum",
+  "summary": "复刻 patch-gg/pixelfx 暴击受击：极速锯齿爆星猛然过冲，冲击环断裂成飞弧，附带 2 帧暗核高反差星刺与弹地碎屑火花。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "crit_star",
+      "name": "暴击锯齿爆星与暗核过冲",
+      "material": "impact",
+      "timing": "0-11"
+    },
+    {
+      "role": "flying_arcs",
+      "name": "断裂冲击飞弧与弹跳碎屑",
+      "material": "steel",
+      "timing": "1-17"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

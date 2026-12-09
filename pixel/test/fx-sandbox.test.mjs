@@ -155,6 +155,10 @@ try {
   check((await two(900)).e?.timeout === true, "with more time (an export) it is tried all the same");
   check((await two(400, slow.replace("for (;;);", "surf.disk(64, 64, 9, 5, 1, 0); return {};").replace("draw()", "draw(surf)"))).ok === true, "changed, it is asked again, and drawn");
 
+  // ─── a program that asked it ends by itself (the look at the memory, slow here as on Windows, went on for good when the answer came in the middle of it) ───
+  const script = `import fs from "node:fs"; const rf = fs.readFile; fs.readFile = (f, o, cb) => (String(f).endsWith("statm") ? rf(f, o, (...a) => setTimeout(() => cb(...a), 40)) : rf(f, o, cb)); const { checkModule } = await import(${JSON.stringify(url(path.join(BOX, "client.mjs")))}); for (let i = 0; i < 10; i++) await checkModule("export default { id: 'a', name: 'a', draw(s) { let x = 0; for (let i = 0; i < " + (2e6 + i * 1e6) + "; i++) x += i; s.disk(64, 64, 20, 5, 1, 0); } };", "body");`;
+  check(await new Promise(ok => { const c = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" }), t = setTimeout(() => { c.kill("SIGKILL"); ok(false); }, 30000); c.on("exit", () => { clearTimeout(t); ok(true); }); }), "a program that had something checked ends by itself");
+
   // ─── the renderer in the helper is the one in sdk/ ───────────────────────────
   const inside = fs.readFileSync(path.join(BOX, "inside.js"), "utf8");
   check([...inside.matchAll(/from "([^"]+)"/g)].every(m => m[1].startsWith("../../sdk/") || m[1] === "../sandbox-worker.mjs") && !fs.readdirSync(BOX).some(f => /pipeline|registry|math/.test(f)), "the helper has no renderer of its own: it reads sdk/ when it starts");

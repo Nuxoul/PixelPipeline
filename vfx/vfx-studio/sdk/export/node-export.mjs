@@ -1,13 +1,13 @@
 /**
  * Node side of the engine export (PixelPipeline addition).
- * Compiles a .vfx.json the same way the Studio page does (app/graph-state.js compileFile),
+ * Compiles a .vfx.json the same way the Studio page does (sdk/core/vfx-file.js compileVfxFile),
  * renders it, bakes the audio and writes every file produced by engine-export.js.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { SR as AUDIO_SR } from "../audio/dsp_core.js";
 import { encodePngRgba, encodeWavPcm16 } from "../core/media-encode.js";
-import { compileFile } from "../../app/graph-state.js";
+import { compileVfxFile as compileFile } from "../core/vfx-file.js";
 import { buildEngineExport } from "./engine-export.js";
 import { studioRegistry, renderAny } from "../../ai/pp-sandbox/studio.mjs";
 

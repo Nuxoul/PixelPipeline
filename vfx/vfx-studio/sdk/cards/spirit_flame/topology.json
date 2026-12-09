@@ -1,0 +1,39 @@
+{
+  "groupRole": "spirit_flame",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 22
+  },
+  "parts": [
+    {
+      "role": "ghost_core",
+      "name": "黑核亮边鬼火主体",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "cold_sparks",
+      "name": "升腾冷火星与碎焰卷",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 14,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      74
+    ],
+    "impactPoint": [
+      64,
+      72
+    ],
+    "groundY": 96
+  }
+}

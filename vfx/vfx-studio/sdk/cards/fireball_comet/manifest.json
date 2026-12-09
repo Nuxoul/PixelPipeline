@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "fireball_comet",
+  "name": "烈焰彗星火球",
+  "triggers": [
+    "火球",
+    "火球术",
+    "爆炎弹",
+    "fireball_comet",
+    "fireball"
+  ],
+  "tags": [
+    "过程",
+    "火焰",
+    "弹道",
+    "飞行",
+    "火球",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "fire",
+  "subCategory": "弹道火球",
+  "paletteId": "elem_fire",
+  "summary": "向右呼啸飞行的像素火球：沸腾白热内核包裹烈焰日冕，长尾撕裂为逐阶冷却的焰团、滚烟与飘落余烬。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "comet_tail",
+      "name": "撕裂焰尾与冷却烟团",
+      "material": "fire",
+      "timing": "0-23"
+    },
+    {
+      "role": "fireball_head",
+      "name": "沸腾白热火球核与日冕",
+      "material": "fire",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

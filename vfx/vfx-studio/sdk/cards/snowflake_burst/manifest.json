@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "snowflake_burst",
+  "name": "霜华雪花绽放",
+  "triggers": [
+    "雪花绽放",
+    "雪花",
+    "霜华",
+    "snowflake_burst"
+  ],
+  "tags": [
+    "消散",
+    "寒冰",
+    "雪花",
+    "唯美",
+    "星屑",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "ice",
+  "subCategory": "雪花消散",
+  "paletteId": "elem_ice",
+  "summary": "冷冽霜环骤然白闪绽放，抛出多枚精细六臂像素雪花旋转减速、晶莹闪烁并随风轻盈飘落融化。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "frost_pop_ring",
+      "name": "冷霜白闪起爆环",
+      "material": "ice",
+      "timing": "0-13"
+    },
+    {
+      "role": "drifting_flakes",
+      "name": "旋转飘落六臂雪花群",
+      "material": "wind",
+      "timing": "2-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

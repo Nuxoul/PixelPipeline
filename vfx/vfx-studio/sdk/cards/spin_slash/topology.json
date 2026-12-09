@@ -1,0 +1,39 @@
+{
+  "groupRole": "spin_slash",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 6,
+    "dissipateFrame": 19
+  },
+  "parts": [
+    {
+      "role": "spin_ring",
+      "name": "360°倾斜透视旋风斩环",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 17,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "spin_sparks",
+      "name": "离心切线火星与风尘",
+      "zOrder": 42,
+      "frameStart": 3,
+      "peakFrame": 7,
+      "frameEnd": 19,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      68
+    ],
+    "impactPoint": [
+      64,
+      68
+    ],
+    "groundY": 96
+  }
+}

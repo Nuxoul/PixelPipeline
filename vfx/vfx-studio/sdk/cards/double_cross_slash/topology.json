@@ -1,0 +1,48 @@
+{
+  "groupRole": "double_cross_slash",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 5,
+    "dissipateFrame": 19
+  },
+  "parts": [
+    {
+      "role": "slash_a",
+      "name": "第一段斜下斩弧",
+      "zOrder": 28,
+      "frameStart": 0,
+      "peakFrame": 3,
+      "frameEnd": 15,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "slash_b",
+      "name": "第二段反手交叉弧",
+      "zOrder": 32,
+      "frameStart": 2,
+      "peakFrame": 6,
+      "frameEnd": 17,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "cross_burst",
+      "name": "交点星爆与火星",
+      "zOrder": 45,
+      "frameStart": 4,
+      "peakFrame": 6,
+      "frameEnd": 19,
+      "audioMaterial": "steel"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      62
+    ],
+    "impactPoint": [
+      64,
+      62
+    ],
+    "groundY": 96
+  }
+}

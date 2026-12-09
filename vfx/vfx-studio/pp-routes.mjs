@@ -1,7 +1,7 @@
 /**
  * PixelPipeline routes for VFX Studio (not part of upstream anormal-vfx-pix).
  *   POST /api/pp/export/engine   { file, options }  → writes projects/exports/<name>/<target>/...
- *   POST /api/pp/open-folder     { relDir }         → opens a folder under projects/ in the OS file browser
+ *   POST /api/pp/open-folder     { relDir }         → opens a folder under projects/ in the OS file browser; { exports: true } → the export folder of the settings
  *   POST /api/pp/models          { provider, baseUrl, apiKey?, anthropicVersion? } → model ids of an OpenAI / Anthropic compatible service
  * For the pixel workbench (effects on skeleton animations, docs/动画特效-接口约定.md; the work is in sdk/export/pp-effects.mjs):
  *   GET  /api/pp/effects         → { ok, items }          every effect: the built-in ones and his own
@@ -14,6 +14,7 @@
  *   POST /api/pp/mcp/save        { form, change?, replace?: { key, rev } } → { ok, item, rev, undo }
  *   GET / POST /api/pp/mcp/undo  the last change / take back { undo }
  *   GET / POST /api/pp/mcp/assets/… effect modules (code) written by another AI (pp-assets.mjs)
+ *   GET / POST /api/pp/lists/…      names, copies and the bin for every list of the page (pp-lists.mjs)
  *   GET / POST /api/pp/mcp/files/…  files, folders, shapes, export, MP4 (pp-files.mjs)
  * Skeleton motions by AI, for the pixel workbench too (docs/动作库-接口约定.md; ai/pp-motion.mjs). It uses the AI channel set up in this workbench; keys stay here:
  *   GET  /api/pp/ai/motion       → { ok, ready, channel, model, label, why }
@@ -22,7 +23,9 @@
  *                                Hanging up stops the model
  */
 import { handleFiles } from "./pp-files.mjs";
+import { handleLists } from "./pp-lists.mjs";
 import { handleAssets } from "./pp-assets.mjs";
+import { cardBin, exportFolder } from "./pp-host.mjs";
 import { handleAiAssets } from "./ai/pp-sandbox/routes.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -114,7 +117,7 @@ function isInside(parent, child) {
   return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-export async function handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir, buildServerRegistry, encodeFramesToMp4 }) {
+export async function handlePixelPipelineApi({ req, res, pathname, method, readJsonBody, sendJson, projectsDir, buildServerRegistry, encodeFramesToMp4, exportDir }) {
   if (await handleAiAssets({ req, res, pathname, method, readJsonBody, sendJson, projectsDir })) return true;
   if (pathname === "/api/pp/export/engine" && method === "POST") {
     const body = await readJsonBody(req);
@@ -201,6 +204,15 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
     return true;
   }
 
+  if (await handleLists({ req, res, pathname, method, readJsonBody, sendJson, projectsDir })) return true;
+
+  // reference cards that were deleted (DELETE /api/cards?id= → { bin })
+  if (pathname === "/api/pp/cards/bin" && method === "GET") { sendJson(res, 200, cardBin(projectsDir).list()); return true; }
+  if (pathname === "/api/pp/cards/restore" && method === "POST") {
+    try { sendJson(res, 200, cardBin(projectsDir).restore((await readJsonBody(req))?.bin)); } catch (err) { sendJson(res, err.status || 500, { ok: false, error: err.message || String(err) }); }
+    return true;
+  }
+
   const effect = { "GET /api/pp/effects": 1, "GET /api/pp/clip": 1, "GET /api/pp/sound": 1, "POST /api/pp/effects/new": 1 }[`${method} ${pathname}`];
   if (effect) {
     const key = new URL(req.url, "http://127.0.0.1").searchParams.get("key") || "";
@@ -225,8 +237,9 @@ export async function handlePixelPipelineApi({ req, res, pathname, method, readJ
 
   if (pathname === "/api/pp/open-folder" && method === "POST") {
     const body = await readJsonBody(req);
-    const full = path.resolve(projectsDir, String(body?.relDir || ""));
-    if (!isInside(projectsDir, full) || !fs.existsSync(full)) {
+    let full = path.resolve(projectsDir, String(body?.relDir || "")), allowed = isInside(projectsDir, full);
+    if (body?.exports === true && exportDir) try { full = exportFolder(exportDir(), projectsDir); allowed = true; } catch { allowed = false; }
+    if (!allowed || !fs.existsSync(full)) {
       sendJson(res, 400, { ok: false, error: "文件夹不存在" });
       return true;
     }

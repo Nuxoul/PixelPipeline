@@ -1,0 +1,58 @@
+{
+  "format": "vfx-card/1",
+  "id": "lightning_strike",
+  "name": "天雷多段劈落",
+  "triggers": [
+    "雷落",
+    "闪电",
+    "天雷",
+    "落雷",
+    "lightning_strike",
+    "lightning"
+  ],
+  "tags": [
+    "过程",
+    "雷电",
+    "天降",
+    "分叉",
+    "法阵",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "lightning",
+  "subCategory": "天降落雷",
+  "paletteId": "elem_thunder",
+  "summary": "复刻 patch-gg/pixelfx 天雷劈落：地面锁定电印蓄能，主雷柱多频闪烁轰击并滋生分叉电弧，沿地面裂纹爬行放电后焦化消散。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "ground_sigil",
+      "name": "地面锁定电印与贴地裂纹电弧",
+      "material": "arcane",
+      "timing": "0-24"
+    },
+    {
+      "role": "main_bolt",
+      "name": "多段频闪主雷柱与分叉枝",
+      "material": "lightning",
+      "timing": "5-21"
+    },
+    {
+      "role": "strike_sparks",
+      "name": "落雷爆星与弹跳电火星",
+      "material": "lightning",
+      "timing": "6-25"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

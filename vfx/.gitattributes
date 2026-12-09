@@ -16,3 +16,6 @@
 *.wav binary
 *.mp4 binary
 *.ico binary
+
+# PixelPipeline: the built page, not for reading in a diff
+vfx-studio/ui-dist/** -diff linguist-generated

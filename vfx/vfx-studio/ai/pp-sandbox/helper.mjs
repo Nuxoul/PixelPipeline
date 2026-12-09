@@ -14,7 +14,7 @@ import { types } from "node:util";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { lock, missing } from "./lock.mjs";
-import { coreFile, withoutImports } from "./rules.mjs";
+import { CORE_FILES, coreFile, withoutImports } from "./rules.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), CORE = path.join(HERE, "..", "..", "sdk", "core"), KEEP = 6, MAX_HEAD = 8 * 1024 * 1024, MAX_BYTES = 256 * 1024 * 1024;
 const stdin = process.stdin, stdout = process.stdout, exit = process.reallyExit.bind(process), { SourceTextModule, Script, createContext, constants } = vm, isBytes = types.isUint8Array;
@@ -53,6 +53,8 @@ async function makeWorld(modules, ms) {
   const main = ours(path.join(HERE, "inside.js"));
   await link(main, path.join(HERE, "inside.js"));
   await main.evaluate();
+  // the files a module may import, also those the renderer doesn't use itself: linked and run before anything foreign is there
+  for (const f of CORE_FILES) { const file = path.join(CORE, f), q = ours(file); if (q.status === "unlinked") await link(q, file); if (q.status === "linked") await q.evaluate(); }
   w.in = { add: main.namespace.add, run: main.namespace.run, take: main.namespace.take, failed: main.namespace.failed, who: main.namespace.who };
   for (const { kind, id, source } of modules) {
     const say = text => Object.assign(new Error("asset"), { said: text });

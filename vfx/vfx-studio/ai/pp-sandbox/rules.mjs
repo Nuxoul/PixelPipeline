@@ -2,7 +2,7 @@
  * What an AI-written module may import, in one place (PixelPipeline addition): generator.mjs tells the AI, the helper process (helper.mjs) enforces it.
  * A module may use these files of the workbench and nothing else. It says so in lines of this one form; any other "import" in it is taken away before it runs.
  */
-export const CORE_FILES = Object.freeze(["math.js", "bezier.js", "timeline.js", "ribbon.js", "index-surface.js"]);
+export const CORE_FILES = Object.freeze(["math.js", "bezier.js", "timeline.js", "ribbon.js", "index-surface.js", "pixelfx-kit.js"]);
 
 const FROM = `(?:/sdk/core/|\\.\\./\\.\\./sdk/core/|\\.\\./\\.\\./core/)(?:${CORE_FILES.join("|").replaceAll(".", "\\.")})`, NAME = "[A-Za-z_$][\\w$]*";
 const LINE = new RegExp(`(^|[;\\n])[ \\t]*import\\s+(?:\\{[\\w$\\s,]*\\}|\\*\\s+as\\s+${NAME}|${NAME})\\s*from\\s*(["'])(${FROM})\\2[ \\t]*;?(?!\\s*with\\b)`, "g");

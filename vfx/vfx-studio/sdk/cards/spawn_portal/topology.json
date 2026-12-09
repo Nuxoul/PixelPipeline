@@ -1,0 +1,39 @@
+{
+  "groupRole": "spawn_portal",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 12,
+    "dissipateFrame": 27
+  },
+  "parts": [
+    {
+      "role": "portal_rift",
+      "name": "地面旋转暗核传送裂口",
+      "zOrder": 18,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 26,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "portal_fountain",
+      "name": "喷涌升腾光缕紫烟与星火",
+      "zOrder": 36,
+      "frameStart": 3,
+      "peakFrame": 14,
+      "frameEnd": 27,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      90
+    ],
+    "impactPoint": [
+      64,
+      90
+    ],
+    "groundY": 90
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "groupRole": "magic_circle",
+  "beats": {
+    "anticipationFrame": 4,
+    "impactFrame": 13,
+    "dissipateFrame": 27
+  },
+  "parts": [
+    {
+      "role": "floor_circle",
+      "name": "自绘透视双环与六芒星",
+      "zOrder": 14,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 26,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "floating_runes",
+      "name": "8 枚逐一点亮悬浮像素符文",
+      "zOrder": 24,
+      "frameStart": 4,
+      "peakFrame": 13,
+      "frameEnd": 25,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "cast_column",
+      "name": "奥术冲天光柱与攀升光环",
+      "zOrder": 36,
+      "frameStart": 12,
+      "peakFrame": 15,
+      "frameEnd": 27,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      94
+    ],
+    "impactPoint": [
+      64,
+      94
+    ],
+    "groundY": 94
+  }
+}

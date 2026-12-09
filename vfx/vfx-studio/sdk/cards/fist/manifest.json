@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "fist",
+  "name": "破空烈焰重拳",
+  "triggers": [
+    "拳",
+    "重拳",
+    "拳劲",
+    "霸拳",
+    "fist",
+    "punch"
+  ],
+  "tags": [
+    "过程",
+    "武斗",
+    "重拳",
+    "冲击",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "weapon_martial",
+  "subCategory": "破空重拳",
+  "paletteId": "elem_fire",
+  "summary": "蓄势收拳后高速水平暴冲的像素重拳：带圆锥音爆激波、分层烈焰拖尾与命中瞬间的白热穹顶冲击与碎岩飞溅。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "fist_wake",
+      "name": "音爆破风环与烈焰尾迹",
+      "material": "wind",
+      "timing": "1-17"
+    },
+    {
+      "role": "hero_fist",
+      "name": "雕塑烈焰重拳主体",
+      "material": "impact",
+      "timing": "0-19"
+    },
+    {
+      "role": "fist_burst",
+      "name": "命中爆星与碎石火花",
+      "material": "fire",
+      "timing": "6-21"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

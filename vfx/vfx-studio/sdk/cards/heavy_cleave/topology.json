@@ -1,0 +1,48 @@
+{
+  "groupRole": "heavy_cleave",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 8,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "cleave_arc",
+      "name": "高空重刃炽热斩弧",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 7,
+      "frameEnd": 18,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "ground_crack",
+      "name": "发光地裂与双向尘浪",
+      "zOrder": 15,
+      "frameStart": 6,
+      "peakFrame": 9,
+      "frameEnd": 24,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "cleave_debris",
+      "name": "飞溅碎岩与升腾余烬",
+      "zOrder": 45,
+      "frameStart": 7,
+      "peakFrame": 10,
+      "frameEnd": 24,
+      "audioMaterial": "fire"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      86,
+      98
+    ],
+    "impactPoint": [
+      86,
+      98
+    ],
+    "groundY": 98
+  }
+}
