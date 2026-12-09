@@ -6,6 +6,7 @@
   "kind": "attack",
   "needs": "weapon",
   "about": "武器拉到身后放平，跨一步，平着扫过身前，扫过头了才收",
+  "clean": true,
   "frames": 11,
   "fps": 14,
   "loop": false,

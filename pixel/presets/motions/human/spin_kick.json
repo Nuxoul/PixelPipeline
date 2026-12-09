@@ -5,6 +5,8 @@
   "name": "回旋踢",
   "kind": "attack",
   "about": "拧身蓄力，腿从身后抡一大圈踢到头那么高，再落到前面",
+  "carry": true,
+  "clean": true,
   "frames": 13,
   "fps": 15,
   "loop": false,

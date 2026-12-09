@@ -45,7 +45,7 @@ export const human = kind({
   stays: { text: "只转上半身，腿不跟着转", title: "勾着：只有上半身弯腰、后仰；不勾：连腿一起整个人转（比如倒地）", parts: rig => rig.parts.filter(q => q.parent === "torso" && (/^leg_/.test(q.id) || (q.id === "skirt" && isRobe(rig)))).map(q => q.id) },
   templates: [["walk", "走路"], ["idle", "待机（喘气）"], ["swing", "挥砍"], ["death", "倒地"]],
   fields: { skirt: ["bend"], cape: ["bend"] },
-  version: S.CUT_VERSION, templateVersion: TEMPLATE_VERSION, net: HUMAN,
+  version: S.CUT_VERSION, pics: S.PICS, templateVersion: TEMPLATE_VERSION, net: HUMAN,
   ready: S.ready, note: S.cutNote, cutVersion: S.cutVersion,
   guessJoints: S.guessJoints, guessLabels: S.guessLabels, rigFromLabels: S.rigFromLabels, checkCut: S.checkCut, cleanLabels: S.cleanLabels, pieceAt: S.pieceAt,
   animationFor, oldAnimationFor, follow, looksLike

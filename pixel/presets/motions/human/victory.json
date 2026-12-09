@@ -5,6 +5,8 @@
   "name": "胜利",
   "kind": "other",
   "about": "蹲一下，蹦起来，落地把拳头（武器）高高举着",
+  "carry": true,
+  "clean": true,
   "frames": 13,
   "fps": 12,
   "loop": false,

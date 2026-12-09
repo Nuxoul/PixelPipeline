@@ -5,6 +5,8 @@
   "name": "翻滚",
   "kind": "other",
   "about": "往前一扑，抱成一团滚一圈，蹲着站起来",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 14,
   "loop": false,

@@ -6,11 +6,13 @@
   "kind": "attack",
   "needs": "bare",
   "about": "远侧手把弓伸直，近侧手拉到腮边停住瞄，撒手时身子一弹",
+  "carry": true,
+  "clean": true,
   "frames": 13,
   "fps": 11,
   "loop": false,
   "hit": [10],
-  "keys": [
+  "before": [
     {"f":1},
     {"f":3,"hips":[0,-0.06],"lean":4,"twist":0,"near":{"arm":[50,60],"foot":[-0.26,0]},"far":{"arm":[66,16],"foot":[0.34,0]}},
     {"f":4,"ease":"out","hips":[0,-0.08],"lean":2,"twist":10,"near":{"arm":[78,16],"foot":[-0.26,0]},"far":{"arm":[90,0],"foot":[0.34,0]}},
@@ -20,5 +22,16 @@
     {"f":11,"hips":[-0.02,-0.08],"lean":-2,"near":{"arm":[-86,70]},"far":{"arm":[80,4]}},
     {"f":12,"hips":[0,-0.05],"lean":2,"twist":-10,"head":0,"near":{"arm":[-30,40],"foot":[-0.26,0]},"far":{"arm":[46,14],"foot":[0.34,0]}},
     {"f":13,"hips":[0,0],"lean":0,"twist":0,"near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
+  ],
+  "keys": [
+    {"f":1},
+    {"f":3,"hips":[0,-0.06],"lean":0,"head":0,"twist":0,"near":{"arm":[50,60],"foot":[-0.26,0]},"far":{"arm":[66,16],"foot":[0.34,0]}},
+    {"f":4,"ease":"out","hips":[0,-0.08],"twist":10,"near":{"arm":[78,16],"foot":[-0.26,0]},"far":{"arm":[90,0],"foot":[0.34,0]}},
+    {"f":7,"ease":"inout","hips":[-0.06,-0.1],"twist":-34,"near":{"arm":[-66,146],"foot":[-0.26,0]},"far":{"arm":[92,0],"foot":[0.34,0]}},
+    {"f":9,"hips":[-0.07,-0.11],"twist":-38,"near":{"arm":[-70,148]},"far":{"arm":[92,0]}},
+    {"f":10,"ease":"linear","hips":[-0.02,-0.08],"twist":-44,"near":{"arm":[-92,80]},"far":{"arm":[86,0]}},
+    {"f":11,"hips":[-0.02,-0.08],"near":{"arm":[-86,70]},"far":{"arm":[80,4]}},
+    {"f":12,"hips":[0,-0.05],"twist":-10,"near":{"arm":[-30,40],"foot":[-0.26,0]},"far":{"arm":[46,14],"foot":[0.34,0]}},
+    {"f":13,"hips":[0,0],"twist":0,"near":{"arm":"rest","foot":"rest"},"far":{"arm":"rest","foot":"rest"}}
   ]
 }

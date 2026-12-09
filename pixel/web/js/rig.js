@@ -397,11 +397,11 @@ async function changeBody(id) {
     setPlaying(false);
     edit(d => {
       d.body = to.id;
-      d.slice = { joints, labels };
+      d.slice = { joints, labels, pics: to.pics };
       d.z = {};
       d.weaponZ = cutNow().rig.weaponZ ?? R.DEFAULT_WEAPON_Z;
       if (!to.hands) d.weapon = null;
-      for (const [k, { v: _, ...a }] of Object.entries(d.anims)) { const tpl = templateFor(k, a.template), t = tpl && animFor(rigNow(), tpl, {}); d.anims[k] = { ...a, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) }; FXT.framesChanged(k, { count: framesOf(k).length }, counts[k]); }
+      for (const [k, { v: _, sv: _s, ...a }] of Object.entries(d.anims)) { const tpl = templateFor(k, a.template), t = tpl && animFor(rigNow(), tpl, {}); d.anims[k] = { ...a, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) }; FXT.framesChanged(k, { count: framesOf(k).length }, counts[k]); }
     });
     fitAfterKind();
     FXT.lostNote();
@@ -534,7 +534,7 @@ async function loadDoc() {
   const doc = {
     body: kind.id,
     ...(labels && !s.standChanged
-      ? { slice: { joints: clone(s.data.slice.joints), labels: packLabels(labels) }, z: Object.fromEntries(rig.parts.map(p => [p.id, p.z])) }
+      ? { slice: { joints: clone(s.data.slice.joints), labels: packLabels(labels), pics: s.data.slice.pics || 1 }, z: Object.fromEntries(rig.parts.map(p => [p.id, p.z])) }
       : { parts: rig.parts.map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at || p.pivot, z: p.z })), grip: rig.grip || null }),
     weaponZ: rig.weaponZ ?? R.DEFAULT_WEAPON_Z,
     weapon: s.data.weapons.some(w => w.id === rig.weapon) ? rig.weapon : null, anims: {}, ...(sides ? { sides } : {})
@@ -566,6 +566,7 @@ async function loadDoc() {
   s.standAt = doc.slice ? { x: 0, y: 0, canvas: rgbaToCanvas(s.stand.rgba, s.stand.w, s.stand.h) } : alignStand();
   s.saved = docKey();
   s.better = betterCut();
+  s.betterPics = betterPics();
   FT.news();
 }
 
@@ -595,7 +596,8 @@ function oldAnimFor(rig, template, opts) { try { return K().oldAnimationFor(rig,
  */
 function loadAnim(a, rig) {
   const saved = rig.anims?.[a.id], template = saved ? saved.template || null : a.template || null, opts = { weapon: weaponNow() || undefined };
-  const t = template ? animFor(rigNow(), template, opts) : null, frames = saved?.frames?.length ? saved.frames : null;
+  // (a motion script saved with an older version moves as it did then: v; picked again, it is the new one)
+  const t = template ? animFor(rigNow(), template, isScript(template) && saved ? { ...opts, v: saved.v || 1 } : opts) : null, frames = saved?.frames?.length ? saved.frames : null;
   const cut = Boolean(rig.slice), v = saved?.v || 1, behind = Boolean(t && frames && cut && !isScript(template) && v < K().templateVersion);
   const before = behind ? oldAnimFor({ ...rig, parts: rig.parts.map(p => ({ ...p, ...S.pics.get(p.id) })) }, template, { ...opts, v }) : null;
   const untouched = !frames || S.keep?.untouched?.includes(a.id) || (t && (saved.own === false || samePoses(frames, t.frames) || (before && saved.own === undefined && samePoses(frames, before.frames))));
@@ -605,7 +607,7 @@ function loadAnim(a, rig) {
   return {
     template, fps: fps || t?.fps || clamp(Math.round(+actionInfo(a.id).fps || 8), 1, 60),
     loop: saved ? saved.loop !== false : t ? t.loop : Boolean(actionInfo(a.id).loop),
-    frames: untouched ? null : clone(frames), ...(untouched ? {} : { v }),
+    frames: untouched ? null : clone(frames), ...(untouched ? (isScript(template) && saved && v < K().templateVersion ? { sv: v } : {}) : { v }),
     ...FXT.loaded(saved, frames?.length, untouched ? t?.frames.length : frames?.length)
   };
 }
@@ -642,13 +644,13 @@ function labelsNow() {
   if (S.lab?.str !== str) S.lab = { str, arr: unpackLabels(str) };
   return S.lab.arr;
 }
-const sliceKey = () => `${S.doc.body}|${JSON.stringify(S.doc.slice.joints)}|${S.doc.slice.labels}`;
+const sliceKey = () => `${S.doc.body}|${JSON.stringify(S.doc.slice.joints)}|${S.doc.slice.labels}|${S.doc.slice.pics || 1}`;
 
 /** the document's cut as parts with pixels: { rig, report } (the last few are kept: undo, redo) */
 function cutNow() {
   const key = sliceKey(), have = S.cuts.get(key);
   if (have) return have;
-  const c = K().rigFromLabels(S.stand, labelsNow(), S.doc.slice.joints), last = S.lastCut;
+  const c = K().rigFromLabels(S.stand, labelsNow(), S.doc.slice.joints, { pics: S.doc.slice.pics || 1 }), last = S.lastCut;
   for (const p of c.rig.parts) {
     // a part that stayed the same keeps its old picture, and with it everything already turned from it
     const q = last?.rig.parts.find(o => o.id === p.id);
@@ -696,12 +698,28 @@ function betterCut() {
     return { body: kind.id, joints, labels: packLabels(lab), n, parts: [...c].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => kind.parts[v - 1].name) };
   } catch (err) { console.error(err); return null; }
 }
+/** an older way of making the part pictures (only for people for now): offered once, he chooses. Nothing changes because he opened it */
+function betterPics() {
+  const s = S, kind = K();
+  if (!s.doc.slice || (s.doc.slice.pics || 1) >= kind.pics || seenList().includes(picsSeen())) return null;
+  return { pics: kind.pics };
+}
+const picsSeen = () => `pics${K().pics}:${S.id}`;
+function takePics() {
+  const b = S.betterPics;
+  if (!b) return;
+  S.betterPics = null;
+  edit(d => { d.slice = { ...d.slice, pics: b.pics }; });
+  syncNews();
+  toast("换上了。不满意按 Ctrl+Z 就回到原来的", "ok");
+}
+function leavePics() { setSeen(picsSeen()); S.betterPics = null; syncNews(); }
 function takeBetter() {
   const b = S.better;
   if (!b) return;
   S.better = null;
   if (S.mode !== "slice") setMode("slice");
-  edit(d => { d.slice = { joints: clone(b.joints), labels: b.labels }; });
+  edit(d => { d.slice = { joints: clone(b.joints), labels: b.labels, pics: K().pics }; });
   syncNews();
   toast("换成新分的了。不满意按 Ctrl+Z 就回到原来的", "ok");
 }
@@ -757,7 +775,7 @@ function rigNow() {
     S.rigKey = key;
     S.rigRev++;
     S.rig = {
-      version: 1, view: "right", ...(d.body === "human" ? {} : { body: d.body }), slice: cut ? true : null, height: cut ? cut.height : S.base.height, weaponZ: d.weaponZ, grip: cut ? cut.grip || null : d.grip,
+      version: 1, view: "right", ...(d.body === "human" ? {} : { body: d.body }), slice: cut ? true : null, ...(cut?.pics ? { pics: cut.pics } : {}), height: cut ? cut.height : S.base.height, weaponZ: d.weaponZ, grip: cut ? cut.grip || null : d.grip,
       parts: (cut ? cut.parts.map(p => ({ ...p, parent: p.parent || null, z: zNow(d, p) })) : d.parts.map(p => ({ ...p, ...S.pics.get(p.id) }))).map(p => FT.dress(p, Boolean(cut)))
     };
     S.rig = FT.fill(S.rig, Boolean(cut));
@@ -802,10 +820,10 @@ function framesOf(act = S.act) {
   const a = S.doc.anims[act];
   if (a.frames) return a.frames;
   rigNow();
-  const key = `${S.rigRev}|${S.doc.weapon}|${a.template}`;
+  const key = `${S.rigRev}|${S.doc.weapon}|${a.template}|${a.sv || 0}`;
   const have = S.derived.get(act);
   if (have?.key === key) return have.frames;
-  const t = a.template && animFor(S.rig, a.template, { weapon: weaponNow() || undefined });
+  const t = a.template && animFor(S.rig, a.template, { weapon: weaponNow() || undefined, ...(a.sv ? { v: a.sv } : {}) });
   const frames = t ? t.frames : [standPose()];
   S.derived.set(act, { key, frames });
   return frames;
@@ -919,9 +937,9 @@ async function save({ quiet = false } = {}) {
   syncTop();
   try {
     const anims = { ...((kind.id === s.baseBody && s.otherAnims) || {}) };
-    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)), own: Boolean(a.frames), v: a.frames ? a.v || kind.templateVersion : kind.templateVersion, ...FXT.saved(k) };
+    for (const [k, a] of Object.entries(d.anims)) if (a.frames || a.template) anims[k] = { template: a.template, fps: a.fps, loop: a.loop, frames: clone(framesOf(k)), own: Boolean(a.frames), v: a.frames ? a.v || kind.templateVersion : a.sv || kind.templateVersion, ...FXT.saved(k) };
     if (d.slice && cutKey !== s.savedSlice) {
-      const c = await post(`/api/rig/${s.id}/slice`, { joints: d.slice.joints, labels: labelsToBase64(cutLabels), body: kind.id, base: s.rev });
+      const c = await post(`/api/rig/${s.id}/slice`, { joints: d.slice.joints, labels: labelsToBase64(cutLabels), body: kind.id, pics: d.slice.pics || 1, base: s.rev });
       if (c.changed) { refused = c; return false; }
       if (!c.ok) throw new Error(c.error);
       s.savedSlice = cutKey;
@@ -1290,7 +1308,7 @@ const actionNames = ids => ids.map(k => `「${S.data.actions.find(a => a.id === 
 function syncNews() {
   if (!U) return;
   // (news about the skeleton as it was opened; he made it another kind of body since: they don't fit any more)
-  const same = S.doc.body === S.baseBody, { fresh, mine } = same ? S.news : { fresh: [], mine: [] }, better = same ? S.better : null, bad = S.data.actions.filter(a => S.broken.has(S.doc.anims[a.id]?.template) && !S.doc.anims[a.id].frames).map(a => a.id), show = fresh.length || mine.length || bad.length || better;
+  const same = S.doc.body === S.baseBody, { fresh, mine } = same ? S.news : { fresh: [], mine: [] }, better = same ? S.better : null, pics = same && !better ? S.betterPics : null, bad = S.data.actions.filter(a => S.broken.has(S.doc.anims[a.id]?.template) && !S.doc.anims[a.id].frames).map(a => a.id), show = fresh.length || mine.length || bad.length || better || pics;
   U.news.classList.toggle("hidden", !show);
   if (!show) { U.news.replaceChildren(); return; }
   const btn = (act, cls, text, onclick) => h("button", { class: `btn sm ${cls}`, "data-act": act, onclick }, text);
@@ -1304,6 +1322,12 @@ function syncNews() {
     U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": "better-cut" }, icon("info", 15),
       h("span", { class: "grow" }, h("b", {}, "自动分部件比以前准了。"), `这个人物是以前分的，没有动它；重新分的话有 ${better.n} 个像素不一样（${better.parts.join("、")}）。`),
       btn("better-go", "primary", "换成新分的", takeBetter), btn("better-no", "ghost", "不用", leaveBetter)));
+    return;
+  }
+  if (pics && !fresh.length && !mine.length) {
+    U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": "better-pics" }, icon("info", 15),
+      h("span", { class: "grow" }, h("b", {}, "部件图可以做得更完整了。"), "身体后面那条胳膊挡住的地方补全，手臂摆到前面时身后不再露出黑块，腰带垂下来的部分跟着身体。分部件和关节都不变；没有动它，你决定。"),
+      btn("pics-go", "primary", "换上新的部件图", takePics), btn("pics-no", "ghost", "不用", leavePics)));
     return;
   }
   U.news.replaceChildren(h("div", { class: "callout rig-notice", "data-notice": "templates" }, icon("info", 15),
@@ -2105,7 +2129,7 @@ function useMotion(act, tpl) {
   const s = S;
   setPlaying(false);
   edit(d => {
-    const { v: _, ...old } = d.anims[act], was = { count: framesOf(act).length, hit: old.frames ? [] : MOT.hitOf(old.template) };
+    const { v: _, sv: _s, ...old } = d.anims[act], was = { count: framesOf(act).length, hit: old.frames ? [] : MOT.hitOf(old.template) };
     const t = tpl && animFor(rigNow(), tpl, { weapon: weaponNow() || undefined });
     d.anims[act] = { ...old, template: tpl, frames: null, ...(t ? { fps: t.fps, loop: t.loop } : {}) };
     FXT.motionChanged(act, was, { count: framesOf(act).length, hit: t?.hit || [] });

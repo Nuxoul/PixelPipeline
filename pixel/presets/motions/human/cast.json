@@ -5,6 +5,8 @@
   "name": "举手施法",
   "kind": "attack",
   "about": "手收到胸前蓄力，一下举到头顶，整个人抻直停住，再慢慢放下",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 11,
   "loop": false,

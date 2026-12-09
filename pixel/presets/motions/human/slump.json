@@ -5,6 +5,8 @@
   "name": "瘫坐",
   "kind": "death",
   "about": "腿一软，一屁股坐到地上，晃一下，头垂下去就不动了",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 10,
   "loop": false,

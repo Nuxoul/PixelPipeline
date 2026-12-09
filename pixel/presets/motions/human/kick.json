@@ -5,6 +5,8 @@
   "name": "踢腿",
   "kind": "attack",
   "about": "收膝，身体后仰，一脚平着踹出去停一下，再收回来",
+  "carry": true,
+  "clean": true,
   "frames": 11,
   "fps": 14,
   "loop": false,

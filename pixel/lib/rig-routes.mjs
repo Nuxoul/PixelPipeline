@@ -171,7 +171,7 @@ function loadSlice(dir, rig, stand = loadStand(dir)) {
   if (im.w !== stand.w || im.h !== stand.h) return null;
   const labels = new Uint8Array(im.w * im.h);
   for (let i = 0; i < labels.length; i++) labels[i] = im.rgba[i * 4];
-  return { joints: rig.slice.joints, labels: now("cleanLabels", kindOf(rig).id, stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null };
+  return { joints: rig.slice.joints, labels: now("cleanLabels", kindOf(rig).id, stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null, pics: rig.slice.pics || 1 };
 }
 
 // ─── GET shape ─────────────────────────────────────────────────────────────────
@@ -288,6 +288,8 @@ export function cleanPose(p) {
   if (p?.weaponBehind) o.weaponBehind = true;
   if (p?.look && typeof p.look === "object") { const e = Object.entries(p.look).filter(([k, v]) => HAS_SIDE.test(k) && v === "side"); if (e.length) o.look = Object.fromEntries(e); }
   if (p?.lookOwn === true) o.lookOwn = true;
+  // (made by a template of version 7 or later: its outline is closed where it moved, renderPose)
+  if (p?.clean === true) o.clean = true;
   return o;
 }
 
@@ -480,7 +482,7 @@ function replaceRig(dir, next, old, { sheet = null, slice = null, report = null 
     version: R.RIG_VERSION, view: "right", ...(kind.id === "human" ? {} : { body: kind.id }), height: next.height, weaponZ: next.weaponZ ?? R.DEFAULT_WEAPON_Z,
     grip: next.grip || null, parts,
     anims, weapon: other || !kind.hands ? null : old?.weapon ?? null,
-    sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG, v: slice.v, own: slice.own },
+    sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG, v: slice.v, own: slice.own, ...(slice.pics > 1 ? { pics: slice.pics } : {}) },
     updatedAt: new Date().toISOString()
   };
   writeJson(path.join(dir, RIG_JSON), rig);
@@ -543,7 +545,9 @@ function sliceStand(ctx, id, dir, b, kind, before = null, dry = false, stand = l
   // a cut saved before the kind had that part (people's feet): it comes without the joint and without a pixel of the part, and stays like that
   if (given && b.joints) for (const { id: j, part } of kind.joints) if (part && b.joints[j] === undefined && !given.includes(kind.label[part])) joints[j] = null;
   const labels = given ? now("cleanLabels", kind.id, stand, given, joints) : now("labels", kind.id, stand, joints);
-  const { rig, report } = now("cutRig", kind.id, stand, labels, joints);
+  // how its part pictures are made: what is asked for; a cut he has, painted or not, keeps its way (the better pictures are offered on the page); a new one: the newest
+  const was = readRig(dir), pics = [1, kind.pics].includes(b.pics) ? b.pics : given && kindOf(was) === kind && was?.slice ? was.slice.pics || 1 : kind.pics;
+  const { rig, report } = now("cutRig", kind.id, stand, labels, joints, { pics });
   if (!rig) throw fail(422, report.warnings[0] || "站立图切不开");
   if (!given && kind.note()) report.warnings.unshift(kind.note());
   // which automatic cut it is, and is there anything of his in it (own: pixels painted, joints moved)? A cut that only comes back
@@ -554,7 +558,7 @@ function sliceStand(ctx, id, dir, b, kind, before = null, dry = false, stand = l
   now("cleanLabels", kind.id, stand, labels, joints);   // (for the answer)
   if (dry) return { stand, joints, labels: now("cleanLabels", kind.id, stand, labels, joints) };
   commit(); before?.();
-  replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept }, report });
+  replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept, pics }, report });
   return { report };
 }
 
@@ -575,7 +579,7 @@ function forwardFeet(dir, rigJson, rig, kind) {
   try {
     if (!missing(rig).length) return rig;
     const stand = rigJson.slice ? loadStand(dir) : null, s = stand && loadSlice(dir, rigJson, stand);
-    return withSides(rig, s ? now("cutRig", kind.id, stand, s.labels, s.joints).rig : null);
+    return withSides(rig, s ? now("cutRig", kind.id, stand, s.labels, s.joints, { pics: s.pics }).rig : null);
   } catch (err) { cold(err); console.error(err); return rig; }
 }
 
@@ -646,7 +650,7 @@ function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
   // a script from the library: an action nobody changed by hand is made from it again. Without the script (deleted), or when it fails here: as it was saved
   const script = isMotionKey(tpl) && (!poses || an.own === false) ? readMotion(ctx.DATA_DIR, tpl, kind.id) : null;
   if (script) {
-    try { const t = now("motion", rig, script, weapon); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { cold(err); console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
+    try { const t = now("motion", rig, script, weapon, an?.v); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { cold(err); console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
   }
   // an action nobody changed by hand follows its template, as on the page: it may have been saved by an older version, or with another weapon (when it has the same frames)
   if (poses && an.own === false && TEMPLATES.has(tpl) && kind.id === "human" && (rig.parts.some(p => p.side) || rigJson.parts.some(p => isThing(p.id)))) {
@@ -807,7 +811,7 @@ export async function cutState(ctx, id) {
   const guess = rig ? null : await ask("whatKind", stand), kind = kindOf(rig || { body: guess.id });
   await kind.ready();
   const cut = await calmly(() => loadSlice(dir, rig, stand));
-  return { dir, stand, kind, rig, guess, joints: cut?.joints || null, labels: cut?.labels || null, own: cut?.own ?? null };
+  return { dir, stand, kind, rig, guess, joints: cut?.joints || null, labels: cut?.labels || null, own: cut?.own ?? null, pics: cut?.pics || 1 };
 }
 /** the AI's parts sheet, for somebody else than the page: what to order (one paid picture), and cutting the picture that came */
 export function partsOrder(ctx, id) {
@@ -835,7 +839,7 @@ async function setSidesNow(ctx, id, sides, { base } = {}) {
   const dir = ctx.store.assetDir(id);
   let rig = readRig(dir), made = null;
   if (!rig) throw fail(400, "还没有骨骼");
-  if (rig.slice && Object.entries(sides).some(([k, v]) => v === null && HAS_SIDE.test(k))) { const now = await cutState(ctx, id); if (now.labels) made = (await ask("cutRig", now.kind.id, now.stand, now.labels, now.joints)).rig; rig = readRig(dir); if (!rig) throw fail(400, "还没有骨骼"); }
+  if (rig.slice && Object.entries(sides).some(([k, v]) => v === null && HAS_SIDE.test(k))) { const now = await cutState(ctx, id); if (now.labels) made = (await ask("cutRig", now.kind.id, now.stand, now.labels, now.joints, { pics: now.pics })).rig; rig = readRig(dir); if (!rig) throw fail(400, "还没有骨骼"); }
   sameAsSeen(id, dir, base);
   const parts = rig.parts.map(p => {
     if (!HAS_SIDE.test(p.id) || sides[p.id] === undefined) return p;

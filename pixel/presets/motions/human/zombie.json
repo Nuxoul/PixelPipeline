@@ -5,6 +5,8 @@
   "name": "僵尸拖步",
   "kind": "move",
   "about": "两手平伸，头耷拉着，一条腿走、另一条腿在地上拖",
+  "carry": true,
+  "clean": true,
   "frames": 10,
   "fps": 7,
   "loop": true,

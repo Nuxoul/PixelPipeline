@@ -6,6 +6,7 @@
   "kind": "attack",
   "needs": "weapon",
   "about": "蹲下去把武器拖在身后，蹬起来从下往上一撩，停在高处",
+  "clean": true,
   "frames": 11,
   "fps": 14,
   "loop": false,

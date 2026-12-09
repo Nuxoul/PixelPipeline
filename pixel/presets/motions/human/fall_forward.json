@@ -5,6 +5,8 @@
   "name": "往前扑倒",
   "kind": "death",
   "about": "踉跄一步，膝盖一软，手往前伸，脸朝下拍在地上",
+  "carry": true,
+  "clean": true,
   "frames": 10,
   "fps": 11,
   "loop": false,

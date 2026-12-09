@@ -8,7 +8,7 @@ export const TEMPLATE_IDS = Object.freeze(["walk", "idle", "swing", "death"]);
 
 export function kind(spec) {
   const z = [-1, ...spec.parts.map(p => p.z)], k = {
-    hands: false, gripJoint: null, fields: {}, drag: {}, net: null, first: spec.root,
+    hands: false, gripJoint: null, pics: 1, pics: 1, fields: {}, drag: {}, net: null, first: spec.root,
     /** parts that keep their direction when the root turns, if he wants: { text, title, parts(rig) → [ids] } */
     stays: null,
     /** before anything that guesses; loads a net if there is one. note(): what to tell him when that failed */

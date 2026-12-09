@@ -5,15 +5,23 @@
   "name": "跑步",
   "kind": "move",
   "about": "大步跑，两脚都离地的瞬间，胳膊弯着前后甩",
+  "carry": true,
+  "clean": true,
   "frames": 8,
   "fps": 14,
   "loop": true,
   "mirror": true,
   "step": 2.5,
-  "keys": [
+  "before": [
     {"f":1,"ease":"linear","hips":[0,-0.08],"lean":14,"twist":-18,"near":{"arm":[-55,75],"foot":[0.36,0],"pitch":14},"far":{"arm":[50,85],"foot":[-0.6,0.36],"pitch":-80}},
     {"f":2,"ease":"linear","hips":[0,-0.14],"lean":16,"twist":-10,"near":{"arm":[-40,80],"foot":[0.06,0],"pitch":0},"far":{"arm":[30,90],"foot":[-0.32,0.5],"pitch":-62}},
     {"f":3,"ease":"linear","hips":[0,-0.03],"lean":14,"twist":6,"near":{"arm":[0,85],"foot":[-0.28,0],"pitch":-34},"far":{"arm":[-10,80],"foot":[0.3,0.46],"pitch":-22}},
     {"f":4,"ease":"linear","hips":[0,0.06],"lean":12,"twist":16,"air":true,"near":{"arm":[40,90],"foot":[-0.62,0.18],"pitch":-62},"far":{"arm":[-45,75],"foot":[0.56,0.24],"pitch":8}}
+  ],
+  "keys": [
+    {"f":1,"ease":"linear","hips":[0,-0.08],"lean":12,"head":10,"twist":-18,"near":{"arm":[-55,75],"foot":[0.36,0],"pitch":14},"far":{"arm":[50,85],"foot":[-0.6,0.36],"pitch":-80}},
+    {"f":2,"ease":"linear","hips":[0,-0.14],"lean":14,"head":10,"twist":-10,"near":{"arm":[-40,80],"foot":[0.06,0],"pitch":0},"far":{"arm":[30,90],"foot":[-0.32,0.5],"pitch":-62}},
+    {"f":3,"ease":"linear","hips":[0,-0.03],"lean":12,"head":10,"twist":6,"near":{"arm":[0,85],"foot":[-0.28,0],"pitch":-34},"far":{"arm":[-10,80],"foot":[0.3,0.46],"pitch":-22}},
+    {"f":4,"ease":"linear","hips":[0,0.06],"lean":10,"head":10,"twist":16,"air":true,"near":{"arm":[40,90],"foot":[-0.62,0.18],"pitch":-62},"far":{"arm":[-45,75],"foot":[0.56,0.24],"pitch":8}}
   ]
 }

@@ -6,6 +6,8 @@
   "kind": "attack",
   "needs": "bare",
   "about": "先远侧手一记快拳，再拧身近侧手一记重拳",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 14,
   "loop": false,

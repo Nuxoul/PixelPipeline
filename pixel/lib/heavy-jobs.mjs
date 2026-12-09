@@ -28,7 +28,7 @@ const MAX_STRIP = 32000, MAX_FRAME_H = 2048;
 // ─── poses ─────────────────────────────────────────────────────────────────────
 
 export const poses = (body, rig, template, weapon) => kind(body).animationFor(rig, template, { weapon: weapon || undefined });
-export const motion = (rig, script, weapon) => motionFrames(rig, script, { weapon: weapon || undefined });
+export const motion = (rig, script, weapon, v) => motionFrames(rig, script, { weapon: weapon || undefined, ...(v ? { v } : {}) });
 export const facts = (rig, weapon) => figureFacts(rig, { weapon });
 export const judged = (rig, anim, o) => checkMotion(rig, anim, o);
 
@@ -38,7 +38,7 @@ export const whatKind = stand => guessKind(stand);
 export const joints = (body, stand) => kind(body).guessJoints(stand);
 export const labels = (body, stand, j) => kind(body).guessLabels(stand, j);
 export const cleanLabels = (body, stand, l, j) => kind(body).cleanLabels(stand, l, j);
-export const cutRig = (body, stand, l, j) => kind(body).rigFromLabels(stand, l, j);
+export const cutRig = (body, stand, l, j, o) => kind(body).rigFromLabels(stand, l, j, o);
 export const cutProblems = (body, stand, l, j) => kind(body).checkCut(stand, l, j);
 export function sheetRig(buf, stand) {
   let raw;

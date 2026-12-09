@@ -5,6 +5,8 @@
   "name": "累得喘气",
   "kind": "idle",
   "about": "弯着腰，手撑在膝盖上，肩膀大起大落地喘",
+  "carry": true,
+  "clean": true,
   "frames": 8,
   "fps": 7,
   "loop": true,

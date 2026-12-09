@@ -6,6 +6,7 @@
   "kind": "attack",
   "needs": "weapon",
   "about": "两只手把武器举过头顶，身体后仰停一下，再整个人压下去劈到底",
+  "clean": true,
   "frames": 12,
   "fps": 14,
   "loop": false,

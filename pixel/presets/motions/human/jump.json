@@ -5,6 +5,8 @@
   "name": "跳",
   "kind": "other",
   "about": "蹲下蓄力，蹬直了跳起来，空中收腿，落地蹲一下再站直",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 13,
   "loop": false,

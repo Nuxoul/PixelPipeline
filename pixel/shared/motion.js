@@ -13,7 +13,7 @@ import { normAngle } from "./hands.js";
 import { forwardKinematics, partToWorld, poseFromWorld, restInfo, posePlacements, groundPose, cleanWeaponDir, isRobe, withFeet, withMantle, poseTools, templateTools, motionTools } from "./rig.js";
 
 const { turnThing } = templateTools, { chain, pivotOf, turn: turned, wrapDeg, num, DEG, pxOf, shifts, offGround, notUnder, soleOf, ankleOf, putPart } = poseTools;
-const { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdOf, LOW, heldOf, heldAll, carryHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection } = motionTools;
+const { walkerOf, ankleFor, bendLeg, setLeg, hipUnder, putFoot, legsOf, wideOf, weaponInfo, holdOf, holdFor, LOW, heldOf, heldAll, carryHeld, robeUp, shoesWith, lieRobe, downFrom, restDirection } = motionTools;
 
 export const FORMAT = "motion/1";
 export const MOTION_KINDS = Object.freeze(["move", "attack", "idle", "death", "other"]);
@@ -103,7 +103,7 @@ export function cleanMotion(src, kind = null) {
   if (hit.some(v => v < 1 || v > frames)) say(`hit 要在 1 到 ${frames} 里`);
   if (sort === "attack" && !good.length) say("攻击动作要写 hit（打中的是第几帧）");
   const id = typeof own(src, "id") === "string" && /^[a-z0-9_]{1,40}$/.test(src.id) ? src.id : (line(own(src, "id"), 60).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "motion"), step = isNum(own(src, "step")) ? r3(clamp(src.step, 0, 8)) : undefined, needs = own(src, "needs");
-  const motion = { format: FORMAT, id, name: line(own(src, "name"), 40) || id, body, kind: sort, about: line(own(src, "about"), 200), needs: needs === "weapon" || needs === "bare" ? needs : null, frames, fps, loop, hit: good, ...(mirror ? { mirror } : {}), ...(step !== undefined ? { step } : {}), keys: sorted };
+  const motion = { format: FORMAT, id, name: line(own(src, "name"), 40) || id, body, kind: sort, about: line(own(src, "about"), 200), needs: needs === "weapon" || needs === "bare" ? needs : null, ...(own(src, "carry") === true ? { carry: true } : {}), ...(own(src, "clean") === true ? { clean: true } : {}), ...(Array.isArray(own(src, "before")) && cleanMotion({ ...src, before: undefined, keys: src.before }, kind).motion ? { before: cleanMotion({ ...src, before: undefined, keys: src.before }, kind).motion.keys } : {}), frames, fps, loop, hit: good, ...(mirror ? { mirror } : {}), ...(step !== undefined ? { step } : {}), keys: sorted };
   cleaned.add(motion);
   return { motion, problems };
 }
@@ -375,9 +375,14 @@ function clear(C, B, fk, A, S, arm, placed) {
 /** only: the numbers of the frames that are needed (the others are null) */
 function humanFrames(rig, m, opts, only = null, down = null) {
   const tried = new Set();   // (down: how far the blade is turned down to be clear of the face, the same in every frame of a guard)
-  const C = figure(rig, opts), P = plan(C, m), strikes = m.needs === "weapon", free = !C.armed && C.held, blade = free && (free.blade || free.pole) ? free : null, inHand = s => C.things.find(h => h.side === PART[s]);
+  const C = figure(rig, opts), strikes = m.needs === "weapon", other = Boolean(m.carry && C.armed && !strikes && holdFor(rig, C.weapon, opts).sort);
+  // (carry: a shield, a bow or a gun is held as what it is, whatever the script says about the near arm and a blade. Only scripts that say so: the ones he has made stay as they are)
+  if (other) C.hold = holdFor(rig, C.weapon, opts);
+  // (going, both feet come down on one line: the far one is often drawn a little higher, standing)
+  if (m.clean && m.kind === "move" && C.W) C.W = walkerOf(rig, true);
+  const P = plan(C, m), free = !C.armed && C.held, blade = free && (free.blade || free.pole) ? free : null, inHand = s => C.things.find(h => h.side === PART[s]);
   // a sword drawn in the far hand is swung by the far arm
-  const armOf = blade && (strikes || (blade.blade && m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto"))) && blade.side === "back" ? { near: "far", far: "near" } : { near: "near", far: "far" }, says = m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto");
+  const armOf = blade && (strikes || (blade.blade && m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto"))) && blade.side === "back" ? { near: "far", far: "near" } : { near: "near", far: "far" }, says = !other && m.keys.some(k => k.weapon !== undefined && k.weapon !== "auto");
   // (a blade drawn in the hand is a weapon like one from the library: wherever the script says where the weapon points, it does)
   const uses = Boolean(blade && (strikes || (says && blade.blade)));
   const back = P.frames.every(f => [f.arms.near.a, f.arms.near.b].every(v => Array.isArray(v) && v[0] < -35)), dead = C.H < 80 ? 7 : 4, flat = v => (Math.abs(v) < dead - 1 ? 0 : Math.round(v)), tilt = v => (Math.abs(v) < (C.H < 100 ? 3 : 2) ? 0 : Math.round(v));
@@ -415,7 +420,7 @@ function humanFrames(rig, m, opts, only = null, down = null) {
       // (from one given way to a worked out one the short way round)
       q = armMix(p0, w.goal(from.a) !== w.goal(from.b) ? [p0[0] + wrapDeg(p1[0] - p0[0]), p1[1]] : p1, from.t);
       // something in the hand that this motion has nothing to do with: the hand keeps it more or less where it is
-      const busy = s === "near" && C.armed && !says && !strikes && !back ? (m.kind === "death" || f.free ? 0 : m.kind === "attack" || m.kind === "other" ? 0.45 : 0.65) : inHand(s) && !uses && m.kind !== "death" && !f.free ? (m.kind === "attack" || m.kind === "other" ? (inHand(s).pole ? 0.25 : 0) : inHand(s).pole ? 0.8 : 0.5) : 0;
+      const busy = other && s === "near" && !f.free && m.kind !== "death" ? (m.kind === "attack" ? 0.6 : 1) : s === "near" && C.armed && !says && !strikes && !back ? (m.kind === "death" || f.free ? 0 : m.kind === "attack" || m.kind === "other" ? 0.45 : 0.65) : inHand(s) && !uses && m.kind !== "death" && !f.free ? (m.kind === "attack" || m.kind === "other" ? (inHand(s).pole ? 0.25 : 0) : inHand(s).pole ? 0.8 : 0.5) : 0;
       if (busy) q = armMix(q, w.rest, busy);
       // (a staff that stands on the ground stays where it is, the hand on it)
       if (m.kind === "idle" && inHand(s)?.stands && !(s === "near" && C.armed)) { const home = inHand(s).home, g = reachTo(A, joint(s), home), H = handAt(A, joint(s), g); if (Math.hypot(H.x - home.x, H.y - home.y) < 2) q = g; }
@@ -427,7 +432,7 @@ function humanFrames(rig, m, opts, only = null, down = null) {
     let wp = null, lift = 0;
     if (arms.near || arms[hand]) {
       const q = f.weapon, asHeld = blade ? blade.dir : C.hold.wp, own = which => (f.arms.near[which] === "rest" || !(strikes || back || f.free || m.kind === "death") || !arms[hand] ? asHeld : along(hand)), u = q.a === "auto" ? own("a") : q.a, v = q.b === "auto" ? own("b") : q.b;
-      wp = cleanWeaponDir(q.a === "auto" || q.b === "auto" ? u + wrapDeg(v - u) * q.t : mix(u, v, q.t), blade ? blade.dir : C.weapon.aim, uses && !strikes ? 40 : undefined);
+      wp = other && !f.free ? C.hold.wp : cleanWeaponDir(q.a === "auto" || q.b === "auto" ? u + wrapDeg(v - u) * q.t : mix(u, v, q.t), blade ? blade.dir : C.weapon.aim, uses && !strikes ? 40 : undefined);
       // a blade drawn in the hand, held up in front: not across his face. The hand goes forward until the blade is past it, or else the blade comes down
       if (uses && !strikes && blade.blade && m.kind !== "death" && !f.free && arms[hand] && C.has("head") && q.a !== "auto" && q.b !== "auto") {
         const A = C.arm[hand], was = arms[hand], to = [84, 4], hides = (arm, dir) => overHead(C, fk, B, handAt(A, joint(hand), arm), dir, blade.reach);
@@ -439,8 +444,8 @@ function humanFrames(rig, m, opts, only = null, down = null) {
     // (dying without falling over: sitting or kneeling, he lets the hand with it sink to the ground)
     const sinks = m.kind === "death" && C.armed && arms.near && !f.free && f.i > 0.7 * m.frames && B.y > 0.4 * C.L;
     if (sinks) {
-      const S = joint("near"), A = C.arm.near, x = S.x + 0.25 * C.A, y = C.by - 0.5 - C.weapon.drop(0), fist = byHand => { const q = reachTo(A, S, { x, y: byHand }), d = 90 - q[0] - q[1] - restDirection(rig, A.end), H = handAt(A, S, q), e = C.byId.get(A.end), [ex, ey] = turned(A.hand.x - pivotOf(e).x, A.hand.y - pivotOf(e).y, d); return { q, deep: H.y - ey + lowOf(e, d) - C.by }; };
-      wp = 0; arms.near = fist(y - Math.max(0, fist(y).deep)).q;
+      const S = joint("near"), A = C.arm.near, x = S.x + 0.25 * C.A, lies = C.hold.flat ?? 0, y = C.by - 0.5 - C.weapon.drop(lies), fist = byHand => { const q = reachTo(A, S, { x, y: byHand }), d = 90 - q[0] - q[1] - restDirection(rig, A.end), H = handAt(A, S, q), e = C.byId.get(A.end), [ex, ey] = turned(A.hand.x - pivotOf(e).x, A.hand.y - pivotOf(e).y, d); return { q, deep: H.y - ey + lowOf(e, d) - C.by }; };
+      wp = lies; arms.near = fist(y - Math.max(0, fist(y).deep)).q;
     }
     if (C.armed && arms.near && rig.grip && !f.free) {
       let level = 0;
@@ -462,7 +467,7 @@ function humanFrames(rig, m, opts, only = null, down = null) {
     }
     const tip = arms.near ? handAt(C.arm.near, joint("near"), arms.near) : null, behind = Boolean(tip && wp !== null && !f.free && Math.cos(wp * DEG) < 0.2 && Math.sin(wp * DEG) < 0.2 && tip.y < joint("near").y - 0.1 * C.A);
     if (C.has("cape")) stays.cape = B.cape;
-    let pose = poseFromWorld(rig, { x: B.x, y: B.y, shift: shifts(sh), bend: B.hem ? { skirt: { x: B.hem } } : null, world: stays, dir, weapon: wp, weaponBehind: behind });
+    let pose = poseFromWorld(rig, { x: B.x, y: B.y, shift: shifts(sh), bend: B.hem ? { skirt: { x: B.hem } } : null, world: stays, dir, weapon: wp, weaponBehind: behind || Boolean(other && C.hold.behind && !f.free) });
     if (B.legs) pose = putLegs(C, pose, f, B.legs);
     // ── the whole body turned ──
     if (f.free) {
@@ -530,9 +535,9 @@ function dropWeapon(C, pose, lie) {
   const { rig } = C, g = rig.grip, A = C.arm.near;
   if (!C.armed || !g || !C.has(g.part)) return pose;
   const pv = pivotOf(C.byId.get(g.part)), own = Math.atan2(num(g.y) - pv.y, num(g.x) - pv.x) / DEG, ground = C.by - 0.2, at = q => { const fk = forwardKinematics(rig, q), H = partToWorld(rig, fk, g.part, num(g.x), num(g.y)); return { y: H.y, straight: own + fk[g.part].angle }; };
-  const now = wrapDeg(at(pose).straight + num(pose.rot?.weapon)), level = Math.abs(now) <= 90 ? 0 : 180, set = (q, dir) => ({ ...q, rot: { ...q.rot, weapon: normAngle(dir - at(q).straight) } }), fits = (q, dir) => at(q).y + C.weapon.drop(dir) <= ground;
+  const now = wrapDeg(at(pose).straight + num(pose.rot?.weapon)), base = C.hold.flat ?? 0, level = Math.abs(wrapDeg(now - base)) <= 90 ? base : normAngle(base + 180), set = (q, dir) => ({ ...q, rot: { ...q.rot, weapon: normAngle(dir - at(q).straight) } }), fits = (q, dir) => at(q).y + C.weapon.drop(dir) <= ground;
   if (!lie && fits(pose, now)) return pose;
-  const ways = lie ? [level, 180 - level] : [now, ...[45, 90, 135, 180].flatMap(v => [now - v, now + v]), level].map(v => cleanWeaponDir(v, C.weapon.aim)), dir = ways.find(v => fits(pose, v));
+  const ways = lie ? [level, normAngle(level + 180)] : [now, ...[45, 90, 135, 180].flatMap(v => [now - v, now + v]), level].map(v => cleanWeaponDir(v, C.weapon.aim)), dir = ways.find(v => fits(pose, v));
   if (dir !== undefined) return set(pose, dir);
   // the forearm up, as little as it takes; then the whole arm
   let best = null;
@@ -667,9 +672,19 @@ function facedFrames(rig, m, opts) {
   return { ...rest, frames };
 }
 
+/**
+ * A script as it was before version 7 (opts.v: the version an action of his was saved with): the keys it had then, without carry (shields, bows and guns held as what they are)
+ * and clean (feet on one line, outline closed). An action saved before moves exactly as it did; picked again it is the new one.
+ */
+const before = new WeakMap();
+function asBefore(m) {
+  if (!m.before && !m.carry && !m.clean) return m;
+  if (!before.has(m)) { const { before: keys, carry: _c, clean: _k, ...rest } = m, old = { ...rest, keys: keys || m.keys }; cleaned.add(old); before.set(m, old); }
+  return before.get(m);
+}
 export function motionFrames(rig, motion, opts = {}) { return withMantle(rig, r => framesOf(r, motion, opts)); }
 function framesOf(rig, motion, opts) {
-  const m = motion && cleaned.has(motion) ? motion : cleanMotion(motion, rig?.body || "human").motion;
+  const now = motion && cleaned.has(motion) ? motion : cleanMotion(motion, rig?.body || "human").motion, m = now && opts?.v && opts.v < 7 ? asBefore(now) : now;
   if (!m) return { id: "motion", fps: 8, loop: false, frames: [{ x: 0, y: 0, rot: {} }], hit: [], info: { d: 0, plan: [] } };
   let out;
   if (rig.body) out = bodyFrames(rig, m);
@@ -680,7 +695,7 @@ function framesOf(rig, motion, opts) {
     for (let i = 1; i < rigs.length; i++) out.frames = letGo(rigs[i], rigs[i - 1], out.frames);
   }
   else out = facedFrames(rig, m, opts || {});
-  return { id: m.id, fps: m.fps, loop: m.loop, frames: out.frames, hit: [...m.hit], info: { d: out.d, L: out.L || 1, plan: out.plan, kind: m.kind } };
+  return { id: m.id, fps: m.fps, loop: m.loop, frames: m.clean ? out.frames.map(p => ({ ...p, clean: true })) : out.frames, hit: [...m.hit], info: { d: out.d, L: out.L || 1, plan: out.plan, kind: m.kind } };
 }
 
 // ─── is it good ────────────────────────────────────────────────────────────────

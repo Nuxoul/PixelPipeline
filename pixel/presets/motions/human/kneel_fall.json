@@ -5,6 +5,8 @@
   "name": "跪下再倒",
   "kind": "death",
   "about": "身子一震，膝盖砸到地上，跪着晃一会儿，头一垂，往前倒下去",
+  "carry": true,
+  "clean": true,
   "frames": 14,
   "fps": 10,
   "loop": false,

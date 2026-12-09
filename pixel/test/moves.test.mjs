@@ -16,6 +16,7 @@ const V2_SUM = 2422051507;   // the same number came out of animationFor in the 
 const V3_SUM = 4018681133;   // … of version 3 (a4ee0fa)
 const V4_SUM = 1428661632;   // … of version 4 (live on 12-08 before the feet pointed forward), with feet
 const V5_SUM = 1134450766;   // … of version 5 (the feet, before the drawn blades)
+const V6_SUM = 1189588916;   // … of version 6 (fa9ecac: before the body stayed upright and before shields, bows and guns), 120 high: there it leaned
 const ACTS = ["walk", "idle", "swing", "death"];
 const plain = { lower: "none", hat: null, holds: null, shield: false, cape: false, kind: "person", turn: 0.9, back: null, blade: false };
 const person = (seed, H, head, more) => { const g = castFigure(seed, { ...plain, H, head, ...more }); return { name: `头占 ${Math.round(head * 100)}%、高 ${H}`, rig: { ...rigFromLabels(g.f, g.main, g.J).rig, slice: true } }; };
@@ -36,11 +37,14 @@ const legOf = rig => { const m = at(rig, {}), by = restInfo(rig).by + 1; return 
   const feet = { ...rig, parts: [...rig.parts.filter(p => !/^leg_.*_lower$/.test(p.id)), ...["front", "back"].flatMap((s, i) => [part(`leg_${s}_lower`, 8, 10, [4.5, 1.5], `leg_${s}_upper`, [[3.5, 5.5][i], 12.5], 4 - i), part(`foot_${s}`, 11, 5, [4.5, 1.5], `leg_${s}_lower`, [4.5, 8.5], 3.9 - i)])] };
   const numbers = v => ACTS.flatMap(k => [undefined, { aim: -45, reach: 30 }].map(weapon => oldAnimationFor(rig, k, { weapon, v }))), sum = v => hash([...JSON.stringify(numbers(v), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
   check(sum(2) === V2_SUM, `第 2 版模板的数字没变（${sum(2)}）`);
-  check(TEMPLATE_VERSION === 6 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
+  check(TEMPLATE_VERSION === 7 && sum(3) === V3_SUM && sum(3) !== sum(2) && oldAnimationFor(rig, "idle").frames.length === 4 && sum(undefined) === sum(1) && sum(1) !== sum(2), `没说是第几版就是第 1 版；第 3 版的数字也没变（${sum(3)}）`);
   const sum4 = hash([...JSON.stringify(ACTS.flatMap(k => [undefined, { aim: -45, reach: 20 }].map(weapon => oldAnimationFor(feet, k, { weapon, v: 4 }))), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
   // … and with a sword in the near hand and a foot that has a second picture
   const sword = { ...feet, parts: [...feet.parts.map(p => (p.id === "foot_front" ? { ...p, side: { rgba: new Uint8ClampedArray(15 * 5 * 4).fill(200), w: 15, h: 5, pivot: { ...p.pivot } } } : p)), part("held", 24, 4, [3.5, 1.5], "arm_front_lower", [3.5, 9.5], 8.4)] };
   const sum5 = hash([...JSON.stringify(ACTS.map(k => oldAnimationFor(sword, k, { v: 5 })), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
+  const tall = { ...sword, height: 120 }, of6 = make => hash([...JSON.stringify([sword, tall, { ...tall, parts: tall.parts.filter(p => p.id !== "held") }].flatMap(r => ACTS.flatMap(k => [undefined, { aim: -45, reach: 20 }].map(weapon => make(r, k, { weapon })))), (k, q) => (typeof q === "number" ? Math.round(q * 100) / 100 + 0 : q))].map(c => c.charCodeAt(0)));
+  const sum6 = of6((r, k, o) => oldAnimationFor(r, k, { ...o, v: 6 }));
+  check(sum6 === V6_SUM, `第 6 版的数字没变（${sum6}）`);
   check(sum5 === V5_SUM, `第 5 版的数字没变（${sum5}）`);
   check(Boolean(legAngles(feet)) && sum4 === V4_SUM, `第 4 版的数字没变（${sum4}）`);
   check(ACTS.every(k => JSON.stringify(oldAnimationFor(rig, k, { v: 3 })) === JSON.stringify(animationFor(rig, k))), "没有单独的脚的骨骼：动作还是第 3 版的");
@@ -109,7 +113,8 @@ for (const head of [0.45, 0.3]) {
   const all = [["大头短腿", chibi.f], ["正侧面", side.f], ...Array.from({ length: 40 }, (_, i) => [`人 ${i + 1}`, castFigure(i + 1, { holds: null, shield: false }).f])].map(([name, f]) => ofCut(name, f)).filter(v => legAngles(v.rig));
   const bad = { back: [], walk: [], swing: [], slide: [], even: [], under: [], lunge: [], lie: [], calm: [] }, most = { back: 0, walk: 0, swing: 0 };
   for (const { name, rig } of all) {
-    const H = rig.height, by0 = at(rig, {}), low = (p, s) => { const m = at(rig, p).get(`foot_${s}`), o = by0.get(`foot_${s}`); return o.y + o.spr.h - m.y - m.spr.h; };
+    // (how high above the ground line: going, both feet come down on it, also when the far one is drawn a little higher standing)
+    const H = rig.height, by0 = at(rig, {}), line = restInfo(rig).by, low = (p, s) => { const m = at(rig, p).get(`foot_${s}`); return line - (m.y + m.spr.h - 1); };
     for (const [id, weapon] of [["walk"], ["idle"], ["swing"], ["walk", { aim: -45, reach: 0.3 * H }], ["swing", { aim: -45, reach: 0.4 * H }], ["death"]]) {
       const f = animationFor(rig, id, { weapon }).frames, A = f.map(p => legAngles(rig, p));
       f.forEach((p, i) => {
@@ -117,7 +122,8 @@ for (const head of [0.45, 0.3]) {
           const k = A[i][s].knee, up = low(p, s);
           most.back = Math.min(most.back, k);
           if (k < -3) bad.back.push(`${name} ${id} ${i + 1}`);
-          if (up <= 0 && id in { walk: 1, swing: 1 }) { most[id] = Math.max(most[id], k); if (k > (id === "walk" ? 25.5 : 40.5)) bad[id].push(`${name} ${i + 1}`); }
+          // (version 7 takes a longer step: a flat foot carries him with the knee bent up to 30°, pushing off on the toes up to 40°)
+          if (up <= 0 && id in { walk: 1, swing: 1 }) { most[id] = Math.max(most[id], k); if (k > (id === "walk" ? (A[i][s].pitch < -5 ? 40.5 : 30.5) : 40.5)) bad[id].push(`${name} ${i + 1}`); }
           if (id !== "death" && up < 0) bad.under.push(`${name} ${id} ${i + 1}`);
         }
       });
@@ -127,7 +133,9 @@ for (const head of [0.45, 0.3]) {
         const ends = (p, s) => { const { spr, x } = at(rig, p).get(`foot_${s}`); let a = spr.w, b = -1; for (let j = Math.max(0, spr.h - 2); j < spr.h; j++) for (let i = 0; i < spr.w; i++) if (spr.rgba[(j * spr.w + i) * 4 + 3] >= 128) { a = Math.min(a, i); b = Math.max(b, i); } return [x + a, x + b]; };
         const way = ["front", "back"].map((s, o) => { const q = f.map((_, i) => ends(f[(i + 4 * o) % 8], s)); return [q[0][0] - q[1][0], q[1][0] - q[2][0], q[2][0] - q[3][0], q[3][1] - q[4][1]]; }), d = way[0][1];
         if (d < 2 || way.flat().some(v => v !== d)) bad.slide.push(`${name} ${way.join(" / ")}`);
-        if (["front", "back"].map((s, o) => f.map((_, i) => low(f[(i + 4 * o) % 8], s)).join()).reduce((a, b) => a === b) === false || [0, 1, 2, 3].some(i => f[i].y !== f[i + 4].y)) bad.even.push(name);
+        // (a foot rolled onto its toe or heel may come out a pixel higher than the other one, when the two are drawn differently; more is a limp)
+        const two = ["front", "back"].map((s, o) => f.map((_, i) => low(f[(i + 4 * o) % 8], s)));
+        if (two[0].some((v, i) => Math.abs(v - two[1][i]) > 1) || [0, 1, 2, 3].some(i => f[i].y !== f[i + 4].y)) bad.even.push(name);
       }
       // the hit: the front knee over the foot, the rear leg nearly straight, its heel up
       if (id === "swing") { const a = A[6]; if (!(a.back.knee >= 10 && Math.abs(a.back.shin) <= 20 && a.front.knee <= 25 && a.front.pitch <= -8)) bad.lunge.push(`${name} ${[a.back.knee, a.back.shin, a.front.knee, a.front.pitch].map(Math.round)}`); }
@@ -136,10 +144,10 @@ for (const head of [0.45, 0.3]) {
   }
   const say = l => (l.length ? `：${l.length} 处，${l.slice(0, 4).join("；")}` : "");
   check(all.length >= 30 && !bad.back.length, `${all.length} 个人、每个动作的每一帧：膝盖从不往后弯（最少 ${Math.round(most.back)}°）${say(bad.back)}`);
-  check(!bad.walk.length, `走路：踩着地的腿最多弯 25°（${Math.round(most.walk)}°）${say(bad.walk)}`);
+  check(!bad.walk.length, `走路：踩着地的腿最多弯 30°，脚尖蹬地时 40°（${Math.round(most.walk)}°）${say(bad.walk)}`);
   check(!bad.swing.length, `攻击：踩着地的腿最多弯 40°（${Math.round(most.swing)}°）${say(bad.swing)}`);
   check(!bad.slide.length, `走路：踩地的脚每帧退一样多，不打滑${say(bad.slide)}`);
-  check(!bad.even.length, `走路：两条腿抬得一样高，身体两边颠得一样${say(bad.even)}`);
+  check(!bad.even.length, `走路：两条腿抬得一样高（差不到 1 像素），身体两边颠得一样${say(bad.even)}`);
   check(!bad.under.length, `脚不陷进地里${say(bad.under)}`);
   check(!bad.calm.length, `待机：两只脚平放，一点不动${say(bad.calm)}`);
   check(!bad.lunge.length, `打中那一帧：前腿膝盖在脚上面，后腿差不多伸直、脚跟抬起${say(bad.lunge)}`);
@@ -162,8 +170,8 @@ for (const head of [0.45, 0.3]) {
       f.forEach((p, i) => {
         const a = legAngles(two, p), m = map[i];
         for (const s of ["front", "back"]) {
-          const z = m.get(`foot_${s}`), lo = o.get(`foot_${s}`), up = lo.y + lo.spr.h - z.y - z.spr.h, k = a[s].knee;
-          if (k < -3 || (up <= 0 && ((id === "walk" && k > 25.5) || (id === "swing" && k > 40.5)))) bad.knee.push(`${name} ${id} ${i + 1} ${Math.round(k)}`);
+          const z = m.get(`foot_${s}`), lo = o.get(`foot_${s}`), up = id === "walk" ? by - (z.y + z.spr.h - 1) : lo.y + lo.spr.h - z.y - z.spr.h, k = a[s].knee;
+          if (k < -3 || (up <= 0 && ((id === "walk" && k > (a[s].pitch < -5 ? 40.5 : 30.5)) || (id === "swing" && k > 40.5)))) bad.knee.push(`${name} ${id} ${i + 1} ${Math.round(k)}`);
           if (id !== "death" && up < 0) bad.under.push(`${name} ${id} ${i + 1}`);
           // the picture changes: the ankle of a foot that stands flat is where it was
           const was = i && map[i - 1].get(`foot_${s}`);

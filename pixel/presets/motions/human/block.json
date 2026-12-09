@@ -5,6 +5,8 @@
   "name": "格挡",
   "kind": "other",
   "about": "往后一缩，两条前臂（武器）竖在身前挡住，震一下，再放下",
+  "carry": true,
+  "clean": true,
   "frames": 10,
   "fps": 13,
   "loop": false,

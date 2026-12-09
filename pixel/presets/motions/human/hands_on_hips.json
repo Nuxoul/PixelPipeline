@@ -5,14 +5,23 @@
   "name": "叉腰",
   "kind": "idle",
   "about": "挺胸，两手叉腰，前脚一下一下点地",
+  "carry": true,
+  "clean": true,
   "frames": 8,
   "fps": 7,
   "loop": true,
-  "keys": [
+  "before": [
     {"f":1,"hips":[-0.03,-0.05],"lean":-5,"head":0,"near":{"arm":"hip","foot":[-0.2,0]},"far":{"arm":"hip","foot":[0.3,0]}},
     {"f":3,"ease":"out","hips":[-0.04,-0.04],"lean":-9,"head":-6,"near":{"arm":"hip","foot":[-0.2,0]},"far":{"arm":"hip","foot":[0.3,0],"pitch":28}},
     {"f":4,"ease":"in","far":{"foot":[0.3,0],"pitch":0}},
     {"f":5,"ease":"out","hips":[-0.04,-0.04],"lean":-9,"far":{"foot":[0.3,0],"pitch":28}},
     {"f":6,"ease":"in","hips":[-0.03,-0.04],"lean":-7,"head":-3,"far":{"foot":[0.3,0],"pitch":0}}
+  ],
+  "keys": [
+    {"f":1,"hips":[0,-0.13],"lean":0,"head":0,"near":{"arm":"hip","foot":[-0.2,0]},"far":{"arm":"hip","foot":[0.3,0]}},
+    {"f":3,"ease":"out","hips":[-0.06,-0.02],"near":{"arm":"hip","foot":[-0.2,0]},"far":{"arm":"hip","foot":[0.3,0],"pitch":28}},
+    {"f":4,"ease":"in","far":{"foot":[0.3,0],"pitch":0}},
+    {"f":5,"ease":"out","hips":[-0.06,-0.02],"far":{"foot":[0.3,0],"pitch":28}},
+    {"f":6,"ease":"in","hips":[-0.02,-0.06],"far":{"foot":[0.3,0],"pitch":0}}
   ]
 }

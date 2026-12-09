@@ -5,6 +5,8 @@
   "name": "双手砸地",
   "kind": "attack",
   "about": "跳起来两手举过头，落地的同时砸到地上，蹲在那里停一下",
+  "carry": true,
+  "clean": true,
   "frames": 13,
   "fps": 14,
   "loop": false,

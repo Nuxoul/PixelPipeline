@@ -5,15 +5,23 @@
   "name": "蹦跳",
   "kind": "move",
   "about": "一蹦一跳，膝盖抬高，手跟着甩起来",
+  "carry": true,
+  "clean": true,
   "frames": 8,
   "fps": 11,
   "loop": true,
   "mirror": true,
   "step": 1.7,
-  "keys": [
+  "before": [
     {"f":1,"ease":"linear","hips":[0,-0.12],"lean":6,"near":{"arm":[-30,30],"foot":[0.12,0]},"far":{"arm":[25,50],"foot":[-0.4,0.16],"pitch":-50}},
     {"f":2,"ease":"linear","hips":[0,-0.06],"lean":4,"near":{"arm":[-10,40],"foot":[-0.12,0],"pitch":-22},"far":{"arm":[-10,40],"foot":[-0.05,0.36],"pitch":-30}},
     {"f":3,"ease":"linear","hips":[0,0.2],"lean":-4,"head":-6,"air":true,"near":{"arm":[70,70],"foot":[-0.2,0.14],"pitch":-58},"far":{"arm":[-50,30],"foot":[0.32,0.72],"pitch":-24}},
     {"f":4,"ease":"linear","hips":[0,0.28],"lean":-4,"head":-6,"air":true,"near":{"arm":[95,60],"foot":[-0.18,0.24],"pitch":-58},"far":{"arm":[-60,30],"foot":[0.34,0.74],"pitch":-18}}
+  ],
+  "keys": [
+    {"f":1,"ease":"linear","hips":[0,-0.12],"lean":0,"head":0,"near":{"arm":[-30,30],"foot":[0.12,0]},"far":{"arm":[25,50],"foot":[-0.4,0.16],"pitch":-50}},
+    {"f":2,"ease":"linear","hips":[0,-0.06],"near":{"arm":[-10,40],"foot":[-0.12,0],"pitch":-22},"far":{"arm":[-10,40],"foot":[-0.05,0.36],"pitch":-30}},
+    {"f":3,"ease":"linear","hips":[0,0.2],"air":true,"near":{"arm":[70,70],"foot":[-0.2,0.14],"pitch":-58},"far":{"arm":[-50,30],"foot":[0.32,0.72],"pitch":-24}},
+    {"f":4,"ease":"linear","hips":[0,0.28],"air":true,"near":{"arm":[95,60],"foot":[-0.18,0.24],"pitch":-58},"far":{"arm":[-60,30],"foot":[0.34,0.74],"pitch":-18}}
   ]
 }

@@ -5,14 +5,23 @@
   "name": "战斗架势",
   "kind": "idle",
   "about": "膝盖弯着，两脚一前一后，拳头（武器）护在身前，一颠一颠",
+  "carry": true,
+  "clean": true,
   "frames": 8,
   "fps": 9,
   "loop": true,
-  "keys": [
+  "before": [
     {"f":1,"hips":[0,-0.1],"lean":6,"twist":-10,"weapon":-45,"near":{"arm":[16,92],"foot":[-0.36,0],"pitch":-14},"far":{"arm":[52,82],"foot":[0.36,0]}},
     {"f":3,"ease":"in","hips":[0.02,-0.2],"lean":10,"near":{"arm":[10,94],"foot":[-0.36,0],"pitch":-14},"far":{"arm":[46,82],"foot":[0.36,0]}},
     {"f":4,"ease":"out","hips":[0.02,-0.23],"lean":11,"near":{"arm":[4,94],"foot":[-0.36,0],"pitch":-14},"far":{"arm":[38,84],"foot":[0.36,0]}},
     {"f":6,"hips":[0.01,-0.15],"lean":8,"near":{"arm":[6,94]},"far":{"arm":[40,84]}},
     {"f":8,"hips":[0,-0.1],"lean":6,"near":{"arm":[14,92]},"far":{"arm":[50,82]}}
+  ],
+  "keys": [
+    {"f":1,"hips":[0,-0.1],"lean":0,"twist":-10,"weapon":-45,"near":{"arm":[16,92],"foot":[-0.36,0],"pitch":-14},"far":{"arm":[52,82],"foot":[0.36,0]}},
+    {"f":3,"ease":"in","hips":[0.02,-0.2],"near":{"arm":[10,94],"foot":[-0.36,0],"pitch":-14},"far":{"arm":[46,82],"foot":[0.36,0]}},
+    {"f":4,"ease":"out","hips":[0.02,-0.23],"near":{"arm":[4,94],"foot":[-0.36,0],"pitch":-14},"far":{"arm":[38,84],"foot":[0.36,0]}},
+    {"f":6,"hips":[0.01,-0.15],"near":{"arm":[6,94]},"far":{"arm":[40,84]}},
+    {"f":8,"hips":[0,-0.1],"near":{"arm":[14,92]},"far":{"arm":[50,82]}}
   ]
 }

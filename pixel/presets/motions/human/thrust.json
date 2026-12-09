@@ -6,6 +6,7 @@
   "kind": "attack",
   "needs": "weapon",
   "about": "武器端平收到腰后，大弓步，胳膊伸直一下捅出去",
+  "clean": true,
   "frames": 10,
   "fps": 14,
   "loop": false,

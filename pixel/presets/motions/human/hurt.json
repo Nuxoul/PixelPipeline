@@ -5,6 +5,8 @@
   "name": "受击",
   "kind": "other",
   "about": "脸上挨一下，头和上身往后一甩，踉跄着站稳",
+  "carry": true,
+  "clean": true,
   "frames": 7,
   "fps": 13,
   "loop": false,

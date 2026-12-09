@@ -5,6 +5,8 @@
   "name": "被打飞",
   "kind": "death",
   "about": "肚子上挨一下，整个人弯着往后飞出去，摔在地上弹一下再躺平",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 13,
   "loop": false,

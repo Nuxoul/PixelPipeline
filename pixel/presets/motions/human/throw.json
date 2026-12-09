@@ -5,6 +5,8 @@
   "name": "投掷",
   "kind": "attack",
   "about": "前腿抬起、手拉到脑后，跨出去，从头上甩过来撒手",
+  "carry": true,
+  "clean": true,
   "frames": 12,
   "fps": 14,
   "loop": false,
