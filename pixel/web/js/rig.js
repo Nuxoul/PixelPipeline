@@ -2092,7 +2092,7 @@ function setSize(id, k, v) {
 }
 const resetPart = () => edit(() => {
   setRot(S.sel, 0);
-  if (S.sel === "weapon") { WPN.setAt(0, 0); WPN.setFlip(false); }
+  if (S.sel === "weapon") { WPN.setAt(0, 0); WPN.setFlip(false); }   // (with the switch on, the later frames go back as far)
   else { setShift(S.sel, "x", 0); setShift(S.sel, "y", 0); setBend(S.sel, "x", 0); setBend(S.sel, "fold", 0); if (poseNow().size?.[S.sel]) for (const k of SIZE_KEYS.slice().reverse()) setSize(S.sel, k, 0); }
 });
 const resetFrame = () => edit(() => { ownFrames()[S.frame] = standPose(); });
@@ -2208,6 +2208,7 @@ function drawStrip() {
 function markFrame(i, scroll = false) {
   for (const list of [U.thumbs, U.fx.cells]) [...list.children].forEach((t, k) => t.classList.toggle("on", k === i));
   [...U.thumbs.children].forEach(FR.mark);
+  requestDraw();   // (the line under the canvas says which frames a move goes to)
   const t = U.thumbs.children[i], box = U.scroll;
   if (!scroll || !t) return;
   if (t.offsetLeft < box.scrollLeft) box.scrollLeft = t.offsetLeft - 8;
@@ -2730,7 +2731,7 @@ const FXT = createFx({
 
 /** the weapon's frame on the canvas (rig-weapon.js) */
 const WPN = createWeapon({
-  state: () => S, showWeapon, poseNow, ownPose, weaponNow, handFor: R.handFor, rigOut, snapOpts, handAt, restNow, toScreen, toWorld, dpr, mirrored,
+  state: () => S, showWeapon, poseNow, ownPose, ownFrames, frameCount, picked: () => FR.pickedList(), weaponNow, handFor: R.handFor, rigOut, snapOpts, handAt, restNow, toScreen, toWorld, dpr, mirrored,
   canvas: () => U.canvas, edit, liveEdit, requestDraw, tag, color: COLORS.sel, actBtn, numberRow, syncs: () => U.syncs
 });
 

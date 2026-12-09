@@ -3,6 +3,8 @@
  * away from the hand (this frame), the four corners = bigger or smaller (this character, every action), the round handle = turn it (the wrist
  * of this frame, rig.js), 左右翻 = mirrored on this frame. Shift + arrows move it by one pixel.
  * Kept in the pose: weaponAt { x, y } (pixels), weaponFlip; in the document: weaponScale (1 = as drawn). See shared/rig.js handOf.
+ * 「后面的帧一起挪」 (on unless he turned it off, remembered): moving it on a frame moves it as much on every later frame of the action, and 左右翻
+ * goes to them too. Frames picked in the strip (Ctrl / Shift): only those, whatever the switch says. The wrist stays per frame.
  * rig.js makes one with createWeapon(R) and calls it at a few places.
  */
 import { h } from "./util.js";
@@ -17,6 +19,8 @@ function sized(v, shift) {
   return clamp(Math.round(v * 20) / 20, MIN, MAX);
 }
 const isClean = k => HD.CLEAN_SCALES.includes(k);
+const FOLLOW_LS = "pp.rig.weaponFollow";
+const follows = () => localStorage.getItem(FOLLOW_LS) !== "0";
 /** what the size does to the pixels, in words */
 export const sizeWords = k => (k === 1 ? "原图大小" : isClean(k) ? `${k} 倍，像素是整的` : `${k} 倍，像素会糙（0.5、1、2、3 倍才是整的）`);
 
@@ -29,11 +33,24 @@ export function createWeapon(R) {
 
   // ─── the document (inside edit() / liveEdit() only) ─────────────────────────
 
-  function setAt(x, y) {
-    const p = R.ownPose();
-    if (x || y) p.weaponAt = { x, y }; else delete p.weaponAt;
+  /** the frames a change goes to: the picked ones, else this one (and the later ones with the switch on) */
+  function targets() {
+    const picked = R.picked(), i = S().frame, n = R.frameCount();
+    if (picked) return picked;
+    return follows() ? Array.from({ length: n - i }, (_, k) => i + k) : [i];
   }
-  function setFlip(v) { const p = R.ownPose(); if (v) p.weaponFlip = true; else delete p.weaponFlip; }
+  /** moved by dx, dy on every frame it goes to (the same change, not the same place) */
+  function moveBy(dx, dy) {
+    if (!dx && !dy) return;
+    const f = R.ownFrames();
+    for (const i of targets()) {
+      const p = f[i], x = (+p.weaponAt?.x || 0) + dx, y = (+p.weaponAt?.y || 0) + dy;
+      if (x || y) p.weaponAt = { x, y }; else delete p.weaponAt;
+    }
+  }
+  /** this frame to x, y; the others by as much */
+  const setAt = (x, y) => { const a = atNow(); moveBy(x - a.x, y - a.y); };
+  function setFlip(v) { const f = R.ownFrames(); for (const i of targets()) { if (v) f[i].weaponFlip = true; else delete f[i].weaponFlip; } }
   function setScale(v) { S().doc.weaponScale = HD.cleanScale(v); }
 
   // ─── the frame ──────────────────────────────────────────────────────────────
@@ -86,7 +103,7 @@ export function createWeapon(R) {
   /** a drag begins: t from hit() (a corner) or the weapon itself (move) */
   function down(t, w, p) {
     const s = S();
-    if (t.kind !== "wsize") { const a = atNow(); s.drag = { kind: "wmove", w, x: a.x, y: a.y, px: p }; return; }
+    if (t.kind !== "wsize") { s.drag = { kind: "wmove", w, done: { x: 0, y: 0 }, px: p }; return; }
     const F = frameNow(), k = R.dpr(), q = F.grips[t.grip], v = { x: q.x - F.pivot.x, y: q.y - F.pivot.y }, l = Math.hypot(v.x, v.y), least = 30 * k;
     // away from the grip = bigger. A corner right at the grip: away from the middle of the frame
     const o = { x: q.x - F.inner.x, y: q.y - F.inner.y }, m = Math.hypot(o.x, o.y) || 1;
@@ -96,10 +113,12 @@ export function createWeapon(R) {
     const d = S().drag;
     if (!d.moved && Math.hypot(p.x - d.px.x, p.y - d.px.y) < 3 * R.dpr()) return;   // a click changes nothing
     if (d.kind === "wmove") {
-      const x = d.x + Math.round(w.x - d.w.x), y = d.y + Math.round(w.y - d.w.y), a = atNow();
+      // (what has been moved so far in this drag: the rest is added, to every frame it goes to)
+      const x = Math.round(w.x - d.w.x), y = Math.round(w.y - d.w.y), by = { x: x - d.done.x, y: y - d.done.y };
       d.moved = true;
-      if (x === a.x && y === a.y) return;
-      R.liveEdit(() => setAt(x, y));
+      if (!by.x && !by.y) return;
+      d.done = { x, y };
+      R.liveEdit(() => moveBy(by.x, by.y));
       return;
     }
     const v = sized(d.scale * (1 + ((p.x - d.px.x) * d.u.x + (p.y - d.px.y) * d.u.y) / d.l), shift);
@@ -133,14 +152,16 @@ export function createWeapon(R) {
   function key(e, k, mv) {
     if (!on() || !mv || !e.shiftKey || e.target.type === "range") return false;
     e.preventDefault();
-    const a = atNow(), m = R.mirrored() ? -1 : 1;
-    R.edit(() => setAt(a.x + mv[0] * m, a.y + mv[1]));
+    const m = R.mirrored() ? -1 : 1;
+    R.edit(() => moveBy(mv[0] * m, mv[1]));
     return true;
   }
-  const hint = hv => (!on() ? null
-    : hv?.kind === "wsize" ? "拖角：武器放大、缩小（这个人物的每个动作都一样）· 按住 Shift 只停在 0.5、1、2、3 倍"
+  /** what a move goes to, in words */
+  const goesTo = () => { const p = R.picked(); return p ? `只改选中的 ${p.length} 帧` : follows() ? "后面的帧一起挪：开" : "后面的帧一起挪：关"; };
+  const hint = hv => (!on() ? null : `${hint0(hv)} · ${goesTo()}`);
+  const hint0 = hv => (hv?.kind === "wsize" ? "拖角：武器放大、缩小（这个人物的每个动作都一样）· 按住 Shift 只停在 0.5、1、2、3 倍"
     : hv?.kind === "knob" ? "拖圆圈：转武器（就是这一帧的手腕）· 按住 Shift 每次 15°"
-    : hv?.kind === "part" && hv.id === "weapon" ? "拖武器：这一帧挪开手的位置（握点跟着挪）"
+    : hv?.kind === "part" && hv.id === "weapon" ? "拖武器：挪开手的位置（握点跟着挪）"
     : "拖武器挪位置 · 拖四个角放大缩小 · 拖圆圈转 · Shift + 方向键挪 1 像素 · ← → 换帧");
 
   // ─── the panel ──────────────────────────────────────────────────────────────
@@ -150,12 +171,14 @@ export function createWeapon(R) {
     const note = h("div", { class: "muted xs", "data-field": "weapon-scale-note" });
     const quick = HD.CLEAN_SCALES.map(v => R.actBtn(`weapon-scale-${v}`, `${v}`, `武器 ${v} 倍大，像素是整的`, () => R.edit(() => setScale(v)), "ghost xs"));
     const flip = h("input", { type: "checkbox", "data-field": "weapon-flip", onchange: e => { const v = e.target.checked; R.edit(() => setFlip(v)); } });
+    const follow = h("input", { type: "checkbox", "data-field": "weapon-follow", checked: follows(), onchange: e => { localStorage.setItem(FOLLOW_LS, e.target.checked ? "1" : "0"); R.requestDraw(); } });
     R.syncs().push(() => {
       const k = scaleNow();
       note.textContent = sizeWords(k);
       note.classList.toggle("warn", !isClean(k));
       for (const b of quick) b.classList.toggle("on", +b.textContent === k);
       flip.checked = flipNow();
+      follow.checked = follows();
     });
     return [
       R.numberRow("大小", scaleNow, v => setScale(v), { min: MIN, max: MAX, step: 0.05, field: "weapon-scale", unit: "倍", title: "这个人物的武器多大，每个动作都一样（拖武器的四个角也行）" }),
@@ -164,9 +187,10 @@ export function createWeapon(R) {
       h("div", { class: "rig-pair", title: "这一帧武器离开手几像素，往右、往下是正（直接拖武器也行）" }, h("span", { class: "muted small" }, "挪"),
         R.numberRow("x", () => atNow().x, v => setAt(Math.round(v), atNow().y), { min: -200, max: 200, field: "weapon-x" }),
         R.numberRow("y", () => atNow().y, v => setAt(atNow().x, Math.round(v)), { min: -200, max: 200, field: "weapon-y" })),
-      h("label", { class: "check small", title: "这一帧把武器左右翻过来（绕握点）" }, flip, "左右翻")
+      h("label", { class: "check small", title: "把武器左右翻过来（绕握点）" }, flip, "左右翻"),
+      h("label", { class: "check small", title: "在这一帧挪武器，后面的帧挪一样多（左右翻也一样；手腕还是每帧自己的）。在下面按 Ctrl / Shift 选了几帧时，只改选中的那几帧" }, follow, "后面的帧一起挪")
     ];
   }
 
-  return { frameNow, hit, inside, down, drag, drawOverlay, key, hint, panel, setAt, setFlip, scaleNow };
+  return { frameNow, hit, inside, down, drag, drawOverlay, key, hint, panel, setAt, setFlip, moveBy, scaleNow };
 }

@@ -121,5 +121,7 @@ export function createFrames(R) {
     if (k === "escape" && none()) { e.preventDefault(); return true; }
     return false;
   }
-  return { open, click, mark, menu, ctrl, key, move, remove, twice, copy, over, canPaste: () => Boolean(clip) && clip.body === R.K().id, count: () => (S ? about().length : 0), none };
+  /** the frames he picked in the strip (sorted), null when he picked none */
+  const pickedList = () => { fresh(); return picked.size ? [...picked].sort((a, b) => a - b) : null; };
+  return { pickedList, open, click, mark, menu, ctrl, key, move, remove, twice, copy, over, canPaste: () => Boolean(clip) && clip.body === R.K().id, count: () => (S ? about().length : 0), none };
 }
