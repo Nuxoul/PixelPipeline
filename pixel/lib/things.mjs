@@ -1,7 +1,8 @@
 /**
  * The basics for whatever lies in a list on a page (web/js/things.js): copy, delete several, tags for several, pictures dropped in, and the recycle bin with everything that was
  * deleted. Contract: docs/列表里的基本操作.md. Addresses /api/things/…
- *   GET  list                              { assets: [asset + skeleton: bool, moves: how many actions have pictures (saved, baked or drawn)] }
+ *   GET  list                              { assets: [what a card shows + picture: its address, skeleton: bool, bones: how far it is, moves: how many actions have pictures (saved, baked or drawn)] }
+ *   GET  list?ids=a,b                      { assets, gone: [ids] }                 only these: after a change
  *   POST copy    { ids }                   { made: [asset], failed }                 a character with its skeleton, actions and animations
  *   POST remove  { ids }                   { gone: [{ key, id, name }], failed, held: [names of characters that hold it] }   into the bin
  *   POST edit    { list: [{ id, name?, tags?, kind?, pivot? }] }   { assets, before: the same list as it was (send it back = undone), failed }
@@ -28,6 +29,8 @@ import { restoreAction } from "./action-routes.mjs";
 import { restoreMotion } from "./motion-routes.mjs";
 import { restoreCells } from "./ready.mjs";
 import { restoreExport } from "./exports.mjs";
+import { aboutOf } from "./kept-files.mjs";
+import { stampOf } from "./stamp.mjs";
 import { versionDo, restoreVersion, rawList, rawName, rawRemove, restoreRaw } from "./versions.mjs";
 
 const fail = (status, message, more) => Object.assign(new Error(message), { status, more });
@@ -115,12 +118,28 @@ async function restoreOne(ctx, key, { replace }) {
 
 // ─── routes ────────────────────────────────────────────────────────────────────
 
-const movesOf = (store, a) => new Set([...(a.animations || []).map(x => x.actionId || x.id), ...Object.entries(readJson(path.join(store.assetDir(a.id), "char", "work.json"), {}).cells || {}).filter(([, c]) => c?.file).map(([k]) => k.split("|")[0])]).size;
+const parsed = (t, or) => { try { return JSON.parse(t) ?? or; } catch { return or; } };
+const drawnActs = dir => aboutOf(path.join(dir, "char", "work.json"), "acts", t => Object.entries(parsed(t, {}).cells || {}).filter(([, c]) => c?.file).map(([k]) => k.split("|")[0]));
+/** how far a character's skeleton is: "no-stand" | "stand" (could be cut) | "rig" | "bad" (cut from a picture that isn't like him; the same limit in rig.js) */
+const bonesOf = dir => { const s = aboutOf(path.join(dir, "char", "rig", "rig.json"), "state", t => { const r = t && parsed(t, null), m = r && !r.slice ? r.sheet?.report?.match : null; return !r ? null : Number.isFinite(m) && m < 0.5 ? "bad" : "rig"; }); return s || (fs.existsSync(path.join(dir, "char", "dir_right.png")) ? "stand" : "no-stand"); };
+/** what a list shows of an asset: everything but the long parts (the frames' hands, the prompt that was sent), they are asked for when it is opened */
+function cardOf(store, a) {
+  const dir = store.assetDir(a.id), { finalPrompt, animations = [], versions, ...rest } = a, v = versions.find(x => x.v === a.current) || versions.at(-1), bones = bonesOf(dir), stamp = stampOf(path.join(dir, v.file));
+  return { ...rest, versions: versions.map(({ palette, params, ...x }) => x), animations: animations.map(({ id, actionId, name, action, count }) => ({ id, actionId, name, action, count })), picture: `/data/library/${a.id}/${v.file}?v=${stamp}`, skeleton: bones === "rig" || bones === "bad", bones, moves: new Set([...animations.map(x => x.actionId || x.id), ...drawnActs(dir)]).size };
+}
 const PATCH = ["name", "tags", "kind", "pivot"];
 
 export async function handleThingsApi(req, res, url, ctx) {
   const { store, sendJson, readJsonBody, pngFromDataUrl } = ctx, what = `${req.method || "GET"} ${url.pathname.slice("/api/things/".length)}`, yes = o => sendJson(res, 200, { ok: true, ...o });
-  if (what === "GET list") { yes({ assets: store.listAssets(url.searchParams.get("q") || "").map(a => ({ ...a, skeleton: fs.existsSync(path.join(store.assetDir(a.id), "char", "rig", "rig.json")), moves: movesOf(store, a) })) }); return true; }
+  if (what === "GET list") {
+    const ids = url.searchParams.get("ids");
+    if (ids !== null) { const l = ids.split(",").filter(Boolean).slice(0, MOST).map(id => [id, store.readAsset(id)]); yes({ assets: l.filter(([, a]) => a).map(([, a]) => cardOf(store, a)), gone: l.filter(([, a]) => !a).map(([id]) => id) }); return true; }
+    const out = [];
+    // (a big library: not everything in one go)
+    for (const [i, a] of store.listAssets(url.searchParams.get("q") || "").entries()) { if (i % 50 === 49) await new Promise(r => setImmediate(r)); out.push(cardOf(store, a)); }
+    yes({ assets: out });
+    return true;
+  }
   if (what === "GET bin") { const fx = await effectsIn(ctx); yes({ items: [...here(ctx), ...(fx || [])].map(({ dir, ...t }) => t).sort((a, b) => b.at - a.at), vfx: Boolean(fx) }); return true; }
   if (what === "GET bin-picture") {
     const box = openBox(ctx, url.searchParams.get("key")), pic = box?.info.picture && path.join(box.dir, path.basename(String(box.info.picture)));

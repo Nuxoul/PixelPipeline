@@ -48,20 +48,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { generateImages } from "./ai.mjs";
-import { readPicture, readableRaw } from "./pictures.mjs";
+import { readableRaw } from "./pictures.mjs";
 import * as R from "../shared/rig.js";
 import { missing, withSides } from "../shared/feet.js";
 import { withWeapon, isThing } from "../shared/held.js";
 import * as P from "../shared/parts.js";
-import { kindOf, isKind, guessKind } from "../shared/bodies.js";
+import { kindOf, isKind } from "../shared/bodies.js";
 import * as C from "../shared/character.js";
 import { defaultGrip, weaponAim, normAngle, mirrorHand, handToFrame, weaponMatrix } from "../shared/hands.js";
-import { contentBounds, crop } from "../shared/pixelize.js";
 import { cleanFx, moveFx, bakeFx, mirrorFx } from "../shared/fx.js";
 import { clipsFor, dropCopies } from "./fx-routes.mjs";
 import { isMotionKey, readMotion } from "./motion-routes.mjs";
-import { motionFrames } from "../shared/motion.js";
 import { noteChange, whoMade } from "./changes.mjs";
+import { now, ask, each, calmly, cold, commit } from "./heavy.mjs";
+import { stampOf } from "./stamp.mjs";
+import { aboutOf } from "./kept-files.mjs";
 import { during } from "./busy.mjs";
 import { drawnWhy } from "./cells.mjs";
 import { keepBefore } from "./rig-before.mjs";
@@ -99,9 +100,8 @@ function writeJson(file, obj) {
   try { fs.renameSync(tmp, file); } catch { fs.copyFileSync(tmp, file); fs.rmSync(tmp, { force: true }); }
 }
 const fileUrl = (id, rel, dir) => {
-  let v = 0;
-  try { v = Math.round(fs.statSync(path.join(dir, rel)).mtimeMs); } catch { return null; }
-  return `/data/library/${id}/${rel}?v=${v}`;
+  const v = stampOf(path.join(dir, rel));
+  return v && `/data/library/${id}/${rel}?v=${v}`;
 };
 /** width / height from a PNG header (no decoding); null when it isn't a PNG */
 const pngSize = buf => (buf.length > 24 && sniffImage(buf)?.ext === "png" ? { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) } : null);
@@ -171,7 +171,7 @@ function loadSlice(dir, rig, stand = loadStand(dir)) {
   if (im.w !== stand.w || im.h !== stand.h) return null;
   const labels = new Uint8Array(im.w * im.h);
   for (let i = 0; i < labels.length; i++) labels[i] = im.rgba[i * 4];
-  return { joints: rig.slice.joints, labels: kindOf(rig).cleanLabels(stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null };
+  return { joints: rig.slice.joints, labels: now("cleanLabels", kindOf(rig).id, stand, labels, rig.slice.joints), w: im.w, h: im.h, v: rig.slice.v || 1, own: rig.slice.own ?? null };
 }
 
 // ─── GET shape ─────────────────────────────────────────────────────────────────
@@ -180,7 +180,7 @@ function actionsOf(store, asset, work) {
   let list = Array.isArray(work.actions) && work.actions.length ? work.actions : null;
   if (!list) {
     // like the page: the asset's kind may bring its own actions (presets.json, then my presets)
-    const team = readJson(TEAM_PRESETS, {}).kinds || [], mine = store.readLocalPresets().kinds || [];
+    const team = aboutOf(TEAM_PRESETS, "kinds", t => { try { return JSON.parse(t).kinds || []; } catch { return []; } }), mine = store.readLocalPresets().kinds || [];
     const kind = [...team, ...mine].find(k => k && k.id === asset.kind);
     if (Array.isArray(kind?.actions) && kind.actions.length) list = kind.actions;
   }
@@ -195,25 +195,36 @@ function actionsOf(store, asset, work) {
   return out;
 }
 
+const weaponPics = new Map();
+/** (the list of weapons is in every answer about a skeleton: opened once as long as the file is the same) */
+function weaponPic(file) {
+  const stamp = stampOf(file), had = weaponPics.get(file);
+  if (!stamp) return null;
+  if (had?.stamp === stamp) return had;
+  const im = { ...decodePng(fs.readFileSync(file)), stamp };
+  weaponPics.delete(file); weaponPics.set(file, im);
+  if (weaponPics.size > 300) weaponPics.delete(weaponPics.keys().next().value);
+  return im;
+}
 /** a weapon asset: picture + grip + aim (the ones set on the character page, else the defaults) */
 function weaponOf(store, a, withPixels = false) {
   const v = (a.versions || []).find(x => x.v === a.current) || (a.versions || []).at(-1);
   if (!v) return null;
   const file = path.join(store.assetDir(a.id), v.file);
-  if (!fs.existsSync(file)) return null;
-  const im = decodePng(fs.readFileSync(file));
-  const g = a.grip;
+  const im = weaponPic(file), g = a.grip;
+  if (!im) return null;
   const grip = g && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { x: +g.x, y: +g.y } : defaultGrip(im.w, im.h);
   const aim = a.aim !== undefined && a.aim !== null && a.aim !== "" && Number.isFinite(+a.aim) ? normAngle(+a.aim) : weaponAim(im.rgba, im.w, im.h, grip);
-  const out = { id: a.id, name: a.name, url: `/data/library/${a.id}/${v.file}?v=${encodeURIComponent(a.updatedAt || "")}`, w: im.w, h: im.h, grip, aim };
+  const out = { id: a.id, name: a.name, url: `/data/library/${a.id}/${v.file}?v=${im.stamp}`, w: im.w, h: im.h, grip, aim };
   return withPixels ? { ...out, rgba: im.rgba } : out;
 }
 
 function weaponsList(store) {
   const out = [];
-  for (const a of store.listAssets("")) {
-    if (!WEAPON_KIND.test(String(a.kind || "")) && !a.grip) continue;
-    try { const w = weaponOf(store, a); if (w) out.push(w); } catch { /* broken picture: not offered */ }
+  for (const n of store.names()) {
+    if (!WEAPON_KIND.test(String(n.kind || "")) && !n.grip) continue;
+    const a = store.readAsset(n.id);
+    try { const w = a && weaponOf(store, a); if (w) out.push(w); } catch { /* broken picture: not offered */ }
   }
   return out;
 }
@@ -405,9 +416,7 @@ function cutSheet(store, dir, rawName) {
   const buf = fs.readFileSync(rp);
   const stand = loadStand(dir);
   if (!stand) throw fail(400, NO_STAND);
-  let raw;
-  try { raw = readPicture(buf); } catch (err) { throw fail(400, `AI 原图读不出来：${err.message}`); }
-  const res = P.rigFromSheet(raw.rgba, raw.w, raw.h, { refFrame: stand, palette: C.paletteOf(stand.rgba) });
+  const res = now("sheetRig", buf, stand);
   const cut = res.cut || {};
   const pct = v => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
   const report = {
@@ -478,23 +487,24 @@ function replaceRig(dir, next, old, { sheet = null, slice = null, report = null 
   return rig;
 }
 
-function recut(ctx, id, dir, rawName) {
+function recut(ctx, id, dir, rawName, before = null) {
   const old = readRig(dir);
   const { res, report } = cutSheet(ctx.store, dir, rawName);
   if (!res.rig) return { status: 422, body: { ok: false, error: report.warnings[0], raw: rawName, report } };
   if (!(report.match >= MIN_MATCH)) {
     report.warnings.unshift(`AI 画的部件和站立图对不上（只有 ${Math.round((report.match || 0) * 100)}% 一样），没有用，${old ? "原来的骨骼没动" : "还没有骨骼"}`);
-    return { status: 200, body: { ...rigView(ctx, id), rejected: true, report, raw: rawName } };
+    return { status: 200, body: { rejected: true, report, raw: rawName } };
   }
+  commit(); before?.();
   replaceRig(dir, res.rig, old, { sheet: { raw: rawName, report: { ...report, warnings: [...report.warnings] } }, report });
-  return { status: 200, body: { ...rigView(ctx, id), report, raw: rawName } };
+  return { status: 200, body: { report, raw: rawName } };
 }
 
 // ─── standing picture → rig ────────────────────────────────────────────────────
 
 /** joints from the page: known names only, inside (or just around) the picture; null = no such limb; not given = guessed */
 function cleanJoints(kind, src, stand) {
-  const guess = kind.guessJoints(stand);
+  const guess = now("joints", kind.id, stand);
   if (src === undefined || src === null) return guess;
   if (typeof src !== "object" || Array.isArray(src)) throw fail(400, "关节点的格式不对");
   const out = {};
@@ -522,27 +532,30 @@ function labelsFrom(kind, src, stand) {
 function kindFor(dir, b) {
   if (b.body !== undefined && b.body !== null) { if (!isKind(b.body)) throw fail(400, `不认识这种体型：${String(b.body).slice(0, 40)}`); return kindOf(b); }
   const old = readRig(dir), stand = old ? null : loadStand(dir);
-  return kindOf(old || (stand ? { body: guessKind(stand).id } : null));
+  return kindOf(old || (stand ? { body: now("whatKind", stand).id } : null));
 }
 
-function sliceStand(ctx, id, dir, b, kind) {
-  const stand = loadStand(dir);
+/** before(): right before something is written (it reads and works everything out first: for calmly). dry: only work it out */
+function sliceStand(ctx, id, dir, b, kind, before = null, dry = false, stand = loadStand(dir)) {
   if (!stand) throw fail(400, NO_STAND);
   if (Math.max(stand.w, stand.h) > MAX_PART) throw fail(400, `站立图是 ${stand.w}×${stand.h}，最大 ${MAX_PART}×${MAX_PART}`);
   const joints = cleanJoints(kind, b.joints, stand), given = labelsFrom(kind, b.labels, stand);
   // a cut saved before the kind had that part (people's feet): it comes without the joint and without a pixel of the part, and stays like that
   if (given && b.joints) for (const { id: j, part } of kind.joints) if (part && b.joints[j] === undefined && !given.includes(kind.label[part])) joints[j] = null;
-  const labels = given ? kind.cleanLabels(stand, given, joints) : kind.guessLabels(stand, joints);
-  const { rig, report } = kind.rigFromLabels(stand, labels, joints);
+  const labels = given ? now("cleanLabels", kind.id, stand, given, joints) : now("labels", kind.id, stand, joints);
+  const { rig, report } = now("cutRig", kind.id, stand, labels, joints);
   if (!rig) throw fail(422, report.warnings[0] || "站立图切不开");
   if (!given && kind.note()) report.warnings.unshift(kind.note());
   // which automatic cut it is, and is there anything of his in it (own: pixels painted, joints moved)? A cut that only comes back
   // as it was keeps what is known about it
-  const old = readRig(dir), had = kindOf(old) === kind ? loadSlice(dir, old, stand) : null, found = kind.guessJoints(stand), same = a => a.every((v, i) => v === labels[i]);
+  const old = readRig(dir), had = kindOf(old) === kind ? loadSlice(dir, old, stand) : null, found = now("joints", kind.id, stand), same = a => a.every((v, i) => v === labels[i]);
   const at = J => kind.joints.every(({ id: k }) => (!J?.[k] && !joints[k]) || (J?.[k] && joints[k] && Math.hypot(J[k].x - joints[k].x, J[k].y - joints[k].y) < 0.01));
-  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: kind.cutVersion(), own: !at(found) || (Boolean(given) && !same(kind.guessLabels(stand, found))) };
+  const kept = given && had && same(had.labels) && at(had.joints) ? { v: had.v, ...(had.own === null ? {} : { own: had.own }) } : { v: kind.cutVersion(), own: !at(found) || (Boolean(given) && !same(now("labels", kind.id, stand, found))) };
+  now("cleanLabels", kind.id, stand, labels, joints);   // (for the answer)
+  if (dry) return { stand, joints, labels: now("cleanLabels", kind.id, stand, labels, joints) };
+  commit(); before?.();
   replaceRig(dir, rig, old, { slice: { joints, labels, w: stand.w, h: stand.h, ...kept }, report });
-  return { ...rigView(ctx, id), report };
+  return { report };
 }
 
 /** AI parts sheets are drawn after a person */
@@ -554,25 +567,6 @@ function onlyPeople(dir) {
 // ─── bake into the character work ──────────────────────────────────────────────
 
 /**
- * Bake one animation: frames cropped to the body, anchored on the rig's body-centre column (shift = that column −
- * the rig's own anchor column, world pixels) and the feet row; one symmetric canvas (like the page's canvasFor) so
- * the mirrored left side fits the same strip size.
- */
-function bakeOne(rig, poses, { aim, shift }) {
-  const canvas = R.canvasForAnimation(rig, poses);
-  if ((canvas.w + Math.abs(shift)) * 2 * poses.length > MAX_STRIP || canvas.h > MAX_FRAME_H) return null;
-  const b = R.bakeAnimation(rig, { frames: poses }, { canvas, snap: true, aim });
-  const frames = b.frames.map(f => {
-    const box = contentBounds(f.all.rgba, f.all.w, f.all.h) || { x: f.all.ax + shift, y: f.all.by, w: 1, h: 1 };
-    const cut = fr => ({ ...crop(fr.rgba, fr.w, fr.h, box), ax: fr.ax + shift - box.x, by: fr.by - box.y });
-    return { all: cut(f.all), back: cut(f.back), front: cut(f.front) };
-  });
-  const hands = b.hands.every(Boolean) ? b.hands.map(h => ({ ...h, dx: round2(h.dx - shift) })) : null;
-  const cv = C.canvasFor(frames.map(f => f.all), 1);
-  return { frames, hands, cv };
-}
-
-/**
  * A skeleton saved before there were forward feet: made here from what it has, like the page does (shared/feet.js). Not written: reading changes no file, so an open page
  * never finds it changed. The page's next save writes them
  */
@@ -581,8 +575,8 @@ function forwardFeet(dir, rigJson, rig, kind) {
   try {
     if (!missing(rig).length) return rig;
     const stand = rigJson.slice ? loadStand(dir) : null, s = stand && loadSlice(dir, rigJson, stand);
-    return withSides(rig, s ? kind.rigFromLabels(stand, s.labels, s.joints).rig : null);
-  } catch (err) { console.error(err); return rig; }
+    return withSides(rig, s ? now("cutRig", kind.id, stand, s.labels, s.joints).rig : null);
+  } catch (err) { cold(err); console.error(err); return rig; }
 }
 
 /** what baking starts from: the skeleton with its pictures and the weapon in its hand */
@@ -605,33 +599,20 @@ function readyToBake(ctx, dir, b = {}) {
   return { rigJson, rig: withWeapon(rig, weapon), kind, weapon, aim: weapon ? weapon.aim : -45 };
 }
 
+/** a figure as it can be sent to a worker (heavy-jobs.mjs) */
+export const pure = ({ rig, weapon, aim }) => ({ rig, weapon, aim });
+
 /** what a character can do, as the pages show it: [{ id, name, template }] */
-export const actionsFor = (ctx, id) => actionsOf(ctx.store, ctx.store.readAsset(id), readJson(path.join(ctx.store.assetDir(id), "char", "work.json"), {}));
+export const actionsFor = (ctx, id) => actionsOf(ctx.store, ctx.store.readAsset(id), { actions: aboutOf(path.join(ctx.store.assetDir(id), "char", "work.json"), "actions", t => { try { return JSON.parse(t).actions || null; } catch { return null; } }) });
 /** the poses of one of its actions as they are baked: { poses, fps, loop }, poses null = none yet. ready: figureOf */
 export const posesFor = (ctx, ready, act) => posesOf(ctx, ready, act);
-
-/** poses drawn the way they are baked, with the weapon: { frames: [rgba], w, h, cx, base } */
-export function drawPoses({ rig, weapon, aim }, poses) {
-  const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0, cv = R.canvasForAnimation(rig, poses, 1 + reach);
-  if (cv.w * poses.length > MAX_STRIP || cv.h > MAX_FRAME_H) throw fail(400, "这个动作的画面太大了");
-  return {
-    w: cv.w, h: cv.h, cx: cv.cx, base: cv.base, frames: poses.map(pose => {
-      const r = R.renderPose(rig, pose, { canvas: cv, snap: true, aim }), out = new Uint8ClampedArray(cv.w * cv.h * 4);
-      const lay = src => { for (let p = 0; p < src.length; p += 4) if (src[p + 3]) for (let k = 0; k < 4; k++) out[p + k] = src[p + k]; };
-      lay(r.back.rgba);
-      if (weapon && r.hand) R.drawSprite(out, cv.w, cv.h, weapon.rgba, weapon.w, weapon.h, weaponMatrix(handToFrame(r.hand, cv), weapon.grip, weapon.aim));
-      lay(r.front.rgba);
-      return out;
-    })
-  };
-}
 
 /** did he change the frames of this action himself? (files from before that was written down: when they aren't what the template gives) */
 export function editedByHand(ready, act) {
   const an = ready.rigJson.anims?.[act];
   if (!an?.frames?.length || an.own === false) return false;
   if (an.own === true) return an.ai !== true;
-  try { const t = TEMPLATES.has(an.template) && ready.kind.animationFor(ready.rig, an.template, { weapon: ready.weapon || undefined }); return !t || JSON.stringify(t.frames.map(cleanPose)) !== JSON.stringify(an.frames.map(cleanPose)); } catch { return true; }
+  try { const t = TEMPLATES.has(an.template) && now("poses", ready.kind.id, ready.rig, an.template, ready.weapon); return !t || JSON.stringify(t.frames.map(cleanPose)) !== JSON.stringify(an.frames.map(cleanPose)); } catch (err) { cold(err); return true; }
 }
 
 /**
@@ -653,8 +634,10 @@ export function changeAction(ctx, id, act, change, { base } = {}) {
 export async function figureOf(ctx, id) {
   const dir = ctx.store.assetDir(id), r = readRig(dir);
   if (r?.slice) await kindOf(r).ready();
-  return readyToBake(ctx, dir);
+  return calmly(() => readyToBake(ctx, dir));
 }
+/** the poses of these actions are known now: posesFor and editedByHand give them at once */
+export const posesAhead = (ctx, ready, acts) => calmly(() => each(acts, act => { try { editedByHand(ready, act); return posesOf(ctx, ready, act); } catch (err) { cold(err); return null; } }));
 
 /** the poses of an action: his own, else the template's → { poses, fps, loop }, poses null = nothing to show */
 function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
@@ -663,15 +646,15 @@ function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
   // a script from the library: an action nobody changed by hand is made from it again. Without the script (deleted), or when it fails here: as it was saved
   const script = isMotionKey(tpl) && (!poses || an.own === false) ? readMotion(ctx.DATA_DIR, tpl, kind.id) : null;
   if (script) {
-    try { const t = motionFrames(rig, script, { weapon: weapon || undefined }); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
+    try { const t = now("motion", rig, script, weapon); if (t.frames.length) { poses = t.frames; fps ??= t.fps; loop ??= t.loop; } } catch (err) { cold(err); console.error(err); if (!poses) throw fail(422, `动作「${script.name}」在这个人物上出错了，换一个动作，或者先给它摆好姿势`); }
   }
   // an action nobody changed by hand follows its template, as on the page: it may have been saved by an older version, or with another weapon (when it has the same frames)
   if (poses && an.own === false && TEMPLATES.has(tpl) && kind.id === "human" && (rig.parts.some(p => p.side) || rigJson.parts.some(p => isThing(p.id)))) {
-    try { const t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); if (t.frames.length === poses.length) poses = t.frames; } catch (err) { console.error(err); }
+    try { const t = now("poses", kind.id, rig, tpl, weapon); if (t.frames.length === poses.length) poses = t.frames; } catch (err) { cold(err); console.error(err); }
   }
   if (!poses && tpl && TEMPLATES.has(tpl)) {
     let t;
-    try { t = kind.animationFor(rig, tpl, { weapon: weapon || undefined }); } catch (err) { console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
+    try { t = now("poses", kind.id, rig, tpl, weapon); } catch (err) { cold(err); console.error(err); throw fail(422, `「${act}」的动作模板在这个人物上出错了，先在骨骼页里给它摆好姿势，存了再烘`); }
     poses = t.frames; fps ??= t.fps; loop ??= t.loop;
   }
   return { poses: poses?.length ? poses : null, fps: num(fps, 1, 60, 8), loop: loop !== false };
@@ -683,52 +666,53 @@ const bake = (ctx, id, dir, b) => during(id, "正在烘动画", () => bakeNow(ct
  * dry: only say what would be written. over(work): also drawn ones; called once, right before anything is written, it throws = nothing has happened
  */
 async function bakeNow(ctx, id, dir, b) {
-  const { store } = ctx, ready = readyToBake(ctx, dir, b), { rigJson, rig, kind, aim } = ready;
-  // anchor column: the body centre of the rig standing (the page's rule), the same for every action
-  // (still.ax = the rig's anchor column in that picture, so the shift in world pixels is the difference)
-  const still = R.renderPose(rig, {}, { margin: 0 }).all;
-  const shift = C.bodyCenterX(still.rgba, still.w, still.h) - still.ax;
-
-  const anims = rigJson.anims || {};
-  let actions = Array.isArray(b.actions) && b.actions.length ? b.actions.map(cleanId).filter(Boolean) : Object.keys(anims);
-  if (!actions.length) {
-    // nothing animated yet: the character's actions that have a template
-    const work = readJson(path.join(dir, "char", "work.json"), {});
-    actions = actionsOf(store, store.readAsset(id), work).map(a => a.id).filter(a => TEMPLATE_OF[a]);
+  const workFile = path.join(dir, "char", "work.json"), word = v => JSON.stringify(v);
+  for (;;) {
+    // the effects on them: as they are in the VFX workbench now, or the copies from last time. (The only thing that has to be waited for)
+    const { fired } = wanted(ctx, id, dir, b, readRig(dir));
+    const effects = fired.length ? await clipsFor(ctx, dir, fired.map(f => f.effect), b.dry ? [] : fired.filter(f => f.sound !== false).map(f => f.effect), { save: !b.dry }) : null;
+    // (everything else is read only now: nothing waits between here and writing it back)
+    const r = await calmly(() => { const ready = readyToBake(ctx, dir, b), want = wanted(ctx, id, dir, b, ready.rigJson); return word(want.fired) === word(fired) ? bakeAll(ctx, id, dir, b, ready, want, effects, workFile) : null; });
+    if (r) return r;   // (else he has put other effects on them meanwhile)
   }
+}
+function wanted(ctx, id, dir, b, rigJson) {
+  const anims = rigJson?.anims || {};
+  let actions = Array.isArray(b.actions) && b.actions.length ? b.actions.map(cleanId).filter(Boolean) : Object.keys(anims);
+  // nothing animated yet: the character's actions that have a template
+  if (!actions.length) actions = actionsOf(ctx.store, ctx.store.readAsset(id), readJson(path.join(dir, "char", "work.json"), {})).map(a => a.id).filter(a => TEMPLATE_OF[a]);
   actions = [...new Set(actions)];
-  // the effects on them: as they are in the VFX workbench now, or the copies from last time
-  const fxOf = act => anims[act]?.fx || [], fired = actions.flatMap(fxOf);
-  const effects = fired.length ? await clipsFor(ctx, dir, fired.map(f => f.effect), b.dry ? [] : fired.filter(f => f.sound !== false).map(f => f.effect), { save: !b.dry }) : null;
-  // (read only now: nothing waits between here and writing it back)
-  const workFile = path.join(dir, "char", "work.json");
-  const work = readJson(workFile, {});
+  return { anims, actions, fired: actions.flatMap(a => anims[a]?.fx || []) };
+}
+/** the whole work but the waiting: for calmly, nothing is written before all strips are known */
+function bakeAll(ctx, id, dir, b, ready, { anims, actions, fired }, effects, workFile) {
+  const { store } = ctx, { rig, kind, aim } = ready, fxOf = act => anims[act]?.fx || [], work = readJson(workFile, {});
   work.cells = work.cells && typeof work.cells === "object" ? work.cells : {};
+  const whoseIs = act => (b.mine && !b.over ? ["right", "left"].map(d => drawnWhy(dir, work.cells[`${act}|${d}`])).find(Boolean) : null);
+  each(actions, act => { try { const g = posesOf(ctx, ready, act); if (g.poses && !whoseIs(act)) now("strips", rig, g.poses, aim, Boolean(kind.hands)); } catch (err) { cold(err); } });
   const cells = [], skipped = [], files = [], gone = [], notes = [], kept = [];
   for (const act of actions) {
-    const whose = b.mine && !b.over ? ["right", "left"].map(d => drawnWhy(dir, work.cells[`${act}|${d}`])).find(Boolean) : null;
+    const whose = whoseIs(act);
     let got, baked;
     try {
       got = posesOf(ctx, ready, act);
       if (!got.poses) { skipped.push(act); continue; }
       if (whose) { kept.push({ action: act, why: whose }); continue; }
-      baked = bakeOne(rig, got.poses, { aim, shift });
+      baked = now("strips", rig, got.poses, aim, Boolean(kind.hands));
       if (!baked) throw fail(400, `「${act}」的画面太大了：有的帧把人物挪得太远，或者帧太多`);
-    } catch (err) { if (!b.mine) throw err; if (!err.status) console.error(err); kept.push({ action: act, why: err.status ? err.message : "烘的时候出错了", failed: true }); continue; }
+    } catch (err) { if (!b.mine || err.cold) throw err; if (!err.status) console.error(err); kept.push({ action: act, why: err.status ? err.message : "烘的时候出错了", failed: true }); continue; }
     const { poses, fps, loop } = got;
-    const { frames, hands, cv } = baked;
+    const { count, hands, cv, shift } = baked;
     const fx = effects ? bakeFx(rig, { fps, loop, frames: poses }, fxOf(act), effects.clips, { snap: true, aim, shift }) : [];
     for (const e of fx) if (e.late) notes.push(`「${act}」的特效「${e.name}」要提前开始才能在第 ${e.frame + 1} 帧打中，动作前面不够长，会晚 ${e.late} 帧`);
     for (const d of ["right", "left"]) {
-      const flip = d === "left" ? C.mirrorFrame : f => f;
       const rel = `char/cell_${act}_${d}.png`, back = `char/cell_${act}_${d}_back.png`, front = `char/cell_${act}_${d}_front.png`, was = work.cells[`${act}|${d}`], pics = [];
       for (const [file, layer] of kind.hands ? [[rel, "all"], [back, "back"], [front, "front"]] : [[rel, "all"]]) {
-        const st = C.stripFromFrames(frames.map(f => flip(f[layer])), cv);
-        pics.push([file, encodePng(st.w, st.h, st.rgba)]);
+        pics.push([file, Buffer.from(baked.pics[d][layer])]);
       }
       const cell = {
         rawFile: null, rows: 1, mirrored: d === "left", warnings: [], status: "done", error: "", prompt: "",
-        frameW: cv.w, frameH: cv.h, count: frames.length, cx: cv.cx, base: cv.base,
+        frameW: cv.w, frameH: cv.h, count, cx: cv.cx, base: cv.base,
         file: rel, mode: "rig", ...(kind.hands ? { layers: { back, front } } : { noHands: true }),
         fps, loop,
         ...(hands && kind.hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {}),
@@ -746,8 +730,10 @@ async function bakeNow(ctx, id, dir, b) {
       cells.push(`${act}|${d}`);
     }
   }
+  if (b.ahead) return { files, cells: work.cells };   // (what would be on the disk then: intoAsset works with it already)
   if (cells.length && !b.dry) {
     // everything worked: only now the files change
+    commit();
     b.over?.(readJson(workFile, {}));
     fs.mkdirSync(path.join(dir, "char"), { recursive: true });
     for (const [file, buf] of files) fs.writeFileSync(path.join(dir, file), buf);
@@ -771,22 +757,27 @@ function sameCell(dir, was, cell, pics) {
 /** for ready.mjs */
 export async function bakeMine(ctx, id, actions, o = {}) { const dir = ctx.store.assetDir(id), r = readRig(dir); if (r?.slice) await kindOf(r).ready(); return bake(ctx, id, dir, { ...o, actions, mine: true }); }
 /** a skeleton that lies in another folder (rig-before.mjs), in the form of figureOf */
-export async function figureAt(ctx, dir) { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); return readyToBake(ctx, dir); }
+export async function figureAt(ctx, dir) { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); return calmly(() => readyToBake(ctx, dir)); }
 
 /** for MCP: bake these actions (the same as POST …/bake) */
 export const bakeActions = (ctx, id, actions) => bake(ctx, id, ctx.store.assetDir(id), { actions });
+/** everything worked out before anything is kept for undo or written → { files: [[name, PNG]], cells } as they will be */
+export const bakeAhead = (ctx, id, actions) => bakeNow(ctx, id, ctx.store.assetDir(id), { actions, dry: true, ahead: true });
 
 /** the baked cell of an action: "none", "drawn" (made otherwise, by AI or by hand), "old" (the skeleton gives something else now) or "good" */
 export async function bakedState(ctx, id, ready, act) {
   const dir = ctx.store.assetDir(id), cell = readJson(path.join(dir, "char", "work.json"), {}).cells?.[`${act}|right`];
   if (!cell?.file || !fs.existsSync(path.join(dir, cell.file))) return "none";
   if (cell.mode !== "rig") return "drawn";
-  const { poses, fps, loop } = posesOf(ctx, ready, act), { rig, aim, rigJson } = ready;
+  await posesAhead(ctx, ready, [act]);
+  const { poses, fps, loop } = posesOf(ctx, ready, act), { rig, aim, rigJson, kind } = ready;
   if (!poses || cell.count !== poses.length || cell.fps !== fps || (cell.loop !== false) !== loop) return "old";
-  const still = R.renderPose(rig, {}, { margin: 0 }).all, shift = C.bodyCenterX(still.rgba, still.w, still.h) - still.ax, b = bakeOne(rig, poses, { aim, shift });
+  const b = await ask("strips", rig, poses, aim, Boolean(kind.hands));
   if (!b) return "old";
-  const st = C.stripFromFrames(b.frames.map(f => f.all), b.cv), list = rigJson.anims?.[act]?.fx || [];
-  if (!encodePng(st.w, st.h, st.rgba).equals(fs.readFileSync(path.join(dir, cell.file)))) return "old";
+  const list = rigJson.anims?.[act]?.fx || [], { shift } = b;
+  let had = null;
+  try { had = fs.readFileSync(path.join(dir, cell.file)); } catch { /* gone meanwhile */ }
+  if (!had || !Buffer.from(b.pics.right.all).equals(had)) return "old";
   const clips = list.length ? (await clipsFor(ctx, dir, list.map(f => f.effect), [], { save: false })).clips : null, fx = clips ? bakeFx(rig, { fps, loop, frames: poses }, list, clips, { snap: true, aim, shift }) : [];
   return JSON.stringify(fx) === JSON.stringify(cell.fx || []) && (!b.hands || JSON.stringify(b.hands) === JSON.stringify(cell.hands)) ? "good" : "old";
 }
@@ -795,14 +786,13 @@ export async function bakedState(ctx, id, ready, act) {
 export async function stageOf(ctx, id, actId) {
   const { store } = ctx, dir = store.assetDir(id), act = cleanId(actId), asset = store.readAsset(id);
   { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); }
-  const ready = readyToBake(ctx, dir), { rig, rigJson, aim } = ready, { poses, fps, loop } = posesOf(ctx, ready, act);
+  const ready = await calmly(() => readyToBake(ctx, dir)), { rig, rigJson, aim } = ready, { poses, fps, loop } = await calmly(() => posesOf(ctx, ready, act));
   if (!poses) throw fail(404, "这个动作还没有画面");
-  const cv = drawPoses(ready, poses), W = cv.w * poses.length, strip = new Uint8ClampedArray(W * cv.h * 4);
-  cv.frames.forEach((out, i) => { for (let y = 0; y < cv.h; y++) strip.set(out.subarray(y * cv.w * 4, (y + 1) * cv.w * 4), (y * W + i * cv.w) * 4); });
+  const cv = await ask("poseStrip", pure(ready), poses);
   const list = rigJson.anims?.[act]?.fx || [], effects = list.length ? await clipsFor(ctx, dir, list.map(f => f.effect), [], { save: false }) : null;
   return {
     ok: true, id, name: asset.name, act, actionName: actionsOf(store, asset, readJson(path.join(dir, "char", "work.json"), {})).find(a => a.id === act)?.name || act,
-    fps, loop, count: poses.length, w: cv.w, h: cv.h, cx: cv.cx, base: cv.base, height: R.restInfo(rig).height, strip: dataUrl(strip, W, cv.h),
+    fps, loop, count: poses.length, w: cv.w, h: cv.h, cx: cv.cx, base: cv.base, height: R.restInfo(rig).height, strip: `data:image/png;base64,${Buffer.from(cv.png).toString("base64")}`,
     fx: effects ? bakeFx(rig, { fps, loop, frames: poses }, list, effects.clips, { snap: true, aim }) : []
   };
 }
@@ -814,10 +804,10 @@ export async function stageOf(ctx, id, actId) {
 export async function cutState(ctx, id) {
   const dir = ctx.store.assetDir(id), stand = loadStand(dir), rig = readRig(dir);
   if (!stand) throw fail(400, NO_STAND);
-  const kind = kindOf(rig || { body: guessKind(stand).id });
+  const guess = rig ? null : await ask("whatKind", stand), kind = kindOf(rig || { body: guess.id });
   await kind.ready();
-  const cut = loadSlice(dir, rig, stand);
-  return { dir, stand, kind, rig, guess: rig ? null : guessKind(stand), joints: cut?.joints || null, labels: cut?.labels || null, own: cut?.own ?? null };
+  const cut = await calmly(() => loadSlice(dir, rig, stand));
+  return { dir, stand, kind, rig, guess, joints: cut?.joints || null, labels: cut?.labels || null, own: cut?.own ?? null };
 }
 /** the AI's parts sheet, for somebody else than the page: what to order (one paid picture), and cutting the picture that came */
 export function partsOrder(ctx, id) {
@@ -827,7 +817,9 @@ export function partsOrder(ctx, id) {
   const ref = P.refPicture(stand);
   return { prompt: P.partsPrompt({ view: C.DIRECTIONS.right.prompt, height: stand.by + 1, bg: C.BACKGROUNDS.transparent, joints: lastSheet(dir)?.report?.joints || null }), size: P.PARTS_SIZE, ref: dataUrl(ref.rgba, ref.w, ref.h) };
 }
-export function cutParts(ctx, id, raw, { base } = {}) { const dir = ctx.store.assetDir(id); onlyPeople(dir); sameAsSeen(id, dir, base); const r = recut(ctx, id, dir, raw); if (r.status !== 200) throw fail(r.status, r.body.error || "部件图切不开"); return { rejected: Boolean(r.body.rejected), report: r.body.report, rev: revOf(dir) }; }
+export async function cutParts(ctx, id, raw, { base } = {}) { const dir = ctx.store.assetDir(id), r = await calmly(() => { onlyPeople(dir); sameAsSeen(id, dir, base); return recut(ctx, id, dir, raw); }); if (r.status !== 200) throw fail(r.status, r.body.error || "部件图切不开"); return { rejected: Boolean(r.body.rejected), report: r.body.report, rev: revOf(dir) }; }
+
+export const partsAhead = (ctx, id, raw) => calmly(() => cutSheet(ctx.store, ctx.store.assetDir(id), raw));
 
 /** which part is in front: { part: number } (higher = nearer). Nothing else changes */
 export function orderParts(ctx, id, z, { base } = {}) {
@@ -840,11 +832,11 @@ export function orderParts(ctx, id, z, { base } = {}) {
 /** the forward feet, for somebody else than the page: { foot_front: { rgba, w, h, pivot, own } | null }. null = his own one away, what the program makes of the standing picture is back. → rev */
 export const setSides = (ctx, id, sides, o) => during(id, "正在换朝前的脚", () => setSidesNow(ctx, id, sides, o));
 async function setSidesNow(ctx, id, sides, { base } = {}) {
-  const dir = ctx.store.assetDir(id), rig = readRig(dir);
+  const dir = ctx.store.assetDir(id);
+  let rig = readRig(dir), made = null;
   if (!rig) throw fail(400, "还没有骨骼");
+  if (rig.slice && Object.entries(sides).some(([k, v]) => v === null && HAS_SIDE.test(k))) { const now = await cutState(ctx, id); if (now.labels) made = (await ask("cutRig", now.kind.id, now.stand, now.labels, now.joints)).rig; rig = readRig(dir); if (!rig) throw fail(400, "还没有骨骼"); }
   sameAsSeen(id, dir, base);
-  let made = null;
-  if (rig.slice && Object.entries(sides).some(([k, v]) => v === null && HAS_SIDE.test(k))) { const now = await cutState(ctx, id); if (now.labels) made = now.kind.rigFromLabels(now.stand, now.labels, now.joints).rig; }
   const parts = rig.parts.map(p => {
     if (!HAS_SIDE.test(p.id) || sides[p.id] === undefined) return p;
     const s = sides[p.id] || made?.parts.find(q => q.id === p.id)?.side, { side: _, ...q } = p, file = path.join(dir, sideRel(p.id));
@@ -857,12 +849,13 @@ async function setSidesNow(ctx, id, sides, { base } = {}) {
   return revOf(dir);
 }
 export async function cutStand(ctx, id, b) {
-  const dir = ctx.store.assetDir(id), kind = kindFor(dir, b);
+  const dir = ctx.store.assetDir(id), kind = await calmly(() => kindFor(dir, b));
   await kind.ready();
-  sameAsSeen(id, dir, b.base);
-  const { report } = sliceStand(ctx, id, dir, b, kind), now = await cutState(ctx, id);
-  return { ...now, report, rev: revOf(dir), problems: kind.checkCut(now.stand, now.labels, now.joints) };
+  const { report } = await calmly(() => { sameAsSeen(id, dir, b.base); return sliceStand(ctx, id, dir, b, kind); }), now = await cutState(ctx, id);
+  return { ...now, report, rev: revOf(dir), problems: await ask("cutProblems", kind.id, now.stand, now.labels, now.joints) };
 }
+/** cutStand with the same b will be quick: before anything is kept for undo */
+export async function cutAhead(ctx, id, b, stand = undefined) { const dir = ctx.store.assetDir(id), kind = await calmly(() => kindFor(dir, b)); await kind.ready(); const c = await calmly(() => sliceStand(ctx, id, dir, b, kind, null, true, stand)); await ask("cutProblems", kind.id, c.stand, c.labels, c.joints); }
 
 // ─── routes ────────────────────────────────────────────────────────────────────
 
@@ -877,7 +870,7 @@ export async function handleRigApi(req, res, url, ctx) {
   const dir = store.assetDir(id);
   { const rig = readRig(dir); if (rig?.slice) await kindOf(rig).ready(); }   // (a net is only loaded when there is a cut to make or to show)
 
-  if (!sub && method === "GET") { sendJson(res, 200, rigView(ctx, id)); return true; }
+  if (!sub && method === "GET") { sendJson(res, 200, await calmly(() => rigView(ctx, id))); return true; }
 
   const client = String(req.headers["x-pp-client"] || "").slice(0, 40) || null;
   let kept = null;   // (the skeleton as it was before he began, rig-before.mjs)
@@ -889,18 +882,15 @@ export async function handleRigApi(req, res, url, ctx) {
     keep();
     const { lost } = saveRigFromBody(ctx, dir, b, readRig(dir));
     saved();
-    sendJson(res, 200, { ...rigView(ctx, id), ...(lost.length ? { fxLost: lost } : {}) });
+    sendJson(res, 200, { ...await calmly(() => rigView(ctx, id)), ...(lost.length ? { fxLost: lost } : {}) });
     return true;
   }
 
   if (sub === "slice" && method === "POST") {
-    const b = (await readJsonBody(req)) || {}, kind = kindFor(dir, b);
+    const b = (await readJsonBody(req)) || {}, kind = await calmly(() => kindFor(dir, b));
     await kind.ready();
-    sameAsSeen(id, dir, b.base);
-    keep();
-    const r = sliceStand(ctx, id, dir, b, kind);
-    saved();
-    sendJson(res, 200, r);
+    const r = await during(id, "正在切部件", () => calmly(() => { sameAsSeen(id, dir, b.base); const x = sliceStand(ctx, id, dir, b, kind, keep); saved(); return x; }));
+    sendJson(res, 200, { ...await calmly(() => rigView(ctx, id)), ...r });
     return true;
   }
 
@@ -917,10 +907,9 @@ export async function handleRigApi(req, res, url, ctx) {
     }
     if (!raw) throw fail(400, "没有 AI 部件图可切（先生成一张）");
     raw = await readableRaw(ctx, raw);
-    keep();
-    const r = recut(ctx, id, dir, raw);
+    const r = await calmly(() => { onlyPeople(dir); sameAsSeen(id, dir, b.base); return recut(ctx, id, dir, raw, keep); });
     if (r.status === 200 && !r.body.rejected) saved();
-    sendJson(res, r.status, r.body);
+    sendJson(res, r.status, { ...(r.status === 200 ? await calmly(() => rigView(ctx, id)) : {}), ...r.body });
     return true;
   }
 
@@ -947,11 +936,9 @@ export async function handleRigApi(req, res, url, ctx) {
     // (a WebP: its PNG is cut, the original stays)
     const raw = await readableRaw(ctx, store.saveRaw(img.buf, img.ext));
     // (the picture is paid for: when somebody else was faster it can still be cut, with recut and its name)
-    try { sameAsSeen(id, dir, b.base); } catch (err) { err.more = { ...err.more, raw }; throw err; }
-    keep();
-    const out = recut(ctx, id, dir, raw);
+    const out = await calmly(() => { try { sameAsSeen(id, dir, b.base); } catch (err) { err.more = { ...err.more, raw }; throw err; } return recut(ctx, id, dir, raw, keep); });
     if (out.status === 200 && !out.body.rejected) saved();
-    sendJson(res, out.status, { ...out.body, ms: Date.now() - t0, ...(r.note ? { note: r.note } : {}) });
+    sendJson(res, out.status, { ...(out.status === 200 ? await calmly(() => rigView(ctx, id)) : {}), ...out.body, ms: Date.now() - t0, ...(r.note ? { note: r.note } : {}) });
     return true;
   }
 

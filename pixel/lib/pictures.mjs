@@ -21,6 +21,7 @@ import { decodePng, encodePng, sniffImage } from "./png.mjs";
 import { decodeJpeg } from "./jpeg.mjs";
 import { webpToPng } from "./webp.mjs";
 import { generateImages } from "./ai.mjs";
+import { ask, now, commit } from "./heavy.mjs";
 import { frameFromRegion } from "../shared/character.js";
 
 const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
@@ -76,7 +77,7 @@ export function enlarge(im, target = 512) {
 export const dataUrl = im => `data:image/png;base64,${encodePng(im.w, im.h, im.rgba).toString("base64")}`;
 
 /** what somebody who can't open the page sees of a big picture */
-function small(im) {
+export function small(im) {
   const s = shrink(im, 640), out = new Uint8ClampedArray(s.rgba.length);
   for (let i = 0; i < out.length; i += 4) { const a = s.rgba[i + 3] / 255, c = ((i / 4 % s.w) >> 4) + ((i / 4 / s.w) >> 4) & 1 ? 74 : 62; for (let k = 0; k < 3; k++) out[i + k] = s.rgba[i + k] * a + c * (1 - a); out[i + 3] = 255; }
   return encodePng(s.w, s.h, out);
@@ -90,11 +91,14 @@ function note(ctx, id, meta) {
 }
 
 export function keepPicture(ctx, buf, meta = {}) {
-  const im = readPicture(buf), file = ctx.store.saveRaw(buf, sniffImage(buf).ext);
+  const im = now("smaller", buf);
+  commit();
+  const file = ctx.store.saveRaw(buf, sniffImage(buf).ext);
   note(ctx, file, meta);
-  return { file, w: im.w, h: im.h, png: small(im) };
+  return { file, w: im.w, h: im.h, png: Buffer.from(im.png) };
 }
 export function keepClean(ctx, im, meta = {}) {
+  commit();
   const id = `c${new Date().toISOString().slice(0, 10).replace(/-/g, "")}_${randomBytes(4).toString("hex")}`;
   fs.writeFileSync(path.join(dirOf(ctx), `${id}.png`), encodePng(im.w, im.h, im.rgba));
   note(ctx, id, meta);
@@ -107,7 +111,7 @@ export function picture(ctx, id) {
   if (!fs.existsSync(file)) throw fail(404, `没有图「${s}」，可能是太久以前的`);
   let meta = {};
   try { meta = JSON.parse(fs.readFileSync(path.join(dirOf(ctx), `${s.replace(clean ? /\.png$/ : /$^/, "")}.json`), "utf8")); } catch { /* made on the page */ }
-  return { id: s, ...readPicture(fs.readFileSync(file)), meta, clean };
+  return { id: s, ...now("read", fs.readFileSync(file)), meta, clean };
 }
 
 // ─── his image service ─────────────────────────────────────────────────────────
@@ -128,13 +132,15 @@ export function pickService(ctx, service, model) {
   return { service: s, model: m };
 }
 
+/** (never twice: it is paid for) */
 export async function drawImages(ctx, { prompt, n = 1, size = "1024x1024", refImages = [], service, model, transparent = true, meta = {} }, signal) {
+  commit();
   const pick = pickService(ctx, service, model), asked = Math.max(1, Math.min(4, Math.round(Number(n) || 1)));
   const r = await generateImages({ service: pick.service, model: pick.model, prompt, n: asked, size, refImages: refImages.slice(0, 8), extra: transparent && pick.service.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {}, signal });
   const source = { serviceId: pick.service.id, serviceName: pick.service.name, model: pick.model, ...(meta.source || {}) }, errors = [...(r.errors || [])];
   // (paid for: whatever came is kept, also what can't be read here)
   const files = r.images.map(im => { const file = ctx.store.saveRaw(im.buf, im.ext); note(ctx, file, { ...meta, finalPrompt: prompt, source }); return file; }), images = [];
-  for (const original of files) { try { const file = await readableRaw(ctx, original), p = readPicture(fs.readFileSync(path.join(ctx.store.paths.raw, file))); images.push({ file, w: p.w, h: p.h, png: small(p) }); } catch (err) { errors.push(`${original}：${err.message}`); images.push({ file: original, unreadable: true }); } }
+  for (const original of files) { try { const file = await readableRaw(ctx, original), p = await ask("smaller", fs.readFileSync(path.join(ctx.store.paths.raw, file))); images.push({ file, w: p.w, h: p.h, png: Buffer.from(p.png) }); } catch (err) { errors.push(`${original}：${err.message}`); images.push({ file: original, unreadable: true }); } }
   return { images, service: pick.service.name, model: pick.model, asked, got: images.length, errors, note: r.note || "" };
 }
 
@@ -145,6 +151,7 @@ let jobN = 0;
 /** → its result, or that it still runs */
 /** something paid for, not tied to the connection: what comes is kept, also when the other side has hung up */
 export function start(run, wait) {
+  commit();
   for (const [k, j] of jobs) if (j.over && Date.now() - j.at > 3600e3) jobs.delete(k);
   const id = `g${++jobN}`, j = { at: Date.now(), over: false };
   j.end = run(j).then(v => { j.result = v; }).catch(err => { j.error = err.more ? err : fail(502, `出图没成：${err.message}`); }).finally(() => { j.over = true; });

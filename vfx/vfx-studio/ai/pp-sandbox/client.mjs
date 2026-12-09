@@ -100,19 +100,19 @@ function ask(message, { ms = EXPORT_MS, signal = null } = {}) {
     for (const s of [c.p, c.p.stdout]) s.ref?.();
     const stop = () => end(c, no("已取消", { cancelled: true }));
     signal?.addEventListener("abort", stop, { once: true });
-    let watch = null, clock = null;
+    let watch = null, clock = null, over = false;
     try {
       await c.ready;
       const got = new Promise((resolve, reject) => c.waiting.set(id, { resolve, reject })), head = Buffer.from(JSON.stringify({ n: id, ms, ...message }), "utf8"), len = Buffer.alloc(4);
       // it has a clock of its own; this one is for when that doesn't help
       clock = setTimeout(() => end(c, no("特效的代码跑了太久，停掉了", { timeout: true })), ms * 2 + 4000);
-      const look = async () => { const m = await rss(c.p.pid); if (m > MAX_RSS && !c.over) return end(c, no("特效的代码用了太多内存，停掉了", { memory: true })); if (!c.over) watch = setTimeout(look, WIN ? 250 : 60); };
+      const look = async () => { const m = await rss(c.p.pid); if (over) return; /* (the answer came while it was asked: it must not go on looking for good) */ if (m > MAX_RSS && !c.over) return end(c, no("特效的代码用了太多内存，停掉了", { memory: true })); if (!c.over) watch = setTimeout(look, WIN ? 250 : 60); };
       watch = setTimeout(look, WIN ? 250 : 60);
       len.writeUInt32LE(head.length);
       c.p.stdin.write(Buffer.concat([len, head]));
       return await got;
     } finally {
-      clearTimeout(watch); clearTimeout(clock); signal?.removeEventListener("abort", stop);
+      over = true; clearTimeout(watch); clearTimeout(clock); signal?.removeEventListener("abort", stop);
       if (!c.over) { for (const s of [c.p, c.p.stdout]) s.unref?.(); c.idle = setTimeout(() => end(c, no("")), IDLE_MS); c.idle.unref(); }
     }
   }, r = line.then(run, run);

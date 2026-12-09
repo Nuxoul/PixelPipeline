@@ -11,14 +11,14 @@
  *     empty(pick) → [icon, title, text, …buttons] when there is nothing at all
  *   }
  */
-import { h, api, toast, session } from "./util.js";
+import { h, api, toast, session, aiSaid } from "./util.js";
 import { icon } from "./icons.js";
 import { follow } from "./changes.js";
 import { createThings } from "./things.js";
 import { renameAsset, copyAssets, removeAssets, tagAssets, kindAssets, addPictures, menuLines, kindName } from "./asset-acts.js";
 
 export const versionOf = a => a.versions.find(v => v.v === a.current) || a.versions.at(-1);
-export const pictureUrl = a => `/data/library/${a.id}/${versionOf(a).file}?t=${encodeURIComponent(a.updatedAt)}`;
+export const pictureUrl = a => a.picture || `/data/library/${a.id}/${versionOf(a).file}?t=${encodeURIComponent(a.updatedAt)}`;
 const SORTS = { changed: ["最近改的", (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))], made: ["最新加的", (a, b) => String(b.createdAt).localeCompare(String(a.createdAt))], name: ["名字", (a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true })], size: ["大小", (a, b) => versionOf(b).w * versionOf(b).h - versionOf(a).w * versionOf(a).h] };
 const NONE = { q: "", kind: "", tag: "", rig: false, anim: false };
 
@@ -38,7 +38,7 @@ export async function assetList(el, o) {
   const take = async files => { if (!files.length || !o.add) return; const made = await addPictures(files, F.kind || o.add, after, presets); if (made.length === 1 && o.added) o.added(made[0]); else if (made.length) T.pick(made.map(a => a.id)); };
 
   const T = createThings({
-    grid, key: a => a.id, name: a => a.name, open: o.open,
+    grid, key: a => a.id, name: a => a.name, open: o.open, word: JSON.stringify,
     box: document.querySelector("main"),
     card: a => { const v = versionOf(a), b = o.badge?.(a), btns = o.buttons?.(a); return [h("div", { class: "pic checker" }, h("img", { src: pictureUrl(a), class: "px", draggable: "false", loading: "lazy" }), b ? h("span", { class: `thumb-badge ${b[0]}` }, b[1]) : null),
       [h("div", { class: "thumb-meta" }, o.tags ? o.tags(a) : h("span", { class: "tag mono" }, `${v.w}×${v.h}`), (a.tags || []).slice(0, 3).map(t => h("button", { type: "button", class: "tag", title: `只看「${t}」`, "data-tag-of": t, onclick: () => { F.tag = F.tag === t ? "" : t; draw(); } }, t))), btns ? h("div", { class: "thing-btns" }, btns) : null]]; },
@@ -65,16 +65,26 @@ export async function assetList(el, o) {
       has("tag") ? h("div", { class: "lib-tags" }, tags.map(t => h("button", { type: "button", class: `chip ${F.tag === t ? "on" : ""}`, "aria-pressed": String(F.tag === t), "data-tag-filter": t, onclick: () => { F.tag = F.tag === t ? "" : t; draw(); } }, t, h("i", {}, String(nOf(t)))))) : h("span", { class: "grow" }), count].flat().filter(Boolean));
     sorts.value = F.sort;
   }
-  function draw() {
+  /** stay: where they are now, also the ones that were changed (an AI does one after the other: nothing jumps away under his hand) */
+  function draw(stay = false) {
     drawFilters();
     const words = F.q.toLowerCase().split(/\s+/).filter(Boolean), hay = a => `${a.name} ${(a.tags || []).join(" ")} ${a.kind} ${kindName(presets, a.kind)} ${a.prompt || ""}`.toLowerCase();
     const shown = all.filter(a => words.every(w => hay(a).includes(w)) && (!F.kind || a.kind === F.kind) && (!F.tag || (a.tags || []).includes(F.tag)) && (!F.rig || a.skeleton) && (!F.anim || a.moves)).sort(SORTS[F.sort][1]);
+    if (stay === true) { const at = new Map(T.items().map((a, i) => [a.id, i])); shown.sort((p, q) => (at.get(p.id) ?? -1) - (at.get(q.id) ?? -1)); }
     count.textContent = shown.length === all.length ? `共 ${all.length} 个` : `${shown.length} 个，一共 ${all.length} 个`;
     none.classList.toggle("hidden", !q.value);
     T.show(shown);
-    o.shown?.(shown);
   }
-  async function load() { const every = (await api("/api/things/list")).assets; o.loaded?.(every); all = every.filter(a => !o.only || o.only(a)); draw(); }
+  let every = [];
+  const mine = () => { all = every.filter(a => !o.only || o.only(a)); };
+  async function load() { every = (await api("/api/things/list")).assets; o.loaded?.(every, false); mine(); draw(); }
+  /** only these were changed */
+  async function again(ids) {
+    const r = await api(`/api/things/list?ids=${ids.join()}`), now = new Map(r.assets.map(a => [a.id, a])), n = every.length;
+    every = every.filter(a => !r.gone.includes(a.id)).map(a => { const x = now.get(a.id); now.delete(a.id); return x || a; });
+    every.unshift(...now.values());
+    o.loaded?.(every, every.length === n); mine(); draw(true);
+  }
 
   q.addEventListener("input", () => { F.q = q.value; draw(); });
   q.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing && q.value) { e.preventDefault(); q.value = F.q = ""; draw(); } else if (e.key === "ArrowDown" && T.items().length) { e.preventDefault(); T.focus(T.items()[0].id); } });
@@ -82,9 +92,22 @@ export async function assetList(el, o) {
   // an AI or another window changed something: shown at once, but not under his hands
   closing.push(follow(c => {
     if (!c.reset && !["asset", "undo", "bake", "clear", "restore", "actions", "rig"].includes(c.what)) return;
-    if (c.by === "mcp" && c.text) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
-    if (!document.querySelector(".name-edit, .menu")) load().catch(() => {});
+    if (c.by === "mcp" && c.text) { if (c.what === "undo") toast(c.text, "ok"); else aiSaid(c.text); }
+    if (c.reset || !c.id) whole = true; else changed.add(c.id);
+    soon ||= setTimeout(readAgain, 1000);
   }));
+  // (collected: AIs change something all the time)
+  const changed = new Set();
+  let soon = 0, whole = false, over = false;
+  async function readAgain() {
+    if (over) return;
+    if (document.querySelector(".name-edit, .menu") || document.visibilityState !== "visible") { soon = setTimeout(readAgain, 700); return; }
+    const ids = [...changed], everything = whole || ids.length > 150;
+    changed.clear(); whole = false;
+    try { if (everything) await load(); else if (ids.length) await again(ids); } catch { /* the next change reads it again */ for (const id of ids) changed.add(id); }
+    soon = changed.size || whole ? setTimeout(readAgain, 1000) : 0;
+  }
+  closing.push(() => { over = true; clearTimeout(soon); });
   // pictures dropped on the page, or pasted
   if (o.add) {
     const on = (t, f) => { window.addEventListener(t, f); closing.push(() => window.removeEventListener(t, f)); }, isFiles = e => [...(e.dataTransfer?.types || [])].includes("Files") && !document.querySelector(".modal-mask");

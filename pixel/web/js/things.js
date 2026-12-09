@@ -15,6 +15,7 @@
  *     quiet                    a click doesn't keep the focus (the page's own keys go on)      edit(item) → what is in the field when it is renamed, mayEmpty
  *     still                    a click on the name doesn't open it (where opening goes somewhere else, two clicks could never change the name)
  *     can(what, items)         "rename" | "copy" | "remove": false = not with these (built-in ones)
+ *     word(item)               all there is to say about it as text: while that is the same its card stays (long lists that change all the time)
  *     single                   nothing to pick several of                     line: "x" | "y"    which way it goes, for the arrows and for dragging
  *     sort(ids)                dragging changes the order → promise
  *   }
@@ -105,7 +106,7 @@ export function openMenu(x, y, lines) {
 const typing = e => Boolean(e.target?.closest?.("input:not([type=checkbox]), textarea, select, [contenteditable]"));
 
 export function createThings(o) {
-  const { grid } = o, cards = new Map(), chosen = new Set(), own = Boolean(o.make);
+  const { grid } = o, cards = new Map(), words = new Map(), chosen = new Set(), own = Boolean(o.make);
   let list = [], mode = false, last = null, at = null, naming = null, dragged = false;
   grid.classList.add("things"); if (own) grid.classList.add("things-own"); if (o.line === "x") grid.classList.add("things-x");
 
@@ -267,10 +268,13 @@ export function createThings(o) {
   function show(items) {
     const had = grid.contains(document.activeElement) && !naming ? at : null, i = list.findIndex(a => o.key(a) === had);
     list = items;
-    cards.clear();
+    const was = new Map(cards), words2 = new Map(words);
+    cards.clear(); words.clear();
     for (const id of [...chosen]) if (!item(id)) chosen.delete(id);
     grid.setAttribute("role", "listbox"); grid.setAttribute("aria-multiselectable", "true");
-    grid.replaceChildren(...(list.length ? list.map(a => { const c = cardOf(a); cards.set(o.key(a), c); return c; }) : [o.empty?.()].filter(Boolean)));
+    // (word: a card that says the same as before stays as it is, its picture isn't loaded again)
+    const next = list.length ? list.map(a => { const k = o.key(a), w = o.word?.(a), c = w !== undefined && words2.get(k) === w && was.has(k) ? was.get(k) : cardOf(a); cards.set(k, c); if (w !== undefined) words.set(k, w); return c; }) : [o.empty?.()].filter(Boolean);
+    if (o.word) { const stay = new Set(next); for (const e of [...grid.children]) if (!stay.has(e)) e.remove(); next.forEach((e, i) => { if (grid.children[i] !== e) grid.insertBefore(e, grid.children[i] || null); }); } else grid.replaceChildren(...next);
     sync();
     // the one he stood on is gone: the next one
     if (had !== null && had !== undefined && list.length) focus(item(had) ? had : o.key(list[Math.min(Math.max(0, i), list.length - 1)]));

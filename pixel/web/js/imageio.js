@@ -1,10 +1,13 @@
 /** Picture helpers: URL / file → RGBA, RGBA → PNG data URL / canvas. */
+import { pageSignal } from "./util.js";
 
 export function loadImage(src) {
   return new Promise((resolve, reject) => {
-    const im = new Image();
-    im.onload = () => resolve(im);
-    im.onerror = () => reject(new Error("图片打不开"));
+    const im = new Image(), left = pageSignal(), stop = () => { im.onload = im.onerror = null; im.src = ""; };
+    im.onload = () => { left.removeEventListener("abort", stop); resolve(im); };
+    im.onerror = () => { left.removeEventListener("abort", stop); reject(new Error("图片打不开")); };
+    // (the page is left: nobody waits for it any more)
+    if (/^\/data\//.test(src)) left.addEventListener("abort", stop);
     im.src = src;
   });
 }

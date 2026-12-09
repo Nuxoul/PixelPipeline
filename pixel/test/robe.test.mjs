@@ -78,6 +78,26 @@ for (const [name, g] of [["长袍法师", mage], ["拖地长裙", gown], ["拿�
   if (holds) { const h = end.get("held"); check(h.spr.h <= 0.35 * H || h.spr.w > 2 * h.spr.h, `${name}：手里的东西掉在地上躺平（${h.spr.w}×${h.spr.h}）`); }
 }
 
+// ─── feet painted below a robe, a robe painted over the legs (an AI does that through cut_skeleton) ───
+{
+  const c = cut(mage.f), parts = q => JSON.stringify(q.rig.parts.map(p => ({ ...p, rgba: [...p.rgba] }))), tries = [["front"], ["back"], ["front", "back"]].map(sides => rigFromLabels(c.f, c.lab.map(v => { const s = sides.find(s => v === L[`leg_${s}_lower`]); return s ? L[`foot_${s}`] : v; }), c.J));
+  check(c.lab.includes(L.leg_front_lower) && tries.every(t => parts(t) === parts(c)) && tries[2].report.warnings.some(w => /长袍/.test(w)), "长袍法师：鞋子涂成「脚」，骨骼和自动切的一样，说一声");
+  // (no shoes in the picture: the hem painted to feet)
+  const g = cut(gown.f), low = Math.max(...g.lab.map((v, i) => (v ? Math.floor(i / g.f.w) : 0))), bad = ["front", "back"].filter(s => { const { rig } = rigFromLabels(g.f, g.lab.map((v, i) => (v && Math.floor(i / g.f.w) > low - 3 ? L[`foot_${s}`] : v)), g.J); return !isRobe(rig) || !rig.parts.some(p => p.id === `leg_${s}_lower`) || restDiff({ rig, f: g.f }) || !ACTS.every(id => animationFor({ ...rig, slice: true }, id).frames.length); });
+  check(!bad.length, `拖地长裙：下摆涂成「脚」，也切得成${bad.length ? `（${bad}）` : ""}`);
+}
+for (const [name, g] of [["大头短腿", chibi], ["正侧面", side]]) {
+  const c = cut(g.f), bad = [];
+  for (const joints of [c.J, { ...c.J, ankle_front: null, ankle_back: null }, { ...c.J, knee_front: null, knee_back: null, ankle_front: null, ankle_back: null, hip_front: null, hip_back: null }]) for (const s of ["front", "back"]) {
+    // (only a shoe of one side looks out)
+    const f = g.f, lab = c.lab.map(v => (/^(leg|foot)_/.test(SLICE_PARTS[v - 1]?.id) && v !== L[`foot_${s}`] ? L.skirt : v)), { rig } = rigFromLabels(f, lab, joints), ids = rig.parts.map(p => p.id);
+    if (!lab.includes(L[`foot_${s}`])) continue;
+    if (!isRobe(rig) || ids.some(id => /^foot_/.test(id)) || !ids.includes(`leg_${s}_lower`) || restDiff({ rig, f }) || !ACTS.every(id => bakeAnimation(rig, animationFor({ ...rig, slice: true }, id)).frames.length)) bad.push(s);
+    const p = rig.parts.find(q => q.id === `leg_${s}_lower`); if (p.pivot.y > p.h || p.pivot.y < -0.12 * rig.height) bad.push(`${s} 的鞋子转的地方不对 ${p.pivot.y}`);
+  }
+  check(!bad.length, `${name}：裙摆涂到地、只露出脚，也切得成，鞋子在脚踝那儿转${bad.length ? `（${bad.join("、")}）` : ""}`);
+}
+
 // ─── bent cloth ───
 {
   const { rig } = cut(mage.f), p = rig.parts.find(q => q.id === "skirt"), base = posePlacements(rig, {}).map.get("skirt"), colors = new Set(Array.from({ length: p.w * p.h }, (_, i) => key(p.rgba, i)));

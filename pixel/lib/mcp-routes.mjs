@@ -28,13 +28,13 @@ import * as F from "../shared/fx.js";
 import * as C from "../shared/character.js";
 import { handToFrame } from "../shared/hands.js";
 import { SPRITE_TARGETS } from "../shared/sprite-export.js";
-import { encodePng, decodePng } from "./png.mjs";
-import { actionsFor, figureOf, posesFor, drawPoses, editedByHand, changeAction, revOf, bakeActions, bakedState } from "./rig-routes.mjs";
+import { actionsFor, figureOf, posesFor, posesAhead, pure, editedByHand, changeAction, revOf, bakeActions, bakeAhead, bakedState } from "./rig-routes.mjs";
 import { isMotionKey, readMotion, listMotions, saveMotion, motionJob } from "./motion-routes.mjs";
-import { clipsFor, clipPixels } from "./fx-routes.mjs";
+import { clipsFor } from "./fx-routes.mjs";
 import { noteChange } from "./changes.mjs";
 import { during, quiet } from "./busy.mjs";
-import { sheetOf } from "./mcp-draw.mjs";
+import { aboutOf } from "./kept-files.mjs";
+import { now, ask, each, calmly, retry, commit, cold } from "./heavy.mjs";
 
 export const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
 export const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
@@ -46,17 +46,18 @@ export const some = (list, n) => list.slice(0, n).join("、") + (list.length > n
 /** names are his text: on one line and not endless, so that none can look like a part of the answer */
 export const one = s => String(s ?? "").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029"]+/g, " ").trim().slice(0, 60);
 export const isCharacter = (store, a) => a.kind === "character" || fs.existsSync(path.join(store.assetDir(a.id), "char", "dir_right.png"));
-export const characters = store => store.listAssets("").filter(a => isCharacter(store, a)).map(a => ({ ...a, name: one(a.name) || a.id }));
+export const characters = store => store.names().filter(a => isCharacter(store, a)).map(a => ({ ...a, name: one(a.name) || a.id }));
+const whole = (store, a) => ({ ...store.readAsset(a.id), name: a.name });
 
 /** by id or by name, the way people say it */
 export function find(store, who) {
   const all = characters(store), q = one(who), low = q.toLowerCase();
   if (!q) throw fail(400, `要说是哪个人物。有：${some(all.map(a => `「${a.name}」`), 20) || "一个都没有"}`);
   const id = all.find(a => a.id === q);
-  if (id) return id;
+  if (id) return whole(store, id);
   for (const test of [a => a.name.trim().toLowerCase() === low, a => a.name.toLowerCase().includes(low)]) {
     const hit = all.filter(test);
-    if (hit.length === 1) return hit[0];
+    if (hit.length === 1) return whole(store, hit[0]);
     if (hit.length > 1) throw fail(409, `有 ${hit.length} 个人物叫这个，用 id 说清楚是哪个：${hit.slice(0, 10).map(a => `${a.id}（「${a.name}」，${String(a.updatedAt).slice(0, 16).replace("T", " ")}）`).join("、")}`);
   }
   throw fail(404, `没有叫「${q.slice(0, 40)}」的人物。有：${some(all.map(a => `「${a.name}」`), 20) || "一个都没有"}`);
@@ -80,7 +81,7 @@ function motionName(ctx, kind, key) {
 function actionView(ctx, ready, a) {
   const an = ready.rigJson.anims?.[a.id], key = an?.template || (an?.frames?.length ? null : a.template);
   let p = { poses: null };
-  try { p = posesFor(ctx, ready, a.id); } catch { /* shown as empty */ }
+  try { p = posesFor(ctx, ready, a.id); } catch (err) { cold(err); /* shown as empty */ }
   const hit = isMotionKey(key) ? readMotion(ctx.DATA_DIR, key, ready.kind.id)?.hit || [] : [];
   return {
     id: a.id, name: a.name, motion: key || null, motion_name: motionName(ctx, ready.kind, key), edited_by_user: editedByHand(ready, a.id), frames: p.poses?.length || 0, fps: p.poses ? p.fps : null, loop: p.poses ? p.loop : null, hit,
@@ -126,19 +127,8 @@ function endOfFx(e, clip, A) {
 
 /** poses of a figure with the effects fx on them → { png, … } */
 export async function picture(ctx, id, ready, { poses, fps, loop, hit = [], fx = [] }) {
-  const d = drawPoses(ready, poses);
-  let effects = null, missing = [], r2 = new Map();
-  if (fx.length) {
-    const r = await clipsFor(ctx, ctx.store.assetDir(id), fx.map(f => f.effect), [], { save: false }), entries = F.bakeFx(ready.rig, { fps, loop, frames: poses }, fx, r.clips, { snap: true, aim: ready.aim }), A = { fps, loop, count: poses.length };
-    const px = new Map([...r.clips].map(([k, c]) => [k, clipPixels(c)])), box = { x0: 0, y0: 0, x1: 0, y1: 0 };
-    missing = [...r.missing]; r2 = r.clips;
-    const cells = poses.map((_, i) => entries.flatMap(e => { const c = r.clips.get(e.effect); return c ? F.fxCells(e, c, i / fps + 1e-6, A).map(q => [c, q]) : []; }));
-    for (const list of cells) for (const [c, q] of list) { const b = F.fxBox(q, c); box.x0 = Math.min(box.x0, b.x0); box.y0 = Math.min(box.y0, b.y0); box.x1 = Math.max(box.x1, b.x1); box.y1 = Math.max(box.y1, b.y1); }
-    const lay = L => (dst, w, h, at, i) => { for (const [c, q] of cells[i]) { const s = px.get(c.key)[L]; if (s) F.drawFx(dst, w, h, s, c, q, at); } };
-    effects = { box, back: lay("back"), front: lay("front"), entries };
-  }
-  const s = sheetOf({ ...d, hits: hit, effects });
-  return { png: s.png.toString("base64"), picture: { w: s.w, h: s.h, scale: s.scale, shown: s.shown }, ...(effects ? { effects: effects.entries.map(e => ({ id: e.id, effect: e.effect, name: one(e.name), starts: Math.floor(e.start + 1e-3) + 1, hits: e.hit === null ? null : Math.floor(e.hit + 1e-3) + 1, late: e.late, ...endOfFx(e, r2.get(e.effect), { fps, count: poses.length }) })) } : {}), ...(missing.length ? { missing } : {}) };
+  const r = fx.length ? await clipsFor(ctx, ctx.store.assetDir(id), fx.map(f => f.effect), [], { save: false }) : null, s = await ask("sheet", pure(ready), { poses, fps, loop, hit, fx }, r?.clips || new Map()), missing = [...(r?.missing || [])];
+  return { png: Buffer.from(s.png).toString("base64"), picture: { w: s.w, h: s.h, scale: s.scale, shown: s.shown }, ...(s.entries ? { effects: s.entries.map(e => ({ id: e.id, effect: e.effect, name: one(e.name), starts: Math.floor(e.start + 1e-3) + 1, hits: e.hit === null ? null : Math.floor(e.hit + 1e-3) + 1, late: e.late, ...endOfFx(e, r.clips.get(e.effect), { fps, count: poses.length }) })) } : {}), ...(missing.length ? { missing } : {}) };
 }
 
 // ─── taking back ───────────────────────────────────────────────────────────────
@@ -153,7 +143,7 @@ const entry = (ctx, n) => readJson(path.join(undoDir(ctx), String(n), "entry.jso
  * info: { id, name, what, act, actName, text }. make() may give back files: [new files], info: more of it, moves: [{ from, to }]: folders (inside DATA_DIR) it has moved
  * itself (deleted = moved into the trash), and info.vfx: the number of the change in the VFX workbench that belongs to it: both come back together
  */
-export const undoable = async (ctx, files, info, make) => { if (info.id) await quiet(info.id); return during(info.id, "AI 正在改这个人物", () => undoableNow(ctx, files, info, make)); };
+export const undoable = async (ctx, files, info, make) => { commit(); if (info.id) await quiet(info.id); return during(info.id, "AI 正在改这个人物", () => undoableNow(ctx, files, info, make)); };
 async function undoableNow(ctx, files, info, make) {
   const n = (entries(ctx).at(-1) || 0) + 1, dir = path.join(undoDir(ctx), String(n)), rel = f => path.relative(ctx.DATA_DIR, f).replace(/\\/g, "/");
   fs.mkdirSync(dir, { recursive: true });
@@ -217,10 +207,13 @@ function bakeFiles(ctx, id, acts) {
 /**
  * What 「保存到素材」 does on the character page, for baked actions only: the other animations of the asset stay as they were saved. All animations of an asset
  * share one canvas: when a new one doesn't fit, all of them are put onto a bigger one. views: drawn cells of these views instead (mcp-cells.mjs)
+ * intoAhead: the same, worked out with cells that aren't on the disk yet: { files: [[name, PNG]], cells }. Nothing is written
  */
-export function intoAsset(ctx, id, acts, { views = null } = {}) {
-  const { store } = ctx, dir = store.assetDir(id), asset = store.readAsset(id), work = readJson(path.join(dir, "char", "work.json"), {}), names = new Map(actionsOf(ctx, id).map(a => [a.id, a.name])), defs = new Map((work.actions || []).map(a => [a.id, a]));
-  const pic = f => { const im = decodePng(fs.readFileSync(path.join(dir, f))); return im; }, cut = (im, c) => C.framesFromStrip(im.rgba, im.w, im.h, c.frameW, c.count, c.cx, c.base);
+export const intoAsset = (ctx, id, acts, o) => calmly(() => intoNow(ctx, id, acts, o));
+export const intoAhead = (ctx, id, acts, ahead, o) => calmly(() => intoNow(ctx, id, acts, { ...o, ahead }));
+export function intoNow(ctx, id, acts, { views = null, ahead = null } = {}) {
+  const { store } = ctx, dir = store.assetDir(id), asset = store.readAsset(id), onDisk = readJson(path.join(dir, "char", "work.json"), {}), work = ahead ? { ...onDisk, cells: ahead.cells } : onDisk, newer = new Map(ahead?.files || []), names = new Map(actionsOf(ctx, id).map(a => [a.id, a.name])), defs = new Map((work.actions || []).map(a => [a.id, a]));
+  const pic = f => newer.get(f) || fs.readFileSync(path.join(dir, f)), cut = (buf, c) => ({ buf, x: { frameW: c.frameW, count: c.count, cx: c.cx, base: c.base } });
   const sides = views || ["right", "left"], fresh = new Set(acts.flatMap(a => sides.map(d => `${a}_${d}`))), items = [];
   for (const a of asset.animations || []) if (!fresh.has(a.id)) items.push({ a, old: true, all: cut(pic(a.file), a), ...(a.layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, cut(pic(a.layers[l]), a)])) } : {}) });
   const order = [...names.keys()];
@@ -230,22 +223,24 @@ export function intoAsset(ctx, id, acts, { views = null } = {}) {
     const hide = defs.has(act) && C.actionWeapon(defs.get(act)) === "hide";
     items.push({ a: { id: `${act}_${d}`, name: `${act}_${d}`, action: String(names.get(act) || act).slice(0, 40), actionId: act, direction: d, directionName: C.DIRECTIONS[d].name, fps: c.fps ?? defs.get(act)?.fps ?? 8, loop: c.mode === "rig" ? c.loop !== false : Boolean(defs.get(act)?.loop), file: `anim_${act}_${d}.png`, count: c.count }, cell: c, hide, all: cut(pic(c.file), c), ...(c.layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, cut(pic(c.layers[l]), c)])) } : {}) });
   }
-  const was = items.find(i => i.old)?.a, need = C.canvasFor(items.flatMap(i => i.all), 1), one = items.filter(i => i.old).every(i => ["frameW", "frameH", "cx", "base"].every(k => i.a[k] === was[k]));
+  const was = items.find(i => i.old)?.a, need = C.canvasFor(each(items, i => now("boxes", i.all.buf, i.all.x)).flat(), 1), one = items.filter(i => i.old).every(i => ["frameW", "frameH", "cx", "base"].every(k => i.a[k] === was[k]));
   // (the old canvas when everything fits on it: then nothing else changes)
   const fits = was && one && need.cx <= was.cx && need.w - need.cx <= was.frameW - was.cx && need.base <= was.base && need.h - need.base <= was.frameH - was.base;
   const cv = fits ? { w: was.frameW, h: was.frameH, cx: was.cx, base: was.base } : need;
-  const put = (file, frames) => { const st = C.stripFromFrames(frames, cv); fs.writeFileSync(path.join(dir, file), encodePng(st.w, st.h, st.rgba)); };
-  const anims = items.map(({ a, old, cell, hide, all, layers }) => {
+  const write = [], put = (file, s) => write.push([file, now("onto", s.buf, s.x, cv, null).png]);
+  const anims = each(items, ({ a, old, cell, hide, all, layers }) => {
     if (old && fits) return a;
     const files = layers && Object.fromEntries(LAYERS.map(l => [l, `${a.file.replace(/\.png$/i, "")}_${l}.png`]));
-    put(a.file, all);
-    if (layers) for (const l of LAYERS) put(files[l], layers[l]);
+    each([[a.file, all], ...(layers ? LAYERS.map(l => [files[l], layers[l]]) : [])], ([f, s]) => put(f, s));
     const at = { frameW: cv.w, frameH: cv.h, count: a.count, cx: cv.cx, base: cv.base }, mx = cv.cx - (a.cx || 0), my = cv.base - (a.base || 0);
     if (old) return { ...a, ...at, ...(a.hands ? { hands: a.hands.map(h => ({ ...h, x: Math.round(100 * (h.x + mx)) / 100, y: Math.round(100 * (h.y + my)) / 100 })) } : {}) };
     return { ...a, ...at, ...(cell.hands && !cell.noHands ? { hands: cell.hands.map(h => ({ ...handToFrame(h, cv), ...(hide || h.hidden ? { hidden: true } : {}) })) } : {}), ...(layers ? { layers: files } : {}), ...(cell.fx?.length ? { fx: cell.fx } : {}) };
   }).sort((p, q) => order.indexOf(p.actionId) - order.indexOf(q.actionId));
-  const now = store.readAsset(id);
-  fs.writeFileSync(path.join(dir, "asset.json"), JSON.stringify({ ...now, animations: anims, pivot: "bottom", kind: now.kind || "character", updatedAt: new Date().toISOString() }, null, 2));
+  if (ahead) return null;
+  commit();
+  for (const [f, png] of write) fs.writeFileSync(path.join(dir, f), png);
+  const last = store.readAsset(id);
+  fs.writeFileSync(path.join(dir, "asset.json"), JSON.stringify({ ...last, animations: anims, pivot: "bottom", kind: last.kind || "character", updatedAt: new Date().toISOString() }, null, 2));
   return { grown: !fits && Boolean(was), animations: anims.map(a => ({ id: a.id, frames: a.count, fps: a.fps })) };
 }
 
@@ -258,13 +253,19 @@ function ownOrigin(req) {
   try { const u = new URL(o); return u.host === req.headers.host && /^(localhost|\[::1\]|\d+\.\d+\.\d+\.\d+)$/.test(u.hostname); } catch { return false; }
 }
 
+/** of a skeleton only what a list says */
+const shortRig = t => { try { const r = JSON.parse(t); return r && { body: r.body, height: r.height, anims: Object.fromEntries(Object.entries(r.anims || {}).map(([k, a]) => [k, { template: a?.template, frames: a?.frames?.length || 0, fx: a?.fx?.length || 0 }])) }; } catch { return null; } };
+
+/** a character as it is in the list */
+export function listed(ctx, a) {
+  const dir = ctx.store.assetDir(a.id), rig = aboutOf(path.join(dir, "char", "rig", "rig.json"), "short", shortRig), kind = rig && kindOf(rig);
+  return { id: a.id, name: a.name, skeleton: Boolean(rig), ...(rig ? { body: kind.id, body_name: kind.name, height: rig.height, actions: actionsOf(ctx, a.id).map(x => { const an = rig.anims?.[x.id]; return { id: x.id, name: x.name, motion_name: motionName(ctx, kind, an?.template || (an?.frames ? null : x.template)), ...(an?.fx ? { effects: an.fx } : {}) }; }) } : {}), updated: String(a.updatedAt || "").slice(0, 16) };
+}
+
 export const GET = {
   characters(ctx) {
     return {
-      items: characters(ctx.store).slice(0, 200).map(a => {
-        const dir = ctx.store.assetDir(a.id), rig = readJson(path.join(dir, "char", "rig", "rig.json"), null), kind = rig && kindOf(rig);
-        return { id: a.id, name: a.name, skeleton: Boolean(rig), ...(rig ? { body: kind.id, body_name: kind.name, height: rig.height, actions: actionsOf(ctx, a.id).map(x => { const an = rig.anims?.[x.id]; return { id: x.id, name: x.name, motion_name: motionName(ctx, kind, an?.template || (an?.frames?.length ? null : x.template)), ...(an?.fx?.length ? { effects: an.fx.length } : {}) }; }) } : {}), updated: String(a.updatedAt || "").slice(0, 16) };
-      })
+      items: characters(ctx.store).slice(0, 200).map(a => listed(ctx, a))
     };
   },
   /** who is meant */
@@ -273,7 +274,7 @@ export const GET = {
     const a = find(ctx.store, q.get("who")), ready = await figureOf(ctx, a.id), { rig, kind, weapon } = ready, job = motionJob(ctx.DATA_DIR, ready, { text: "x", kind: "other" });
     return {
       id: a.id, name: a.name, rev: revOf(ctx.store.assetDir(a.id)), body: kind.id, body_name: kind.name, height: rig.height, weapon: weapon ? one(weapon.name) : null, about: job.facts.lines,
-      parts: rig.parts.map(p => ({ id: p.id, name: kind.info.get(p.id)?.name || p.id })), effect_places: F.fxPlaces(rig), actions: actionsOf(ctx, a.id).map(x => actionView(ctx, ready, x))
+      parts: rig.parts.map(p => ({ id: p.id, name: kind.info.get(p.id)?.name || p.id })), effect_places: F.fxPlaces(rig), actions: each(actionsOf(ctx, a.id), x => actionView(ctx, ready, x))
     };
   },
   async guide(ctx, q) {
@@ -299,12 +300,12 @@ export const POST = {
     if (b.motion !== undefined) {
       // a script somebody is just writing, or one of the library: how it looks on this figure
       const key = typeof b.motion === "string" ? b.motion : null, src = key ? (isMotionKey(key) ? readMotion(ctx.DATA_DIR, key, kind.id) : null) : b.motion;
-      if (key && !src && kind.templates.some(([t]) => t === key)) { const t = kind.animationFor(ready.rig, key, { weapon: ready.weapon || undefined }); return { ...head, motion_name: motionName(ctx, kind, key), frames: t.frames.length, fps: t.fps, loop: t.loop, hit: [], problems: [], ...await picture(ctx, a.id, ready, { poses: t.frames, fps: t.fps, loop: t.loop }) }; }
+      if (key && !src && kind.templates.some(([t]) => t === key)) { const t = now("poses", kind.id, ready.rig, key, ready.weapon); return { ...head, motion_name: motionName(ctx, kind, key), frames: t.frames.length, fps: t.fps, loop: t.loop, hit: [], problems: [], ...await picture(ctx, a.id, ready, { poses: t.frames, fps: t.fps, loop: t.loop }) }; }
       if (key && !src) throw fail(404, `没有动作「${key.slice(0, 60)}」（${kind.name}用的）`);
       const { motion, problems } = M.cleanMotion(src && typeof src === "object" && !Array.isArray(src) ? { body: kind.id, ...src } : src, kind);
       if (!motion) throw fail(422, `这个脚本用不了：${problems.join("；") || "内容不对"}`, { problems });
-      const an = M.motionFrames(ready.rig, motion, { weapon: ready.weapon || undefined });
-      return { ...head, motion, frames: an.frames.length, fps: an.fps, loop: an.loop, hit: an.hit, problems: [...problems, ...M.checkMotion(ready.rig, an, { script: true })], hints: hitHints(ready, an, motion), ...await picture(ctx, a.id, ready, { poses: an.frames, fps: an.fps, loop: an.loop, hit: an.hit }) };
+      const an = now("motion", ready.rig, motion, ready.weapon);
+      return { ...head, motion, frames: an.frames.length, fps: an.fps, loop: an.loop, hit: an.hit, problems: [...problems, ...now("judged", ready.rig, an, { script: true })], hints: hitHints(ready, an, motion), ...await picture(ctx, a.id, ready, { poses: an.frames, fps: an.fps, loop: an.loop, hit: an.hit }) };
     }
     const x = actionOf(ctx, a.id, b.action), v = actionView(ctx, ready, x), p = posesFor(ctx, ready, x.id);
     if (!p.poses) throw fail(404, `「${x.name}」还没有动作，先用 set_action 给它一个`);
@@ -324,15 +325,16 @@ export const POST = {
     const a = find(ctx.store, b.who), x = actionOf(ctx, a.id, b.action), ready = await figureOf(ctx, a.id), { kind } = ready, key = String(b.motion || ""), name = motionName(ctx, kind, key);
     if (!name) throw fail(404, `没有动作「${key.slice(0, 60)}」可以给「${kind.name}」用（先 save_motion，或者从 list_motions 里选一个 key）`);
     if (editedByHand(ready, x.id) && b.replace_edited !== true) throw fail(409, `「${x.name}」的帧是用户自己改过的，换掉就没有了。先问他，他同意了再带 replace_edited: true`, { edited: true });
-    const script = isMotionKey(key) ? readMotion(ctx.DATA_DIR, key, kind.id) : null, t = script ? M.motionFrames(ready.rig, script, { weapon: ready.weapon || undefined }) : kind.animationFor(ready.rig, key, { weapon: ready.weapon || undefined });
+    const script = isMotionKey(key) ? readMotion(ctx.DATA_DIR, key, kind.id) : null, t = script ? now("motion", ready.rig, script, ready.weapon) : now("poses", kind.id, ready.rig, key, ready.weapon);
     const was = actionView(ctx, ready, x), text = `把「${x.name}」换成了「${name}」`, dir = ctx.store.assetDir(a.id), info = { id: a.id, name: a.name, what: "action", act: x.id, actName: x.name, text };
     const { n, out } = await undoable(ctx, [path.join(dir, "char", "rig", "rig.json")], info, () => {
       const r = changeAction(ctx, a.id, x.id, old => { const fx = F.motionFx(old?.fx || [], { count: was.frames, hit: was.hit }, { count: t.frames.length, hit: t.hit || [] }); return { template: key, fps: t.fps, loop: t.loop, frames: t.frames, own: false, v: kind.templateVersion, ...(fx.length ? { fx } : {}) }; }, { base: b.base });
       return { ...r, info: { actAfter: readJson(path.join(dir, "char", "rig", "rig.json"), {}).anims?.[x.id] || null } };
     });
     noteChange({ by: "mcp", ...info, rev: out.rev, undo: n });
-    const now = actionView(ctx, await figureOf(ctx, a.id), x);
-    return { id: a.id, name: a.name, rev: out.rev, text, undo: n, before: { motion: was.motion, motion_name: was.motion_name, frames: was.frames }, action: now };
+    const next = await figureOf(ctx, a.id);
+    await posesAhead(ctx, next, [x.id]);
+    return { id: a.id, name: a.name, rev: out.rev, text, undo: n, before: { motion: was.motion, motion_name: was.motion_name, frames: was.frames }, action: actionView(ctx, next, x) };
   },
 
   async effects(ctx, b) {
@@ -373,19 +375,26 @@ export const POST = {
       return { ...c, info: { actAfter: readJson(path.join(dir, "char", "rig", "rig.json"), {}).anims?.[x.id] || null } };
     });
     noteChange({ by: "mcp", ...info, rev: out.rev, undo: n });
-    const now = await figureOf(ctx, a.id), v = actionView(ctx, now, x), pic = await picture(ctx, a.id, now, { ...posesFor(ctx, now, x.id), hit: v.hit, fx: now.rigJson.anims?.[x.id]?.fx || [] });
+    const next = await figureOf(ctx, a.id);
+    await posesAhead(ctx, next, [x.id]);
+    const v = actionView(ctx, next, x), pic = await picture(ctx, a.id, next, { ...posesFor(ctx, next, x.id), hit: v.hit, fx: next.rigJson.anims?.[x.id]?.fx || [] });
     return { id: a.id, name: a.name, rev: out.rev, text, undo: n, touched, action: v, ...pic, timing: pic.effects || [] };
   },
 
   async bake(ctx, b) {
-    const a = find(ctx.store, b.who), ready = await figureOf(ctx, a.id), all = actionsOf(ctx, a.id), has = x => { try { return Boolean(posesFor(ctx, ready, x.id).poses); } catch { return false; } }, list = Array.isArray(b.actions) && b.actions.length ? b.actions.map(q => actionOf(ctx, a.id, q)) : all.filter(has);
+    const a = find(ctx.store, b.who), ready = await figureOf(ctx, a.id), all = actionsOf(ctx, a.id), has = x => { try { return Boolean(posesFor(ctx, ready, x.id).poses); } catch { return false; } };
+    await posesAhead(ctx, ready, all.map(x => x.id));
+    const list = Array.isArray(b.actions) && b.actions.length ? b.actions.map(q => actionOf(ctx, a.id, q)) : all.filter(has);
     if (!list.length) throw fail(400, "这个人物还没有能烘的动作");
     const state = Object.fromEntries(await Promise.all(list.map(async x => [x.id, await bakedState(ctx, a.id, ready, x.id)]))), drawn = list.filter(x => state[x.id] === "drawn"), given = Array.isArray(b.actions) && b.actions.length;
     if (drawn.length && given && b.replace_drawn !== true) throw fail(409, `${drawn.map(x => `「${x.name}」`).join("")}现在是另外画的帧（AI 生成的，或者他自己画的），烘了就换掉了。先问用户，他同意了再带 replace_drawn: true`, { drawn: drawn.map(x => x.id) });
     const todo = list.filter(x => state[x.id] !== "drawn" || b.replace_drawn === true), acts = todo.map(x => x.id);
     if (!acts.length) throw fail(409, `这些动作现在都是另外画的帧，没有动。要换成骨骼烘的：先问用户，再带 actions 和 replace_drawn: true`, { drawn: drawn.map(x => x.id) });
     const text = `把${todo.map(x => `「${x.name}」`).join("")}烘成了动画`, info = { id: a.id, name: a.name, what: "bake", act: acts.length === 1 ? acts[0] : null, actName: acts.length === 1 ? todo[0].name : null, text };
-    const { n, out } = await undoable(ctx, bakeFiles(ctx, a.id, acts), info, async () => { const r = await bakeActions(ctx, a.id, acts); return { r, saved: intoAsset(ctx, a.id, acts) }; });
+    // (everything is worked out first: from the copies for undo to the last file nobody comes in between)
+    const ahead = await bakeAhead(ctx, a.id, acts);
+    await intoAhead(ctx, a.id, acts, ahead);
+    const { n, out } = await undoable(ctx, bakeFiles(ctx, a.id, acts), info, async () => { const r = await bakeActions(ctx, a.id, acts); return { r, saved: await intoAsset(ctx, a.id, acts) }; });
     noteChange({ by: "mcp", ...info, rev: revOf(ctx.store.assetDir(a.id)), undo: n });
     return { id: a.id, name: a.name, rev: revOf(ctx.store.assetDir(a.id)), text, undo: n, baked: todo.map(x => x.name), left_alone: drawn.filter(x => !todo.includes(x)).map(x => x.name), warnings: out.r.warnings || [], ...out.saved };
   },
@@ -398,6 +407,7 @@ export const POST = {
     let baked = null;
     if (fs.existsSync(path.join(ctx.store.assetDir(a.id), "char", "rig", "rig.json"))) {
       const ready = await figureOf(ctx, a.id), has = new Set((a.animations || []).map(q => q.actionId));
+      await posesAhead(ctx, ready, actionsOf(ctx, a.id).map(x => x.id));
       for (const x of actionsOf(ctx, a.id)) { const s = posesFor(ctx, ready, x.id).poses ? await bakedState(ctx, a.id, ready, x.id) : "good"; if (s === "old" || s === "none" || (s === "good" && !has.has(x.id))) old.push(x); }
       if (old.length) baked = await POST.bake(ctx, { who: a.id, actions: old.map(x => x.id), base: b.base });
     }
@@ -410,6 +420,9 @@ export const POST = {
   undo: (ctx, b) => undo(ctx, b)
 };
 
+/** questions that only read until commit() (undoable, start, a picture that is kept): they begin again when a result was missing (heavy.mjs) */
+const AGAIN = new Set(["picture", "action", "effects", "bake", "export", "atlas", "frames", "cut", "parts", "feet", "directions", "save", "cleanup", "import", "cells", "cell_draw", "cell_cut", "cell_edit"]);
+
 export async function handleMcpApi(req, res, url, ctx) {
   const { sendJson } = ctx, what = url.pathname.slice("/api/mcp/".length), m = req.method || "GET";
   try {
@@ -420,7 +433,8 @@ export async function handleMcpApi(req, res, url, ctx) {
     if (m === "POST" && !/^application\/json\b/i.test(req.headers["content-type"] || "")) throw fail(415, "要用 JSON");
     const b = m === "POST" ? await ctx.readJsonBody(req, 64 * 1024 * 1024) : null;
     if (m === "POST" && (!b || typeof b !== "object" || Array.isArray(b))) throw fail(400, "JSON 格式不对");
-    sendJson(res, 200, { ok: true, ...await run(ctx, m === "GET" ? url.searchParams : b) });
+    const go = () => run(ctx, m === "GET" ? url.searchParams : b);
+    sendJson(res, 200, { ok: true, ...await (m === "GET" || AGAIN.has(what) ? retry(async () => go()) : go()) });
   } catch (err) {
     if (!err.status) console.error(err);
     sendJson(res, err.status || 500, { ok: false, ...(err.more || {}), error: err.message || String(err) });

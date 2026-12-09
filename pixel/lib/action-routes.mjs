@@ -166,7 +166,7 @@ export async function restoreAction(ctx, box) {
     DO.order(ctx, t, { acts: t.work.actions.map(a => a.id) });
     write(t);
     // all saved animations share one canvas: the others may have got another one meanwhile
-    const l = t.anims; if (l.some(a => ["frameW", "frameH", "cx", "base"].some(k => a[k] !== l[0][k]))) (await import("./mcp-routes.mjs")).intoAsset(ctx, id, []);
+    const l = t.anims; if (l.some(a => ["frameW", "frameH", "cx", "base"].some(k => a[k] !== l[0][k]))) await (await import("./mcp-routes.mjs")).intoAsset(ctx, id, []);
   } catch (err) { undo(t); throw err; }
   return { type: "action", id, name: action.name, act: to, text: `「${t.asset.name}」的动作「${action.name}」回来了`, rev: revOf(t.dir) };
 }

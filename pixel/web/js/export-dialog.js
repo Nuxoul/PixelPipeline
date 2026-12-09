@@ -2,7 +2,7 @@
  * 导出到引擎: openExportDialog(asset). A character is brought up to date first (what the skeleton changed is baked, the animations are written into the asset: lib/ready.mjs), so there is
  * nothing to do before. Which actions, which engines; a name that was used already gets a new one, or the old export goes into the bin. Below: what was exported before (lib/exports.mjs).
  */
-import { h, api, modal, toast } from "./util.js";
+import { h, api, modal, toast, readyNow } from "./util.js";
 import { icon } from "./icons.js";
 import { done } from "./things.js";
 
@@ -76,7 +76,8 @@ export function openExportDialog(asset) {
   async function prepare() {
     actBox.replaceChildren(h("span", {}, "导出内容"), h("div", { class: "row center" }, h("span", { class: "spinner" }), " 正在更新动画…"));
     let kept = [];
-    try { const r = await api(`/api/character/${asset.id}/ready`, { method: "POST", body: {} }); asset = r.asset; kept = r.kept.filter(k => !k.failed); for (const w of r.warnings) toast(w); const bad = r.kept.filter(k => k.failed); if (bad.length) toast(`${bad.map(k => `「${k.name}」`).join("")}没更新上：${bad[0].why}`, "err"); } catch (err) {
+    const says = t => actBox.replaceChildren(h("span", {}, "导出内容"), h("div", { class: "row center" }, h("span", { class: "spinner" }), ` ${t}`));
+    try { const r = await readyNow(asset.id, { alive: () => m.el.isConnected, waits: on => says(on ? "AI 正在改这个人物，好了会自动继续" : "正在更新动画…") }); if (!r) return; asset = r.asset; kept = r.kept.filter(k => !k.failed); for (const w of r.warnings) toast(w); const bad = r.kept.filter(k => k.failed); if (bad.length) toast(`${bad.map(k => `「${k.name}」`).join("")}没更新上：${bad[0].why}`, "err"); } catch (err) {
       actBox.replaceChildren(h("div", { class: "callout err" }, icon("warn", 14), h("div", {}, `动画没更新上：${err.message}`, " ", h("button", { class: "btn xs", "data-act": "again", onclick: () => prepare() }, "再试一次"))));
       return;
     }

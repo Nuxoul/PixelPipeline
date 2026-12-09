@@ -9,11 +9,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { actionsFor, figureAt, posesFor, drawPoses, revOf } from "./rig-routes.mjs";
+import { actionsFor, figureAt, posesFor, pure, revOf } from "./rig-routes.mjs";
+import { ask, calmly } from "./heavy.mjs";
 import { busyWith, quiet } from "./busy.mjs";
 import { noteChange, whoMade } from "./changes.mjs";
 import { patient, copyTree } from "./boxes.mjs";
-import { encodePng } from "./png.mjs";
 
 const fail = (status, message, more) => Object.assign(new Error(message), { status, more });
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
@@ -67,11 +67,10 @@ function unlike(ctx, id, x) {
 async function pictureOf(ctx, id, x) {
   const ready = await figureAt(ctx, x.dir), acts = [...unlike(ctx, id, x).acts, ...actionsFor(ctx, id).map(a => a.id)];
   let poses = null;
-  for (const a of acts) { try { poses = posesFor(ctx, ready, a).poses; } catch { /* the next one */ } if (poses) break; }
+  for (const a of acts) { try { poses = (await calmly(() => posesFor(ctx, ready, a))).poses; } catch { /* the next one */ } if (poses) break; }
   if (!poses) poses = [{}];
-  const n = Math.min(5, poses.length), v = drawPoses(ready, Array.from({ length: n }, (_, i) => poses[Math.floor(i * poses.length / n)])), W = v.w * n, out = new Uint8ClampedArray(W * v.h * 4);
-  v.frames.forEach((f, i) => { for (let y = 0; y < v.h; y++) out.set(f.subarray(y * v.w * 4, (y + 1) * v.w * 4), (y * W + i * v.w) * 4); });
-  return encodePng(W, v.h, out);
+  const n = Math.min(5, poses.length);
+  return Buffer.from((await ask("poseStrip", pure(ready), Array.from({ length: n }, (_, i) => poses[Math.floor(i * poses.length / n)]))).png);
 }
 
 export async function goBack(ctx, id, key) {

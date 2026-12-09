@@ -778,6 +778,7 @@ function rollOver(rig, B) {
 }
 /** a neck that comes out of a coil: down over its edge and on along the ground */
 function overEdge(B, lump) {
+  if (B.up >= B.segs.length) return B.segs.map(s => s.dir);   // (nothing stands up out of it)
   const S = B.segs, out = S.map(s => s.dir), o = B.segs[B.up].a, b = B.m.get("body"), edge = b.x + b.spr.w, h = 0.78;
   let x = o.x, y = B.ground - (B.ground - o.y) * h, v = 360 * Math.round(S.at(-1).dir / 360);
   const turns = v;

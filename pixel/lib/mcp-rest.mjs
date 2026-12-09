@@ -20,7 +20,7 @@ import { kindOf } from "../shared/bodies.js";
 import { SPRITE_TARGETS } from "../shared/sprite-export.js";
 import { ATLAS_TARGETS } from "../shared/atlas.js";
 import { encodePng, decodePng } from "./png.mjs";
-import { actionsFor, figureOf, posesFor, bakedState, revOf, sameAsSeen } from "./rig-routes.mjs";
+import { actionsFor, figureOf, posesFor, posesAhead, bakedState, revOf, sameAsSeen } from "./rig-routes.mjs";
 import { noteChange } from "./changes.mjs";
 import { isThing, nearThing } from "../shared/held.js";
 import { POST as CELLS } from "./mcp-cells.mjs";
@@ -37,11 +37,11 @@ const revOfAsset = (ctx, id) => { try { return revOf(ctx.store.assetDir(id)); } 
 
 /** anything in the library by id or name, the way people say it */
 function findAsset(store, who, only = null) {
-  const all = store.listAssets("").filter(a => !only || only(a)), q = one(who), low = q.toLowerCase(), n = a => one(a.name).toLowerCase(), list = l => l.slice(0, 12).map(a => `${a.id}（「${one(a.name)}」${a.kind ? `，${one(a.kind)}` : ""}）`).join("、");
+  const all = store.names().filter(a => !only || only(a)), q = one(who), low = q.toLowerCase(), n = a => one(a.name).toLowerCase(), list = l => l.slice(0, 12).map(a => `${a.id}（「${one(a.name)}」${a.kind ? `，${one(a.kind)}` : ""}）`).join("、");
   if (!q) throw fail(400, "要说是哪个素材：名字或者 id（library 能找）");
   const id = all.find(a => a.id === q);
-  if (id) return id;
-  for (const test of [a => n(a) === low, a => n(a).includes(low)]) { const hit = all.filter(test); if (hit.length === 1) return hit[0]; if (hit.length > 1) throw fail(409, `有 ${hit.length} 个叫这个，用 id 说清楚是哪个：${list(hit)}`); }
+  if (id) return store.readAsset(id.id);
+  for (const test of [a => n(a) === low, a => n(a).includes(low)]) { const hit = all.filter(test); if (hit.length === 1) return store.readAsset(hit[0].id); if (hit.length > 1) throw fail(409, `有 ${hit.length} 个叫这个，用 id 说清楚是哪个：${list(hit)}`); }
   throw fail(404, `素材库里没有「${q.slice(0, 40)}」`);
 }
 const versionOf = (a, v = a.current) => a.versions?.find(x => x.v === v) || (v === a.current ? a.versions?.at(-1) : null);
@@ -216,6 +216,7 @@ export const POST = {
     let baked = null;
     if (fs.existsSync(path.join(ctx.store.assetDir(a.id), "char", "rig", "rig.json"))) {
       const ready = await figureOf(ctx, a.id), has = new Set((a.animations || []).map(q => q.actionId));
+      await posesAhead(ctx, ready, actionsFor(ctx, a.id).map(x => x.id));
       for (const x of actionsFor(ctx, a.id)) { const s = posesFor(ctx, ready, x.id).poses ? await bakedState(ctx, a.id, ready, x.id) : "good"; if (s === "old" || s === "none" || (s === "good" && !has.has(x.id))) old.push(x); }
       if (old.length) baked = await (await import("./mcp-routes.mjs")).POST.bake(ctx, { who: a.id, actions: old.map(x => x.id), base: b.base }, signal);
     }

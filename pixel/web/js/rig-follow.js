@@ -6,7 +6,7 @@
  * The skeleton was cleared elsewhere (rig-clear.js): the start page, or, with something unsaved here, the same line: 放回去，留着我的 / 清掉吧.
  * rig.js calls createFollow(R): S.rev = the version on the disk this document belongs to.
  */
-import { h, api, toast } from "./util.js";
+import { h, api, toast, aiSaid } from "./util.js";
 import { icon } from "./icons.js";
 import { follow } from "./changes.js";
 
@@ -90,7 +90,7 @@ export function createFollow(R) {
     if (what === "undo") { toast(text || "撤回了", "ok"); return; }   // (from here, or the AI itself)
     if (by !== "mcp") { toast("这个人物在另一个窗口里改过，这里已经换成新的", "ok"); return; }
     const t = `AI 刚${text || "改了这个人物"}`;
-    if (undo == null) { toast(t, "ok"); return; }
+    if (undo == null) { aiSaid(text || "改了这个人物"); return; }
     const b = h("button", { type: "button", class: "btn sm", "data-act": "change-undo" }, icon("undo", 12), "撤回"), el = h("div", { class: "toast ok", "data-note": "ai" }, icon("sparkle", 15), h("span", {}, t), b);
     b.addEventListener("click", async () => {
       b.disabled = true;
@@ -100,6 +100,7 @@ export function createFollow(R) {
       } catch (err) { toast(`撤不回：${err.message}`, "err"); }
       el.remove();
     });
+    for (const e of document.querySelectorAll('.toast[data-note="ai"]')) e.remove();   // (it works and works: the last one is enough)
     document.getElementById("toasts").append(el);
     setTimeout(() => el.remove(), 20000);
   }

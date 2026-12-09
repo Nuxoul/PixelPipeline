@@ -4,7 +4,7 @@
  * unsaved() and bookmark(): what restart.js asks before it loads the page again.
  * The top bar has 素材, 出图, 设置; the two pages of a character (#/character/<id>, #/rig/<id>) belong to 素材. Without an id they are the tab 人物 there.
  */
-import { h, api } from "./util.js";
+import { h, api, leavePage } from "./util.js";
 import { icon } from "./icons.js";
 import { watchLife, pageOpened } from "./restart.js";
 import { themeButton } from "./theme.js";
@@ -51,6 +51,7 @@ async function route() {
     a.setAttribute("aria-current", active ? "page" : "false");
   }
   try { current?.leave?.(); } catch {}
+  leavePage();
   pageOpened();
   main.innerHTML = "";
   const el = h("div", { class: `page page-${page.id}` });
@@ -66,7 +67,7 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
-api("/api/info").then(info => { document.getElementById("vfx-link").href = info.vfxUrl; }).catch(() => {});
+api("/api/info", { keep: true }).then(info => { document.getElementById("vfx-link").href = info.vfxUrl; }).catch(() => {});
 // the app's own window: links to the other workbench open in a window of the same kind
 document.addEventListener("click", async e => {
   const a = e.target.closest?.('a[target="_blank"]');
@@ -81,4 +82,8 @@ document.addEventListener("click", async e => {
   if (blank) w.location.href = a.href;
   w.focus();
 });
-route();
+route().finally(() => {
+  // the two pages of a character are the biggest: loaded while he is still looking for one
+  const ahead = () => { for (const id of ["character", "rig"]) PAGES.find(p => p.id === id).load().catch(() => null); };
+  setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(ahead, { timeout: 3000 }) : ahead()), 400);
+});

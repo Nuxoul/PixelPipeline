@@ -3,7 +3,7 @@
  * moving. The bar over it is workspace.js. Everything is saved by itself; what the skeleton changed is baked and the animations go into the asset by themselves too (makeReady).
  * The AI part: a finished picture → directions → frames drawn by an image service (default 移动 / 攻击 / 死亡 / 待机), with everything it ever could.
  */
-import { h, api, toast, navigate, generateImages, modal, getPresets, CLIENT } from "./util.js";
+import { h, api, toast, navigate, generateImages, modal, getPresets, CLIENT, readyNow, aiSaid, sleep } from "./util.js";
 import { loadRgba, rgbaToDataUrl, rgbaToCanvas, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
 import { stylePicker } from "./styles.js";
@@ -31,6 +31,7 @@ let frameClip = null, frameNo = 0;   // copied frames of a cell: [{ f, hand }], 
 let W = null;          // weapon preview: { id, asset, rgba, w, h, canvas, show }
 let ticker = 0;        // preview animation timer
 let unfollow = null;   // what others change (changes.js)
+const AI_AT = "AI 正在改这个人物，好了会自动更新";
 let opening = 0;       // a newer render() makes older ones stop
 let ground = localStorage.getItem(GROUND_LS) || "dark";   // what the previews stand on
 const versionOf = a => a.versions.find(x => x.v === a.current) || a.versions.at(-1);
@@ -46,9 +47,10 @@ export function leave() {
   unfollow = null;
   const s = S;
   if (s) {
+    s.left = true;
     s.unwatch?.(); s.things?.destroy(); s.stop = true; s.aborts.forEach(a => a.abort());
     // (what he changed here goes into the asset too)
-    if (s.saveTimer || s.saving || s.touched) savedNow(s).then(() => (s.touched ? api(`/api/character/${s.id}/ready`, { method: "POST", body: {} }) : null)).catch(err => toast(`自动保存失败：${err.message}`, "err"));
+    if (s.saveTimer || s.saving || s.touched) savedNow(s).then(() => (s.touched ? readyNow(s.id) : null)).catch(err => toast(`自动保存失败：${err.message}`, "err"));
   }
   S = conceptEl = weaponEl = cardsEl = toolsEl = noteEl = aiEl = aiMetaEl = settingsMetaEl = dirsEl = gridEl = countEl = progressEl = dirBtnsEl = null;
   previews = [];
@@ -107,14 +109,12 @@ async function stripToFrames(url, meta) {
 }
 
 async function loadState(id) {
-  const { asset, work, usedActs = [], skeleton = null } = await api(`/api/character/${id}/work`);
-  const v = asset.versions.find(x => x.v === asset.current) || asset.versions.at(-1);
-  const img = await loadRgba(`/data/library/${id}/${v.file}?v=${asset.updatedAt}`);
+  const [{ asset, work, usedActs = [], skeleton = null, picture }, presets] = await Promise.all([api(`/api/character/${id}/work`), getPresets()]), img = await loadRgba(picture);
   const concept = C.frameFromRegion(img.rgba, img.w, img.h);
   if (!concept) throw new Error("定稿图是空的");
   const saved = JSON.parse(localStorage.getItem(LS) || "{}");
   // the asset's kind may bring its own directions and actions (pixel/presets/presets.json)
-  const kindPreset = (await getPresets()).kinds.find(k => k.id === asset.kind) || {};
+  const kindPreset = presets.kinds.find(k => k.id === asset.kind) || {};
   const kindActions = Array.isArray(kindPreset.actions) && kindPreset.actions.every(a => a && typeof a === "object") ? kindPreset.actions : null;
   const s = {
     id, asset, concept, skeleton, kept: new Map(), said: new Set(), sel: null, openAct: null, view: "right", paused: false, aiOpen: false, touched: false, saving: null, readying: null,
@@ -127,10 +127,9 @@ async function loadState(id) {
     dirs: {}, cells: {},
     stop: false, aborts: new Set(), busy: 0, saveTimer: 0
   };
-  for (const [d, m] of Object.entries(work.directions || {})) {
-    s.dirs[d] = { ...m, frame: m.url ? (await stripToFrames(m.url, { count: 1, cx: m.cx, base: m.base }))[0] : null };
-  }
-  for (const [k, m] of Object.entries(work.cells || {})) s.cells[k] = await cellFrom(k, m, s);
+  // (the pictures of the cells come after the page is there. Until then nothing is saved)
+  s.loading = true;
+  s.loaded = loadCells(s, work);
   // ids that were ever used (shared/act-ids.js); two actions with the same one, from before: the later gets its own
   s.usedActs = new Set(usedActs);
   s.lastAct = Math.max(Number(work.settings?.lastAct) || 0, actNumber(usedActs));
@@ -140,13 +139,32 @@ async function loadState(id) {
   return s;
 }
 
+/** all pictures at once. One that isn't that any more (an AI is just baking): everything is read again */
+async function loadCells(s, work) {
+  for (let n = 0; ; n++) {
+    try {
+      const stands = Promise.all(Object.entries(work.directions || {}).map(async ([d, m]) => [d, { ...m, frame: m.url ? (await stripToFrames(m.url, { count: 1, cx: m.cx, base: m.base }))[0] : null }])).then(l => { s.dirs = Object.fromEntries(l); });
+      const cells = await Promise.all(Object.entries(work.cells || {}).map(async ([k, m]) => [k, await cellFrom(k, m, s, stands)]));
+      await stands;
+      s.cells = Object.fromEntries(cells); s.loading = false;
+      return;
+    } catch (err) {
+      if (n >= 60 || s.left) throw err;
+      await sleep(300);
+      const r = await api(`/api/character/${s.id}/work?again`);
+      work = r.work; s.skeleton = r.skeleton;
+    }
+  }
+}
+
 function newActId(s = S) { const r = freshAct(new Set([...s.usedActs, ...s.actions.map(a => a.id)]), s.lastAct); s.lastAct = r.last; s.usedActs.add(r.id); return r.id; }
 
-/** a cell of work.json with its pictures */
-async function cellFrom(k, m, s) {
-  const c = { ...m, frames: m.url ? await stripToFrames(m.url, m) : [] };
+/** a cell of work.json with its pictures. stands: the standing pictures are there then */
+async function cellFrom(k, m, s, stands = null) {
   // a baked cell: behind the weapon / in front of it
-  if (isRig(c) && m.layerUrls?.back && m.layerUrls?.front) c.layerFrames = { back: await stripToFrames(m.layerUrls.back, m), front: await stripToFrames(m.layerUrls.front, m) };
+  const layers = m.mode === "rig" && m.url && m.layerUrls?.back && m.layerUrls?.front, [frames, back, front] = await Promise.all([m.url ? stripToFrames(m.url, m) : [], ...(layers ? [stripToFrames(m.layerUrls.back, m), stripToFrames(m.layerUrls.front, m)] : [])]), c = { ...m, frames };
+  if (layers && isRig(c)) c.layerFrames = { back, front };
+  await stands;
   if (c.status === "running") c.status = c.frames.length ? "done" : "idle";
   if (m.handsV !== HANDS_V) c.hands = [];
   // work saved before 挂点 existed (or with old hands): first guesses
@@ -301,8 +319,12 @@ function watchFx() {
  */
 function watchOthers() {
   const s = S;
-  unfollow = follow(async c => {
-    if (S !== s || !(c.reset || c.id === s.id)) return;
+  // (one after the other: every one reads what is there then)
+  let line = s.loaded.catch(() => null);
+  unfollow = follow(c => { if (c.reset || c.id === s.id) line = line.then(() => heard(c)).catch(err => console.warn("changes:", err.message)); });
+  const heard = async c => {
+    if (S !== s) return;
+    if (c.by === "mcp" && c.what !== "undo") aiAt(s, true, 4000);
     const { work, skeleton } = await api(`/api/character/${s.id}/work?again`).catch(() => ({}));
     if (S !== s || !work) return;
     if (c.reset || ["rig", "action", "effects", "weapon", "clear", "restore", "undo", "actions"].includes(c.what)) await others(s, skeleton);
@@ -311,9 +333,9 @@ function watchOthers() {
     // (drawn by an AI or taken back: those cells too. What is being generated here stays)
     const drawn = k => c.by === "mcp" && (c.cells?.includes(k) || (c.what === "undo" && !s.saveTimer)) && s.cells[k]?.status !== "running";
     if (c.by === "mcp" && ["cells", "undo"].includes(c.what)) for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (!mine) s.actions.push(migrateActions([{ ...a }])[0]); else if (c.act === a.id) Object.assign(mine, a); }
-    for (const [k, m] of Object.entries(work.cells || {})) if (m.url && (m.mode === "rig" || drawn(k))) {
-      const cell = await cellFrom(k, m, s);
-      if (S !== s) return;
+    const got = await cellsNow(s, (k, m) => m.url && (m.mode === "rig" || drawn(k)), work);
+    if (S !== s) return;
+    for (const [k, cell] of Object.entries(got)) {
       const old = s.cells[k];
       // (its window may be open: the same lists, filled again)
       if (old?.frames && !isRig(old) && !isRig(cell)) { old.frames.splice(0, Infinity, ...cell.frames); old.hands?.splice(0, Infinity, ...(cell.hands || [])); s.cells[k] = Object.assign(old, { ...cell, frames: old.frames, hands: old.hands || cell.hands }); } else s.cells[k] = cell;
@@ -324,8 +346,17 @@ function watchOthers() {
     // (when a weapon is seen: this page saves its list of actions by itself)
     if (c.by === "mcp") for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (mine && a.weapon) mine.weapon = a.weapon; }
     drawAll();
-    if (c.by === "mcp" && ["bake", "undo", "actions", "cells", "clear", "restore"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
-  });
+    if (c.by === "mcp" && ["bake", "undo", "actions", "cells", "clear", "restore"].includes(c.what)) (c.what === "undo" ? toast(c.text, "ok") : aiSaid(c.text));
+  };
+}
+
+/** an AI is at this character: one line over the previews, until it has been quiet for `ms` (0: until it is said) */
+function aiAt(s, on, ms = 0) {
+  clearTimeout(s.aiOver);
+  if (ms) s.aiOver = setTimeout(() => { if (S === s) aiAt(s, false); }, ms);
+  if (Boolean(s.aiAt) === on) return;
+  s.aiAt = on;
+  if (S === s && cardsEl) drawCards();
 }
 
 /** the skeleton was changed elsewhere: its weapon, and what is to be baked again */
@@ -442,8 +473,11 @@ function saveWork(s = S) {
   if (!s) return Promise.resolve();
   clearTimeout(s.saveTimer);
   s.saveTimer = 0;
-  const body = workBody(s), run = async () => {
+  let body = s.loading ? null : workBody(s);
+  const run = async () => {
     if (S === s) s.ws?.state("saving");
+    // (what he changed before the pictures were there)
+    if (!body) { await s.loaded; body = workBody(s); }
     try { await api(`/api/character/${s.id}/work`, { method: "PUT", body }); s.touched = true; if (S === s && !s.saveTimer && !s.readying) s.ws?.state("saved"); } catch (err) { if (S === s) { s.ws?.state("error"); s.saveTimer ||= setTimeout(() => { if (S === s) saveWork(s).catch(() => null); }, 5000); } throw err; }
   }, p = (s.saving || Promise.resolve()).then(run, run);
   s.saving = p;
@@ -795,9 +829,8 @@ async function renderCharacter(el, id, query) {
     s = await loadState(id);
     if (my !== opening) return;
     S = s;
-    await loadWeapon(s.skeleton ? s.skeleton.weapon : localStorage.getItem(WEAPON_LS));
-    s.picker = await servicePicker({ onChange: () => updateSummaries() });
-    s.style = await stylePicker({ onChange: () => { updateSummaries(); S?.refreshExample?.(); } });
+    s.loaded.catch(() => null);
+    [s.picker, s.style] = await Promise.all([servicePicker({ onChange: () => updateSummaries() }), stylePicker({ onChange: () => { updateSummaries(); S?.refreshExample?.(); } }), loadWeapon(s.skeleton ? s.skeleton.weapon : localStorage.getItem(WEAPON_LS))]);
   } catch (err) {
     if (my !== opening) return;
     S = null;
@@ -818,9 +851,12 @@ async function renderCharacter(el, id, query) {
   toolsEl = h("div", { class: "ov-tools" });
   noteEl = h("div", { class: "ov-note hidden" });
   aiEl = h("section", { class: "ov-ai hidden", "data-screen": "ai" });
-  el.append(h("div", { class: "ov" },
+  // (until the pictures are there nothing can be changed: what is saved is everything of this page)
+  const all = h("div", { class: "ov", inert: s.loading },
     h("div", { class: "ov-side" }, conceptCard(), actionsCard(), weaponCard(), aiHead()),
-    h("div", { class: "ov-main" }, toolsEl, noteEl, aiEl, cardsEl)));
+    h("div", { class: "ov-main" }, toolsEl, noteEl, aiEl, cardsEl));
+  el.append(all);
+  if (s.loading) s.ws.state("saving", "正在读画面…");
   buildAi();
   // (?ai=1: from 骨骼与特效, 「让 AI 画朝右的图」: the button for it is in there)
   showAi(query.ai === "1" || localStorage.getItem(AI_LS) === "1", false);
@@ -834,6 +870,10 @@ async function renderCharacter(el, id, query) {
   drawAll();
   startTicker();
   if (s.sel) select(s.sel, true);
+  try { await s.loaded; } catch (err) { if (S === s) { noteEl.classList.remove("hidden"); noteEl.replaceChildren(h("div", { class: "callout err" }, icon("warn", 14), h("div", {}, `动画读不出来：${err.message}。`, h("button", { class: "btn xs", onclick: () => navigate(location.hash) }, "再试一次")))); s.ws.state("error", "动画读不出来"); all.inert = false; aiEl.inert = cardsEl.inert = true; } return; }
+  if (S !== s) return;
+  all.inert = false;
+  buildAi(); drawConcept(); drawWeaponCard(); s.drawActions(); drawAll();
   makeReady(s);
 }
 
@@ -1163,8 +1203,7 @@ async function actionOpNow(s, body, url) {
   } catch (err) { toast(`没做成：${err.message}`, "err"); return null; } finally { s.inOp = false; }
 }
 async function takeActions(s, work, usedActs) {
-  const cells = {};
-  for (const [k, m] of Object.entries(work.cells || {})) cells[k] = await cellFrom(k, m, { ...s, actions: work.actions });
+  const cells = await cellsNow({ ...s, actions: work.actions }, () => true, work);
   if (S !== s) return;
   s.actions = migrateActions(work.actions.map(a => ({ ...a }))); s.cells = cells;
   s.usedActs = new Set(usedActs); s.lastAct = Math.max(s.lastAct, Number(work.settings?.lastAct) || 0, actNumber(usedActs));
@@ -1348,7 +1387,7 @@ function drawCards(all = false) {
   if (!S || !cardsEl) return;
   if (!all) previews = previews.filter(p => !p.card);
   const width = cardsEl.clientWidth || 900, n = S.actions.length, most4 = Math.max(1, Math.floor((width + 10) / 232)), room = innerHeight - cardsEl.parentElement.getBoundingClientRect().top - 66;
-  const none = !S.skeleton && !Object.values(S.cells).some(c => c?.frames?.length || c?.status === "running");
+  const none = !S.loading && !S.skeleton && !Object.values(S.cells).some(c => c?.frames?.length || c?.status === "running");
   cardsEl.classList.toggle("on-light", ground === "light"); cardsEl.classList.toggle("on-dark", ground !== "light");
   const have = S.actions.map(a => ({ a, ...shownCell(a) })), dpr = window.devicePixelRatio || 1, needs = new Map(have.filter(x => x.cell?.frames?.length).map(x => [x.a.id, (handsOf(x.cell, x.d, x.a), reach(x.a, x.cell))]));
   const bodies = [...needs.values()].map(q => q.body), held = [...needs.values()].map(q => q.all), drawnOnes = S.skeleton ? S.actions.filter(drawnAct).length : 0;
@@ -1376,9 +1415,12 @@ function drawCards(all = false) {
   cardsEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
   cardsEl.replaceChildren(...have.map(({ a, d, cell }) => card(a, d, cell, stage, needs.get(a.id))));
   const kept = S.skeleton ? S.actions.filter(drawnAct) : [];
-  noteEl.classList.toggle("hidden", !kept.length && !none);
-  if (none) noteEl.replaceChildren(h("div", { class: "ov-start", "data-screen": "start" }, h("div", { class: "stack-sm grow" }, h("h3", {}, "还没有动画"), h("div", { class: "text-2" }, "用骨骼做：把人物拆成头、身体、胳膊、腿，移动、攻击、死亡、待机马上就有，每一帧都是同一个人，不花钱。定稿要是朝右站着的。")), h("button", { class: "btn primary", "data-act": "start-rig-big", onclick: startRig }, icon("bone", 14), "用骨骼做（不花钱）"), h("button", { class: "btn", "data-act": "start-ai", onclick: () => showAi(true) }, icon("sparkle", 14), "让 AI 一帧帧画")));
-  if (kept.length) noteEl.replaceChildren(h("div", { class: "callout", "data-note": "kept" }, icon("info", 14), h("div", {}, `${kept.map(a => `「${a.name}」`).join("")}不是骨骼做的，不跟着骨骼变。想用骨骼的，就点它下面的「换成骨骼的」，能撤销。`)));
+  if (noteEl.querySelector(".callout.err") && S.loading) return;
+  noteEl.classList.toggle("hidden", !kept.length && !none && !S.aiAt);
+  if (!kept.length && !none && !S.aiAt) noteEl.replaceChildren();
+  if (S.aiAt && !none) noteEl.replaceChildren(h("div", { class: "callout", "data-note": "ai-at" }, icon("sparkle", 14), h("div", {}, `${AI_AT}。`)));
+  else if (none) noteEl.replaceChildren(h("div", { class: "ov-start", "data-screen": "start" }, h("div", { class: "stack-sm grow" }, h("h3", {}, "还没有动画"), h("div", { class: "text-2" }, "用骨骼做：把人物拆成头、身体、胳膊、腿，移动、攻击、死亡、待机马上就有，每一帧都是同一个人，不花钱。定稿要是朝右站着的。")), h("button", { class: "btn primary", "data-act": "start-rig-big", onclick: startRig }, icon("bone", 14), "用骨骼做（不花钱）"), h("button", { class: "btn", "data-act": "start-ai", onclick: () => showAi(true) }, icon("sparkle", 14), "让 AI 一帧帧画")));
+  if (kept.length && (none || !S.aiAt)) noteEl.replaceChildren(h("div", { class: "callout", "data-note": "kept" }, icon("info", 14), h("div", {}, `${kept.map(a => `「${a.name}」`).join("")}不是骨骼做的，不跟着骨骼变。想用骨骼的，就点它下面的「换成骨骼的」，能撤销。`)));
 }
 /** screen pixels for one of his: whole ones when it is big, halves below 4, quarters when not even one fits */
 const zoomStep = k => (k >= 4 ? Math.floor(k) : k >= 1 ? Math.floor(k * 2) / 2 : Math.max(0.25, Math.floor(k * 4) / 4));
@@ -1413,7 +1455,7 @@ function card(a, d, v, { zoom, dpr, boxH, w, h: high, base }, need) {
     previews.push({ canvas: c, cell: v, a, cv, scale: k, line: true, card: true, css, last: -1 });
   }
   c.dataset.cell = key(a.id, d);
-  const empty = () => (sk && S.readying ? [h("span", { class: "spinner" }), "正在更新动画…"] : why?.failed ? [icon("warn", 16), why.why] : sk ? [icon("bone", 18), ["right", "left"].includes(d) ? "骨骼里还没有这个动作" : "骨骼只做朝右和朝左的"] : [icon("image", 18), "还没有画面"]);
+  const empty = () => (S.loading ? [h("span", { class: "spinner" }), "正在读画面…"] : S.aiAt ? [icon("sparkle", 18), AI_AT] : sk && S.readying ? [h("span", { class: "spinner" }), "正在更新动画…"] : why?.failed ? [icon("warn", 16), why.why] : sk ? [icon("bone", 18), ["right", "left"].includes(d) ? "骨骼里还没有这个动作" : "骨骼只做朝右和朝左的"] : [icon("image", 18), "还没有画面"]);
   const fxn = v?.fx?.length || 0, drawn = sk && drawnAct(a) && ["right", "left"].includes(d), main = sk || !has;
   return h("div", { class: `ov-card-act${S.sel === a.id ? " is-sel" : ""}`, "data-action": a.id, onclick: e => { if (!e.target.closest("button")) select(a.id); } },
     h("div", { class: "ov-pic checker", style: { height: `${boxH}px` }, title: has ? (rig ? "双击：编骨骼与特效" : "双击：逐帧改") : "", ondblclick: () => { if (has) rig ? toRigPage(a) : openCell(a, d); } },
@@ -1451,10 +1493,16 @@ async function useRig(a, btn) {
   } catch (err) { toast(`没换成：${err.message}`, "err"); } finally { s.inOp = false; if (S === s) drawAll(); }
 }
 
+/** cells as the server has them: { key: cell }. want(key, what work.json says) */
+async function cellsNow(s, want, work = null) {
+  for (let n = 0; ; n++) {
+    work ||= (await api(`/api/character/${s.id}/work?again`)).work;
+    try { return Object.fromEntries(await Promise.all(Object.entries(work.cells || {}).filter(([k, m]) => want(k, m)).map(async ([k, m]) => [k, await cellFrom(k, m, s)]))); } catch (err) { if (n >= 20) throw err; work = null; await sleep(300); }   // (baked again in this moment)
+  }
+}
 /** the cells of these actions as the server has them, both sides */
 async function takeCells(s, acts) {
-  const { work } = await api(`/api/character/${s.id}/work?again`), got = {};
-  for (const [k, m] of Object.entries(work.cells || {})) if (acts.includes(k.split("|")[0]) && m.url) got[k] = await cellFrom(k, m, s);
+  const got = await cellsNow(s, (k, m) => acts.includes(k.split("|")[0]) && m.url);
   if (S !== s) return;
   for (const a of acts) for (const d of ["right", "left"]) { const k = key(a, d); if (s.cells[k]?.status === "running") continue; if (got[k]) s.cells[k] = got[k]; else if (s.cells[k]?.frames?.length) delete s.cells[k]; }
   drawAll();
@@ -1470,8 +1518,8 @@ function makeReady(s = S) {
     s.ws.state("saving", "正在更新动画…");
     try {
       await savedNow(s);
-      const r = await api(`/api/character/${s.id}/ready`, { method: "POST", body: {} });
-      if (S !== s) return r;
+      const r = await readyNow(s.id, { alive: () => S === s, waits: on => { if (S !== s) return; aiAt(s, on); s.ws.state("saving", on ? AI_AT : "正在更新动画…"); } });
+      if (S !== s || !r) return r;
       s.asset = { ...s.asset, ...r.asset }; s.kept = new Map(r.kept.map(k => [k.action, k])); s.touched = false;
       if (r.baked.length) await takeCells(s, r.baked);
       for (const w of r.warnings || []) if (!s.said.has(w)) { s.said.add(w); toast(w); }

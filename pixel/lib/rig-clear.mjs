@@ -158,7 +158,7 @@ export async function restoreRig(ctx, id, { key = null, replace = false } = {}) 
       const order = (old.animations || []).map(a => a.id), at = a => (order.includes(a.id) ? order.indexOf(a.id) : order.length);
       writeJson(assetFile, { ...asset, animations: list.sort((a, b) => at(a) - at(b)), updatedAt: new Date().toISOString() });
       // all animations of an asset share one canvas: the others may have got another one in the meantime
-      if (list.some(a => ["frameW", "frameH", "cx", "base"].some(k => a[k] !== list[0][k]))) (await import("./mcp-routes.mjs")).intoAsset(ctx, id, []);
+      if (list.some(a => ["frameW", "frameH", "cx", "base"].some(k => a[k] !== list[0][k]))) await (await import("./mcp-routes.mjs")).intoAsset(ctx, id, []);
     }
   } catch (err) { console.error(err); left.push("烘好的动画"); }   // (the skeleton is back: they can be baked again)
   // (baked pictures that found their place taken stay in the trash)

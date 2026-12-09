@@ -22,6 +22,7 @@ import * as M from "../shared/motion.js";
 import * as R from "../shared/rig.js";
 import { kindOf, isKind } from "../shared/bodies.js";
 import { boxUp, patient } from "./boxes.mjs";
+import { ask as worked, now as quick, calmly } from "./heavy.mjs";
 
 const PRESETS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "presets", "motions");
 const KEY = /^(preset|mine):([a-z0-9_]{1,60})$/, KINDS = ["move", "attack", "idle", "death", "other"], ASSET_ID = /^[a-z0-9_-]{4,64}$/i;
@@ -223,15 +224,15 @@ function notesFor(motion, wrong, seen) {
 }
 
 /** an answer → { motion, problems: for the AI, notes: for him }: what can be used of it on this figure */
-export function judge(json, { rig, kind, weapon, sort, text }) {
+export async function judge(json, { rig, kind, weapon, sort, text }) {
   const given = { ...json, format: "motion/1", body: kind.id, kind: KINDS.includes(json.kind) ? json.kind : sort, name: typeof json.name === "string" && json.name.trim() ? json.name : text.slice(0, 12) };
   const { motion, problems } = M.cleanMotion(given, kind);
   if (!motion) return { motion: null, problems: problems.length ? problems : ["动作脚本的内容不对"] };
   try {
-    const anim = M.motionFrames(rig, motion, { weapon: weapon || undefined });
+    const anim = await worked("motion", rig, motion, weapon);
     if (!anim?.frames?.length) return { motion: null, problems: ["算不出画面"] };
     // (script: only what the one who wrote it can change. Everything that goes back to the AI is another request he pays for)
-    const seen = M.checkMotion(rig, anim, { script: true });
+    const seen = await worked("judged", rig, anim, { script: true });
     return { motion, problems: [...problems, ...seen], notes: notesFor(motion, problems, seen) };
   } catch (err) { console.error(err); return { motion: null, problems: [...problems, `在这个人物上算不出来：${String(err.message).slice(0, 120)}`] }; }
 }
@@ -246,14 +247,14 @@ export function motionJob(dataDir, { rig, kind, weapon }, b) {
   const from = b.from ? M.cleanMotion({ ...b.from, body: kind.id }, kind).motion : null, sort = from?.kind || (KINDS.includes(b.kind) ? b.kind : KIND_OF[b.action] || "other");
   if (b.from && !from) throw fail(400, "要改的那个动作读不出来，直接说要什么重新做一个");
   return {
-    text, kind: sort, body: kind.id, facts: figureFacts(rig, { weapon }), examples: examplesFor(dataDir, kind.id, sort, Boolean(weapon), text), from,
+    text, kind: sort, body: kind.id, facts: quick("facts", rig, weapon), examples: examplesFor(dataDir, kind.id, sort, Boolean(weapon), text), from,
     before: (Array.isArray(b.before) ? b.before : []).filter(s => typeof s === "string").map(s => s.slice(0, MAX_TEXT)).slice(-6),
     ...(kind.id === "human" ? {} : { parts: rig.parts.map(p => ({ id: p.id, name: kind.info.get(p.id)?.name || p.id, parent: p.parent || null })) })
   };
 }
 
 async function makeMotion(ctx, id, b, state, signal) {
-  const who = await (await import("./rig-routes.mjs")).figureOf(ctx, id), { rig, kind, weapon } = who, job = motionJob(ctx.DATA_DIR, who, b), { text } = job;
+  const who = await (await import("./rig-routes.mjs")).figureOf(ctx, id), { rig, kind, weapon } = who, job = await calmly(() => motionJob(ctx.DATA_DIR, who, b)), { text } = job;
   const tries = [], t0 = Date.now();
   let best = null, model = "", said = "", rounds = 0, note = "";
   for (let round = 1; round <= 3; round++) {
@@ -266,7 +267,7 @@ async function makeMotion(ctx, id, b, state, signal) {
     }
     rounds = round; model = a.model;
     state.stage = "checking";
-    const got = a.json ? judge(a.json, { rig, kind, weapon, sort: job.kind, text }) : { motion: null, problems: [a.problem || "回答里没有动作脚本"] };
+    const got = a.json ? await judge(a.json, { rig, kind, weapon, sort: job.kind, text }) : { motion: null, problems: [a.problem || "回答里没有动作脚本"] };
     if (got.motion && (!best || got.problems.length < best.problems.length)) best = got;
     if (best && !best.problems.length) break;
     // words instead of a script, twice: it doesn't want to

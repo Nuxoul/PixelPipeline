@@ -75,6 +75,16 @@ export async function checkKind(check, kind, figures, { strict = true } = {}) {
     return r.rig && r.report.match === 1 && Array.isArray(r.report.warnings) && Array.isArray(kind.checkCut(m.c.f, kind.cleanLabels(m.c.f, m.lab, m.c.J), m.c.J)) && TEMPLATE_IDS.every(id => R.bakeAnimation(r.rig, kind.animationFor(r.rig, id, {})).frames.every(f => !strict || lowest(f.all) === null || lowest(f.all) <= 0));
   }, `随便怎么涂都能切、能动${strict ? "、不陷进地里" : ""}（${mess.length} 种）`);
   say(cuts.slice(0, 4).map(c => ({ ...c })), c => { const none = Object.fromEntries(kind.joints.map(j => [j.id, null])); for (const J of [none, {}, null]) { const r = kind.rigFromLabels(c.f, c.lab, J); for (const id of TEMPLATE_IDS) R.bakeAnimation(r.rig, kind.animationFor(r.rig, id, {})); } return true; }, "关节点都没有也不出错");
+  // … as cut_skeleton (MCP) does it: any joint taken out, any part painted to any other one
+  const trial = (c, nul, paint) => {
+    const J = { ...kind.guessJoints(c.f), ...Object.fromEntries(nul.map(id => [id, null])) }, lab = kind.cleanLabels(c.f, paint(Uint8Array.from(kind.guessLabels(c.f, J))), J), r = kind.rigFromLabels(c.f, lab, J);
+    kind.checkCut(c.f, lab, J);
+    return r.report.match === 1 && r.rig.parts.every(p => [p.pivot.x, p.pivot.y, p.z].every(Number.isFinite)) && TEMPLATE_IDS.every(id => kind.animationFor(r.rig, id, {}).frames.length > 0);
+  }, as = l => l, jid = kind.joints.map(j => j.id), tries = small.slice(0, 2).flatMap(c => [
+    ...jid.map(j => ({ name: `${c.name} 没有关节 ${j}`, c, nul: [j], paint: as })), ...jid.slice(1).map((j, k) => ({ name: `${c.name} 没有关节 ${jid[k]}、${j}`, c, nul: [jid[k], j], paint: as })),
+    ...[...new Set(c.lab)].filter(Boolean).flatMap(a => ids.map((p, k) => ({ name: `${c.name} ${ids[a - 1]} 涂成 ${p}`, c, nul: k % 3 ? [] : [jid[(a + k) % jid.length]], paint: l => l.map(v => (v === a ? k + 1 : v)) })))
+  ]);
+  say(tries, t => trial(t.c, t.nul, t.paint), `拿掉哪个关节、哪个部件整个涂给别的，都切得成（${tries.length} 种）`);
   const empty = { w: 9, h: 9, rgba: new Uint8ClampedArray(9 * 9 * 4) }, dot = { ...empty, rgba: empty.rgba.slice() };
   dot.rgba.set([200, 40, 40, 255], 40 * 4);
   check(kind.rigFromLabels(empty, kind.guessLabels(empty, kind.guessJoints(empty)), kind.guessJoints(empty)).rig === null, `${kind.name}：空的图切不出骨骼，也不出错`);

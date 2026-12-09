@@ -15,7 +15,8 @@ import { createHash } from "node:crypto";
 import * as C from "../shared/character.js";
 import * as D from "../shared/char-draw.js";
 import { cleanHand, handToFrame } from "../shared/hands.js";
-import { encodePng, decodePng } from "./png.mjs";
+import { decodePng } from "./png.mjs";
+import { now, each, calmly, commit } from "./heavy.mjs";
 import { SETTINGS } from "./pictures.mjs";
 import { HANDS_V, actionsFor, bakeMine, revOf } from "./rig-routes.mjs";
 import { busyWith, during, QUIET, quiet } from "./busy.mjs";
@@ -33,37 +34,25 @@ const hasRig = dir => fs.existsSync(path.join(dir, "char", "rig", "rig.json"));
 
 const near = (p, q) => Math.abs((p || 0) - (q || 0)) < 0.011;
 const sameHands = (p, q) => Boolean(p) === Boolean(q) && (!p || (p.length === q.length && p.every((a, i) => { const b = q[i]; return ["x", "y", "angle"].every(k => near(a[k], b[k])) && ["flip", "behind", "hidden"].every(k => Boolean(a[k]) === Boolean(b[k])); })));
-/** (a page's PNG and ours are written differently; what is under a see-through pixel doesn't matter) */
-function samePicture(file, st, png) {
-  let buf;
-  try { buf = fs.readFileSync(file); } catch { return false; }
-  if (buf.equals(png)) return true;
-  try {
-    const im = decodePng(buf);
-    if (im.w !== st.w || im.h !== st.h) return false;
-    for (let i = 0; i < im.rgba.length; i += 4) { if (im.rgba[i + 3] !== st.rgba[i + 3]) return false; if (st.rgba[i + 3] && (im.rgba[i] !== st.rgba[i] || im.rgba[i + 1] !== st.rgba[i + 1] || im.rgba[i + 2] !== st.rgba[i + 2])) return false; }
-    return true;
-  } catch { return false; }
-}
-
 /** what 「保存到素材」 was: every cell of the list of actions, in his directions, as an animation. Animations that have no cell (from before, from elsewhere) stay. only: those the asset has already, nothing new. → was anything different */
-export function syncAsset(ctx, id, { only = false } = {}) {
+export const syncAsset = (ctx, id, o) => calmly(() => syncNow(ctx, id, o));
+function syncNow(ctx, id, { only = false } = {}) {
   const { store } = ctx, dir = store.assetDir(id), asset = store.readAsset(id), work = readJson(path.join(dir, "char", "work.json"), {}), cells = work.cells || {}, had = asset.animations || [];
   if (!Object.values(cells).some(c => c?.file)) return false;
   const kind = ctx.loadPresets().kinds.find(k => k.id === asset.kind), defs = D.migrateActions((work.actions?.length ? work.actions : kind?.actions?.length ? kind.actions : C.DEFAULT_ACTIONS).map(a => ({ ...a })));
   const settings = D.migrateSettings(work.settings || (kind?.directions ? { v: SETTINGS.v, directions: kind.directions } : {}), SETTINGS), set = C.DIRECTION_SETS[settings.directions] || C.DIRECTION_SETS[4];
-  const strip = x => { const im = decodePng(fs.readFileSync(path.join(dir, x.file))); return im; }, cut = (f, x) => { const im = strip({ file: f }); return C.framesFromStrip(im.rgba, im.w, im.h, x.frameW, x.count, x.cx, x.base); };
+  const raw = f => fs.readFileSync(path.join(dir, f)), old = f => { try { return raw(f); } catch { return null; } }, at = x => ({ frameW: x.frameW, count: x.count, cx: x.cx, base: x.base });
   const usable = c => Boolean(c?.file && c.frameW > 0 && c.count > 0 && filesOf(c).every(f => fs.existsSync(path.join(dir, f))));
   // (the other side of one that faces right belongs to it, also when he only has one direction)
   const wants = (d, c, act) => set.includes(d) || (set.includes(C.MIRROR_OF[d]) && (c.mode === "rig" || had.some(a => a.id === `${act}_${d}`)));
-  const load = (x, more) => ({ ...more, all: cut(x.file, x), layers: x.layers ? Object.fromEntries(LAYERS.map(l => [l, cut(x.layers[l], x)])) : null });
-  const stand = d => { const s = work.directions?.[d]; try { const im = strip(s); return C.frameFromRegion(im.rgba, im.w, im.h).by + 1; } catch { return 0; } };
+  const load = (x, more) => ({ ...more, x: at(x), all: raw(x.file), layers: x.layers ? Object.fromEntries(LAYERS.map(l => [l, raw(x.layers[l])])) : null });
+  const stand = d => { const s = work.directions?.[d]; try { const im = decodePng(raw(s.file)); return C.frameFromRegion(im.rgba, im.w, im.h).by + 1; } catch { return 0; } };
   const items = [], order = [...new Set([...set, ...Object.keys(C.DIRECTIONS)])];
   for (const a of defs) for (const d of order) {
     const c = cells[`${a.id}|${d}`];
     if (!usable(c) || (only ? !had.some(x => x.id === `${a.id}_${d}`) : !wants(d, c, a.id))) continue;
     const it = load(c, { c, a, d, id: `${a.id}_${d}` });
-    it.hands = c.noHands ? null : Array.isArray(c.hands) && c.hands.length === c.count && c.handsV === HANDS_V ? c.hands.map(cleanHand) : D.guessHands(it.all, d, a, stand(d) || it.all[0].by + 1);
+    it.hands = c.noHands ? null : Array.isArray(c.hands) && c.hands.length === c.count && c.handsV === HANDS_V ? c.hands.map(cleanHand) : now("handsIn", it.all, it.x, d, a, stand(d));
     items.push(it);
   }
   // an animation that nothing here stands for stays; one whose cell is there but isn't wanted (fewer directions, not in the list) goes, its cell keeps the picture
@@ -72,23 +61,24 @@ export function syncAsset(ctx, id, { only = false } = {}) {
   for (const a of had) if (!items.some(i => i.id === a.id) && !half(a) && !usable(cells[`${a.actionId}|${a.direction}`]) && filesOf(a).every(f => fs.existsSync(path.join(dir, f)))) items.push(load(a, { old: a, id: a.id, a: { id: a.actionId } }));
   if (!items.length) return false;
   if (only) items.sort((p, q) => had.findIndex(a => a.id === p.id) - had.findIndex(a => a.id === q.id));
-  const was = had[0], one = had.every(a => ["frameW", "frameH", "cx", "base"].every(k => a[k] === was[k])), need = C.canvasFor(items.flatMap(i => i.all), 1);
+  const was = had[0], one = had.every(a => ["frameW", "frameH", "cx", "base"].every(k => a[k] === was[k])), need = C.canvasFor(each(items, i => now("boxes", i.all, i.x)).flat(), 1);
   // (the old canvas when everything fits on it: then nothing else changes)
   const fits = was && one && need.cx <= was.cx && need.w - need.cx <= was.frameW - was.cx && need.base <= was.base && need.h - need.base <= was.frameH - was.base, cv = fits ? { w: was.frameW, h: was.frameH, cx: was.cx, base: was.base } : need;
-  const write = [], anims = items.map(({ c, a, d, id: key, old, all, layers, hands }) => {
-    if (old && fits) return old;
-    const name = old ? old.file.replace(/\.png$/i, "") : `anim_${a.id}_${d}`, files = { file: `${name}.png`, ...(layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, `${name}_${l}.png`])) } : {}) }, at = { frameW: cv.w, frameH: cv.h, count: all.length, cx: cv.cx, base: cv.base };
-    const next = old
-      ? { ...old, ...files, ...at, ...(old.hands ? { hands: old.hands.map(h => ({ ...h, x: Math.round(100 * (h.x + cv.cx - (old.cx || 0))) / 100, y: Math.round(100 * (h.y + cv.base - (old.base || 0))) / 100 })) } : {}) }
+  const write = [], anims = each(items, ({ c, a, d, id: key, old: kept, all, layers, hands, x }) => {
+    if (kept && fits) return kept;
+    const name = kept ? kept.file.replace(/\.png$/i, "") : `anim_${a.id}_${d}`, files = { file: `${name}.png`, ...(layers ? { layers: Object.fromEntries(LAYERS.map(l => [l, `${name}_${l}.png`])) } : {}) }, at = { frameW: cv.w, frameH: cv.h, count: x.count, cx: cv.cx, base: cv.base };
+    const next = kept
+      ? { ...kept, ...files, ...at, ...(kept.hands ? { hands: kept.hands.map(h => ({ ...h, x: Math.round(100 * (h.x + cv.cx - (kept.cx || 0))) / 100, y: Math.round(100 * (h.y + cv.base - (kept.base || 0))) / 100 })) } : {}) }
       : { id: key, name: key, action: String(a.name || a.id).slice(0, 40), actionId: a.id, direction: d, directionName: C.DIRECTIONS[d].name, fps: (c.mode === "rig" ? c.fps : null) ?? a.fps ?? 8, loop: c.mode === "rig" ? c.loop !== false : Boolean(a.loop), ...files, ...at, ...(hands ? { hands: hands.map(h => ({ ...handToFrame(h, cv), ...(C.actionWeapon(a) === "hide" ? { hidden: true } : {}) })) } : {}), ...(c.mode === "rig" && c.fx?.length ? { fx: c.fx } : {}) };
-    for (const [f, frames] of [[files.file, all], ...(layers ? LAYERS.map(l => [files.layers[l], layers[l]]) : [])]) { const st = C.stripFromFrames(frames, cv), png = encodePng(st.w, st.h, st.rgba); if (!samePicture(path.join(dir, f), st, png)) write.push([f, png]); }
+    for (const r of each([[files.file, all], ...(layers ? LAYERS.map(l => [files.layers[l], layers[l]]) : [])], ([f, buf]) => ({ f, ...now("onto", buf, x, cv, old(f)) }))) if (!r.same) write.push([r.f, r.png]);
     const prev = had.find(x => x.id === key), { hands: h1, ...p } = prev || {}, { hands: h2, ...q } = next;
     return prev && sameHands(h1, h2) && same(Object.entries(p).sort(), Object.entries(q).sort()) ? prev : next;
   });
   if (!write.length && same(anims, had)) return false;
+  commit();
   for (const [f, png] of write) patient(() => fs.writeFileSync(path.join(dir, f), png));
-  const now = store.readAsset(id);
-  writeJson(path.join(dir, "asset.json"), { ...now, animations: anims, pivot: "bottom", kind: now.kind || "character", updatedAt: new Date().toISOString() });
+  const last = store.readAsset(id);
+  writeJson(path.join(dir, "asset.json"), { ...last, animations: anims, pivot: "bottom", kind: last.kind || "character", updatedAt: new Date().toISOString() });
   const keep = new Set(anims.flatMap(filesOf));
   for (const f of new Set(had.flatMap(filesOf))) if (/^anim_[\w-]+\.png$/i.test(f) && !keep.has(f)) try { patient(() => fs.rmSync(path.join(dir, f), { force: true })); } catch { /* used by nothing any more */ }
   return true;
@@ -97,10 +87,10 @@ export function syncAsset(ctx, id, { only = false } = {}) {
 // ─── one after the other ───────────────────────────────────────────────────────
 
 const lines = new Map();
-/** f() when everything of this kind before it is over, and no AI is at it */
-function inLine(id, f) {
+/** f() when everything of this kind before it is over, and no AI is at it. most: how long it waits for an AI (ms), then 409 { busy } */
+function inLine(id, f, most = 20000) {
   const run = async () => {
-    for (let t = 0; busyWith(id); t += 100) { if (t > 20000) throw fail(409, `${busyWith(id)}，等它好了再试`, { busy: true }); await new Promise(r => setTimeout(r, 100)); }
+    for (let t = 0; busyWith(id); t += 100) { if (t > most) throw fail(409, `${busyWith(id)}，等它好了再试`, { busy: true }); await new Promise(r => setTimeout(r, 100)); }
     return during(id, QUIET, f);
   }, p = (lines.get(id) || Promise.resolve()).then(run, run), end = p.catch(() => null).then(() => { if (lines.get(id) === end) lines.delete(id); });
   lines.set(id, end);
@@ -126,7 +116,8 @@ const settled = new Map();   // id → { word, kept, warnings }
 const must = (ctx, id) => { const a = ctx.store.readAsset(id); if (!a) throw fail(404, "找不到这个素材"); return a; };
 
 /** only: no more than the asset has already, but that as it is now (合批) */
-export const makeReady = (ctx, id, { actions = null, only = false } = {}) => inLine(id, async () => {
+/** (the pages ask again by themselves when an AI is at it: they say so instead of only waiting) */
+export const makeReady = (ctx, id, { actions = null, only = false, most } = {}) => inLine(id, async () => {
   const was = must(ctx, id);
   if (only) actions = [...new Set((was.animations || []).map(a => a.actionId))];
   const word = !actions && await wordOf(ctx, id), had = word && settled.get(id);
@@ -140,12 +131,12 @@ export const makeReady = (ctx, id, { actions = null, only = false } = {}) => inL
     if (last.cells.length) { const r = await bakeMine(ctx, id, [...new Set(last.cells.map(k => k.split("|")[0]))]); last.warnings = r.warnings || []; for (const k of r.cells) baked.add(k.split("|")[0]); }
     if (revOf(dir) === rev) break;   // (else he saved meanwhile)
   }
-  const wrote = syncAsset(ctx, id, { only }), names = new Map(actionsFor(ctx, id).map(a => [a.id, a.name]));
+  const wrote = await syncAsset(ctx, id, { only }), names = new Map(actionsFor(ctx, id).map(a => [a.id, a.name]));
   const kept = last.kept.map(k => ({ ...k, name: names.get(k.action) || k.action }));
   // (only what was looked at and found to be so: something written = the next one looks once more)
   if (!actions && !wrote && !baked.size) settled.set(id, { word, kept, warnings: last.warnings || [] }); else settled.delete(id);
   return { baked: [...baked], kept, warnings: last.warnings || [], wrote: wrote || baked.size > 0, asset: ctx.store.readAsset(id) };
-});
+}, most);
 
 // ─── the skeleton's instead of a drawn one ─────────────────────────────────────
 
@@ -162,7 +153,7 @@ export const useRig = (ctx, id, act) => inLine(id, async () => {
     }
   });
   if (!r.cells.length) throw fail(422, r.kept[0]?.why || `骨骼里「${x.name}」还没有姿势，先去骨骼页给它选一个动作`);
-  syncAsset(ctx, id);
+  await syncAsset(ctx, id);
   return { key, baked: [act], warnings: r.warnings || [], asset: ctx.store.readAsset(id) };
 });
 
@@ -178,7 +169,7 @@ export const restoreCells = (ctx, box) => inLine(box.info.id, async () => {
   for (const k of empty) delete work.cells[k];
   writeJson(file, { ...work, cells: { ...work.cells, ...cells }, updatedAt: new Date().toISOString() });
   for (const f of now) if (!files.includes(f)) try { patient(() => fs.rmSync(path.join(dir, f), { force: true })); } catch { /* used by nothing any more */ }
-  syncAsset(ctx, id);
+  await syncAsset(ctx, id);
   return { type: "cell", id, name, act, text: `「${of}」原来的「${name}」回来了` };
 });
 export { quiet };

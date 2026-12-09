@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { textOf, aboutOf } from "./kept-files.mjs";
 
 const ID_RE = /^[a-z0-9_-]{4,64}$/i;
 
@@ -92,7 +93,11 @@ export function createStore(dataDir) {
 
   // ─── library ───
   const assetDir = id => (ID_RE.test(id || "") ? path.join(p.library, id) : null);
-  const readAsset = id => { const d = assetDir(id); return d ? readJson(path.join(d, "asset.json"), null) : null; };
+  const readAsset = id => { const d = assetDir(id), t = d && textOf(path.join(d, "asset.json")); try { return t ? JSON.parse(t) : null; } catch { return null; } };
+
+  /** who is there, the latest first: only what is needed to find one ({ id, name, kind, updatedAt, grip }: not to be changed). Reading all of everything takes long in a big library */
+  const short = t => { try { const { id, name, kind, updatedAt, grip } = JSON.parse(t); return id ? { id, name, kind, updatedAt, grip: Boolean(grip) } : null; } catch { return null; } };
+  const names = () => fs.readdirSync(p.library).map(id => (ID_RE.test(id) ? aboutOf(path.join(p.library, id, "asset.json"), "short", short) : null)).filter(Boolean).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 
   function listAssets(q = "") {
     const words = String(q).toLowerCase().split(/\s+/).filter(Boolean);
@@ -189,6 +194,6 @@ export function createStore(dataDir) {
     readLocalPresets, saveLocalPresets,
     readLocalStyles, saveLocalStyles, saveStyleRef,
     saveRaw, rawPath,
-    newAssetId: () => newId("a"), assetDir, readAsset, listAssets, createAsset, addVersion, updateAsset, deleteAsset
+    newAssetId: () => newId("a"), assetDir, readAsset, names, listAssets, createAsset, addVersion, updateAsset, deleteAsset
   };
 }

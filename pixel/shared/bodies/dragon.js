@@ -330,7 +330,7 @@ function labelled(M, of, at, own, J) {
     // (nothing hides the knee of a near leg: it lies inside the leg)
     if (l.c && l.side === "front" && !here(l.mid)) { const s = spanOf(P, l.px.filter(i => Math.abs(((i / w) | 0) + 0.5 - l.c.y) <= 1.5)); if (s && Number.isFinite(s.x0)) l.c.x = clamp(l.c.x, s.x0 + 0.3 * (s.x1 - s.x0 + 1), s.x0 + 0.7 * (s.x1 - s.x0 + 1)); }
     if (l.c) put(l.mid, l.c.x, l.c.y);
-    if (l.side === "front") rounded(M, out, l, J[l.top], D, seam);
+    if (l.side === "front") rounded(M, out, l, J[l.top] || l.a, D, seam);   // (taken out by hand: the leg is still there)
   }
   // What can't be seen of a far leg is behind the near one: its joints are there too, as far aside as it looks out from behind it
   for (const l of legs) if (l.side === "back") {

@@ -1,5 +1,5 @@
 /** 素材：全部 / 人物 / 武器 / 道具（#/library?kind=character | weapon | prop）+ 回收站（#/library/bin）+ 单个素材（#/library/<id>）。列表是 asset-list.js；单个素材（版本、手改、重新整理、动画预览、导出） */
-import { h, api, toast, navigate, session, getPresets } from "./util.js";
+import { h, api, toast, navigate, session, getPresets, aiSaid } from "./util.js";
 import { loadRgba, drawScaled, fitScale, rgbaToDataUrl } from "./imageio.js";
 import { icon } from "./icons.js";
 import { follow } from "./changes.js";
@@ -33,7 +33,7 @@ export async function render(el, { arg, query = {} }) {
   if (arg && arg !== "bin") {
     unfollow = follow(c => {
       if (!["asset", "undo", "bake", "clear", "restore"].includes(c.what) || !c.text) return;
-      if (c.by === "mcp") toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
+      if (c.by === "mcp") { if (c.what === "undo") toast(c.text, "ok"); else aiSaid(c.text); }
       if (!typed && !document.querySelector(".modal-mask") && !el.querySelector(".cleanup") && c.id === arg) navigate(location.hash);
     });
     return detail(el, arg, presets);
@@ -43,24 +43,12 @@ export async function render(el, { arg, query = {} }) {
   let L = null;
   const CLR = createClear({ reopen: () => { L?.load(); return true; } }), bones = l => l.filter(a => a.skeleton), clear = async l => { if ((await CLR.clear(bones(l).map(a => ({ id: a.id, name: a.name }))))?.length) await L.load(); };
   const go = (href, act, cls, ico, text, title) => h("a", { href, class: `btn sm ${cls}`, "data-act": act, title, draggable: "false" }, icon(ico, 12), text);
-  /** how far each character is: what the list knows at once, then what its skeleton says (one after another: every answer reads pictures) */
-  const known = session.rigStates ||= new Map(), stamp = a => `${a.updatedAt}|${a.skeleton}`, moves = a => (a.moves ? ` · ${a.moves} 个动作` : "");
-  const state = a => { const k = known.get(a.id); return k?.at === stamp(a) && k.say ? [k.say[0], k.say[1] + moves(a)] : a.skeleton ? ["ok", `有骨骼${moves(a)}`] : ["", a.moves ? `${a.moves} 个动作` : "还没有骨骼"]; };
-  let round = 0; closing.push(() => { round++; });
-  async function look(shown) {
-    const me = ++round;
-    for (const a of shown) {
-      if (!isFigure(presets, a) || known.get(a.id)?.at === stamp(a)) continue;
-      const r = await api(`/api/rig/${a.id}`).catch(() => null), match = r?.rig && !r.slice ? r.rig.sheet?.report?.match : null;   // (under 0.5: cut from a picture that isn't like him; the same limit in rig.js)
-      if (me !== round) return;
-      known.set(a.id, { at: stamp(a), say: !r ? ["err", "骨骼读不出来"] : r.rig ? (Number.isFinite(match) && match < 0.5 ? ["warn", "部件不像，要重切"] : ["ok", "有骨骼"]) : r.stand ? ["", "可以做骨骼"] : ["", "还没有朝右的图"] });
-      const b = el.querySelector(`.thing[data-id="${CSS.escape(a.id)}"] .thumb-badge`), [c, text] = state(a); if (b) { b.className = `thumb-badge ${c}`; b.textContent = text; }
-    }
-  }
+  /** how far each character is */
+  const moves = a => (a.moves ? ` · ${a.moves} 个动作` : ""), STATE = { rig: ["ok", "有骨骼"], bad: ["warn", "部件不像，要重切"], stand: ["", "可以做骨骼"], "no-stand": ["", "还没有朝右的图"] }, state = a => { const [c, t] = STATE[a.bones] || STATE["no-stand"]; return [c, t + moves(a)]; };
   L = await assetList(el, {
-    at: `library-${kind}`, title: "素材", tabs: t.el, presets, only: a => is(a, presets), loaded: all => { t.count(all); t.askBin(); }, filters: ["tag", ...(kind === "weapon" ? [] : ["rig", "anim"]), ...(kind === "character" || kind === "weapon" ? [] : ["kind"])].filter(f => kind !== "prop" || !["rig", "anim"].includes(f)),
+    at: `library-${kind}`, title: "素材", tabs: t.el, presets, only: a => is(a, presets), loaded: (all, some) => { t.count(all); if (!some) t.askBin(); }, filters: ["tag", ...(kind === "weapon" ? [] : ["rig", "anim"]), ...(kind === "character" || kind === "weapon" ? [] : ["kind"])].filter(f => kind !== "prop" || !["rig", "anim"].includes(f)),
     open: a => openAsset(presets, a), add: kind || "prop", added: kind === "character" ? a => navigate(`#/character/${a.id}`) : null, addLabel: kind === "character" ? "导入人物图" : "导入图片",
-    badge: a => (isFigure(presets, a) ? state(a) : isWeapon(a) && a.grip ? ["", "有握点"] : null), shown: look,
+    badge: a => (isFigure(presets, a) ? state(a) : isWeapon(a) && a.grip ? ["", "有握点"] : null),
     tags: a => { const v = currentVersion(a); return [h("span", { class: "tag mono" }, `${v.w}×${v.h}`), isFigure(presets, a) || kind === "weapon" || (a.tags || []).includes(kindName(presets, a.kind)) ? null : h("span", { class: "tag" }, kindName(presets, a.kind))]; },
     buttons: a => (isFigure(presets, a)
       ? [go(`#/character/${a.id}`, "open", "", "character", "打开", "总览与动作（点图也行）"), go(`#/rig/${a.id}`, "open-rig", "primary", "bone", a.skeleton ? "骨骼特效" : "做骨骼", a.skeleton ? "直接去改动作、骨骼、特效" : "还没有骨骼，点这里切部件")]

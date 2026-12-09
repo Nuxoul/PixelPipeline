@@ -169,6 +169,7 @@ canvas.px, img.px { image-rendering: pixelated; image-rendering: crisp-edges; }
 .modal-title { font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modal-body { padding: 12px 14px; overflow: auto; flex: 1; min-height: 0; }
 .modal-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--border); }
+#slow-note { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: var(--z-toast); display: flex; align-items: center; gap: 8px; max-width: 80vw; padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--panel2); color: var(--text); box-shadow: var(--shadow-md); }
 #toasts { position: fixed; right: 14px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 7px; z-index: var(--z-toast); pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 8px; background: var(--panel2); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: var(--radius); max-width: 440px; color: var(--text); box-shadow: var(--shadow-md); animation: toastIn 140ms var(--ease); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

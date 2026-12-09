@@ -28,17 +28,66 @@ export function h(tag, attrs = {}, ...kids) {
 /** this page's name, in everything it saves (changes.js) */
 export const CLIENT = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
 
-/** fetch JSON API; throws Error(message) when ok:false */
-export async function api(path, { method = "GET", body, signal } = {}) {
-  const r = await fetch(path, {
-    method, signal,
-    headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...(method !== "GET" ? { "X-PP-Client": CLIENT } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined
-  });
-  let data;
-  try { data = await r.json(); } catch { throw new Error(`HTTP ${r.status}`); }
-  if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
+// ─── asking the server ─────────────────────────────────────────────────────────
+
+let page = new AbortController();
+/** another page is opened (app.js): what the last one was still reading isn't needed any more. What it saves goes on */
+export function leavePage() {
+  for (const e of document.querySelectorAll('.toast[data-note="ai"]')) e.remove();   // (撤回 of the page he leaves)
+  page.abort(); page = new AbortController(); drawSlow();
+}
+/** ends when this page is left (pictures, imageio.js) */
+export const pageSignal = () => page.signal;
+
+// a wait of more than ten seconds says what it waits for
+const slow = new Map(), WHAT = [[/^\/api\/character\/[^/]+\/ready/, "把骨骼的改动做成动画"], [/^\/api\/character/, "读这个人物的动画"], [/^\/api\/rig/, "读这个人物的骨骼"], [/^\/api\/things\/list/, "读素材列表"], [/^\/api\/(assets|things)/, "处理素材"], [/^\/api\/(exports|atlas)/, "导出"], [/^\/api\/(generate|motions)/, null]];
+function drawSlow() {
+  let el = document.getElementById("slow-note");
+  const l = [...slow.values()];
+  if (!l.length) { el?.remove(); return; }
+  if (!el) document.body.append(el = h("div", { id: "slow-note", role: "status" }));
+  el.replaceChildren(h("span", { class: "spinner" }), h("span", {}, `还在等工作台${[...new Set(l)].join("、")}${slowAis ? `。它正在做 AI 的 ${slowAis} 件事` : ""}，好了会自动继续`));
+}
+let slowAis = 0, slowN = 0;
+function watched(path, promise) {
+  const what = WHAT.find(([r]) => r.test(path)), n = ++slowN;
+  if (what && !what[1]) return promise;   // (says itself how far it is)
+  const t = setTimeout(async () => { slow.set(n, what ? what[1] : "回答"); drawSlow(); try { slowAis = (await (await fetch("/api/doing")).json()).ais || 0; drawSlow(); } catch { /* only not said */ } }, 10000);
+  const end = () => { clearTimeout(t); if (slow.delete(n)) drawSlow(); };
+  promise.then(end, end);
+  return promise;
+}
+
+/** fetch JSON API; throws Error(message) when ok:false, with the answer in err.data. What is only read ends when the page is left (then nothing comes any more): keep = not this one */
+export async function api(path, { method = "GET", body, signal, keep = false } = {}) {
+  const here = method === "GET" && !signal && !keep ? page.signal : null;
+  let r, data;
+  try {
+    r = await watched(path, fetch(path, {
+      method, signal: signal || here,
+      headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...(method !== "GET" ? { "X-PP-Client": CLIENT } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    }));
+    try { data = await r.json(); } catch (err) { if (here?.aborted) throw err; throw new Error(`HTTP ${r.status}`); }
+  } catch (err) { if (here?.aborted) return new Promise(() => {}); throw err; }
+  if (!r.ok || data.ok === false) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status, data });
   return data;
+}
+
+/**
+ * What the skeleton changed becomes pictures, and they go into the asset (lib/ready.mjs) → its answer. An AI is just working on this character: that isn't an error, it goes on by itself
+ * when the AI is finished. alive(): false = nobody needs it any more (→ null); waits(on): an AI is at it, is finished
+ */
+export async function readyNow(id, { alive = () => true, waits = () => {} } = {}) {
+  let told = false;
+  for (;;) {
+    if (!alive()) return null;
+    try { const r = await api(`/api/character/${id}/ready`, { method: "POST", body: {} }); if (told) waits(false); return r; } catch (err) {
+      if (!err.data?.busy) { if (told) waits(false); throw err; }
+      if (!told) { told = true; waits(true); }
+      await sleep(700);
+    }
+  }
 }
 
 /** button: { label, run, act? }: something to do about it (撤销). It stays longer then. → the element */
@@ -50,6 +99,17 @@ export function toast(msg, kind = "", button = null) {
   box.append(t);
   setTimeout(() => t.remove(), button ? 15000 : kind === "err" ? 7000 : 3500);
   return t;
+}
+
+let aiNote = null;
+/** an AI works and works: one message that counts, not one for every change */
+export function aiSaid(text) {
+  if (!aiNote?.el.isConnected) { aiNote = { n: 0, el: h("div", { class: "toast ok", "data-note": "ai-count" }) }; document.getElementById("toasts").append(aiNote.el); }
+  const a = aiNote;
+  a.n++;
+  a.el.replaceChildren(icon("sparkle", 15), h("span", {}, a.n > 1 ? h("b", {}, `AI 改了 ${a.n} 处，`) : null, a.n > 1 ? `刚${text}` : `AI 刚${text}`));
+  clearTimeout(a.t);
+  a.t = setTimeout(() => a.el.remove(), a.n > 1 ? 6000 : 3500);
 }
 
 export function navigate(hash) {

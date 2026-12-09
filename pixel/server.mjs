@@ -13,11 +13,13 @@ import { createLife } from "./lib/restart.mjs";
 import { letIn } from "./lib/own-page.mjs";
 import { handlePageSettings } from "./lib/page-settings.mjs";
 import { listModels, generateImages, AI_FORMATS } from "./lib/ai.mjs";
-import { encodePng, decodePng, dataUrlToBuffer, sniffImage } from "./lib/png.mjs";
-import { buildSpriteExport, safeFileName, SPRITE_TARGETS } from "./shared/sprite-export.js";
+import { decodePng, dataUrlToBuffer, sniffImage } from "./lib/png.mjs";
+import { safeFileName, SPRITE_TARGETS } from "./shared/sprite-export.js";
 import { handleCharacterApi } from "./lib/character-routes.mjs";
-import { buildAtlasExport, ATLAS_TARGETS } from "./shared/atlas.js";
-import { defaultGrip, weaponAim, normAngle } from "./shared/hands.js";
+import { ATLAS_TARGETS } from "./shared/atlas.js";
+import { framesOf, animationFx, assetGrip, assetAim } from "./lib/export-frames.mjs";
+import { as, turn, ask, commit, startWorkers, heavyState } from "./lib/heavy.mjs";
+import { settled, stampOf, STAMP } from "./lib/stamp.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(process.env.PP_DATA_DIR || path.join(DIR, "data"));
@@ -61,8 +63,15 @@ export function readJsonBody(req, max = MAX_BODY) {
   });
 }
 
-function serveFile(res, full) {
-  if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end("Not found"); return; }
+/** v: the state of the file the address is about (lib/stamp.mjs): as long as it is that one the browser may keep it, forever */
+function serveFile(res, full, v = null) {
+  let s;
+  try { s = fs.statSync(full); } catch { s = null; }
+  if (!s || s.isDirectory()) { res.writeHead(404); res.end("Not found"); return; }
+  // another state of the file than the one the page wants: its sizes wouldn't fit. The page reads the list again
+  if (v && STAMP.test(v) && stampOf(full) !== v) { res.writeHead(409, { "Cache-Control": "no-store" }); res.end("changed"); return; }
+  // (read in one go: nothing can be written in between)
+  if (v && s.size < 4e6 && settled(full, v)) { let buf; try { buf = fs.readFileSync(full); } catch { res.writeHead(404); res.end("Not found"); return; } res.writeHead(200, { "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream", "Content-Length": buf.length, "Cache-Control": "private, max-age=31536000, immutable" }); res.end(buf); return; }
   res.writeHead(200, { "Content-Type": MIME[path.extname(full).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-store" });
   fs.createReadStream(full).pipe(res);
 }
@@ -149,96 +158,30 @@ function loadPresets() {
 
 // ─── export ────────────────────────────────────────────────────────────────────
 
-/** a strip { rgba, w } → count frames of fw×fh */
-function cutStrip(strip, fw, fh, count) {
-  const frames = [];
-  for (let i = 0; i < count; i++) {
-    const rgba = new Uint8ClampedArray(fw * fh * 4);
-    for (let y = 0; y < fh; y++) {
-      const so = (y * strip.w + i * fw) * 4;
-      rgba.set(strip.rgba.subarray(so, so + fw * 4), y * fw * 4);
-    }
-    frames.push({ rgba, w: fw, h: fh });
-  }
-  return frames;
+/** a file of an asset: its bytes, null = not there (or not in its folder) */
+const fileOf = asset => { const dir = store.assetDir(asset.id); return f => { const full = path.resolve(dir, String(f || "")); try { return f && isInside(dir, full) ? fs.readFileSync(full) : null; } catch { return null; } }; };
+export const assetAnimations = asset => framesOf(asset, fileOf(asset));
+export { assetGrip, assetAim };
+/** the same for a worker: every file it may need */
+function packed(asset) {
+  const read = fileOf(asset), v = asset.versions.find(x => x.v === asset.current) || asset.versions.at(-1), { id, name, pivot, kind, grip, aim, current, versions, animations } = asset;
+  const files = animations?.length ? animations.flatMap(a => [a.file, a.layers?.back, a.layers?.front]).filter(f => typeof f === "string" && f) : [v.file];
+  return { asset: { id, name, pivot, kind, grip, aim, current, versions, animations }, files: new Map(files.map(f => [f, read(f)])) };
 }
-
-/**
- * Skeleton (rig) layers of a saved animation: { layers: { back, front } } (frames), or { layersError } in plain Chinese
- * when a picture is missing, broken or another size than the animation's own strip (it then exports without layers).
- */
-function animationLayers(dir, a, strip) {
-  if (!a.layers || typeof a.layers !== "object") return {};
-  const layers = {};
-  for (const [L, word] of [["back", "身后层"], ["front", "前手层"]]) {
-    const file = String(a.layers[L] || ""), full = path.resolve(dir, file);
-    if (!file || !isInside(dir, full) || !fs.existsSync(full)) return { layersError: `${word}的图找不到了` };
-    let img;
-    try { img = decodePng(fs.readFileSync(full)); } catch { return { layersError: `${word}的图打不开` }; }
-    if (img.w !== strip.w || img.h !== strip.h) return { layersError: `${word}的图是 ${img.w}×${img.h}，动画是 ${strip.w}×${strip.h}，对不上` };
-    layers[L] = cutStrip(img, a.frameW, a.frameH, a.count);
-  }
-  return { layers };
-}
-
-/** the effects of a saved animation, their points from the frame's top-left corner */
-const animationFx = a => (Array.isArray(a.fx) && a.fx.length ? { fx: a.fx.map(e => ({ ...e, points: e.points.map(({ dx, dy, ...p }) => ({ x: a.cx + 0.5 + dx, y: a.base + 1 + dy, ...p })) })) } : {});
 
 /** what the effects of these assets look like: as they are in the VFX workbench now, else the copies kept with the asset → { effects?, notes: [中文] } */
 async function effectsOf(list) {
   const effects = new Map(), notes = [];
-  for (const { asset, animations } of list) {
-    const fired = animations.flatMap(a => a.fx || []);
+  for (const asset of list) {
+    const fired = (asset.animations || []).flatMap(a => animationFx(a).fx || []);
     if (!fired.length) continue;
-    const { clipsFor, clipPixels } = await import("./lib/fx-routes.mjs");
+    const { clipsFor } = await import("./lib/fx-routes.mjs");
     const r = await clipsFor(ctx, store.assetDir(asset.id), fired.map(f => f.effect), fired.filter(f => f.sound).map(f => f.effect));
-    for (const [key, clip] of r.clips) if (!effects.has(key) || r.sounds.has(key)) effects.set(key, { clip, ...clipPixels(clip), wav: r.sounds.get(key) || null });
+    for (const [key, clip] of r.clips) if (!effects.has(key) || r.sounds.has(key)) effects.set(key, { clip, wav: r.sounds.get(key) || null });
     const names = [...r.stale].map(k => r.clips.get(k).name);
     if (names.length) notes.push(r.off ? `特效工作台没开，特效「${names.join("」「")}」用的是上次存下来的画面。刚改过的话，打开特效工作台再导一次。` : `特效「${names.join("」「")}」在特效工作台里找不到了，用的是上次存下来的画面。`);
   }
   return { ...(effects.size ? { effects } : {}), notes: [...new Set(notes)] };
-}
-
-/**
- * Frames of an asset for export: animations (strips) if it has any, otherwise the current still picture.
- * Saved animations may carry hands (one hand point / 挂点 per frame, frame pixels — see shared/hands.js) and
- * layers (skeleton animations: the body behind the weapon / the near hand over it, see sprite-export.js) and
- * fx (effects they fire, shared/fx.js; here their points are frame pixels like the hands).
- */
-export function assetAnimations(asset) {
-  const dir = store.assetDir(asset.id);
-  if (Array.isArray(asset.animations) && asset.animations.length) {
-    return asset.animations.map(a => {
-      const strip = decodePng(fs.readFileSync(path.join(dir, a.file)));
-      return { name: a.name, fps: a.fps, loop: a.loop, frames: cutStrip(strip, a.frameW, a.frameH, a.count), ...(Array.isArray(a.hands) ? { hands: a.hands } : {}), ...animationLayers(dir, a, strip), ...animationFx(a) };
-    });
-  }
-  const ver = asset.versions.find(v => v.v === asset.current) || asset.versions.at(-1);
-  const img = decodePng(fs.readFileSync(path.join(dir, ver.file)));
-  return [{ name: "default", fps: 1, loop: false, frames: [{ rgba: img.rgba, w: img.w, h: img.h }] }];
-}
-
-// kinds that are weapons / held items (presets: weapon, surv_handheld) — they export with a grip even before one is set
-const WEAPON_KIND = /weapon|handheld/i;
-
-/** A weapon picture's grip for export: the one set on the character page, the default for weapon kinds, else null. */
-export function assetGrip(asset, animations) {
-  const g = asset.grip;
-  if (g && typeof g === "object" && Number.isFinite(+g.x) && Number.isFinite(+g.y)) return { x: +g.x, y: +g.y };
-  const f = animations?.[0]?.frames?.[0];
-  return WEAPON_KIND.test(String(asset.kind || "")) && f ? defaultGrip(f.w, f.h) : null;
-}
-
-/**
- * Where a weapon points in its own picture (degrees clockwise, 0 = right, -45 = up-right) for export: the one set on
- * the character page, else worked out from the picture (from the grip toward the far end). No grip → null (not a weapon).
- */
-export function assetAim(asset, animations, grip = assetGrip(asset, animations)) {
-  if (!grip) return null;
-  const a = asset.aim;
-  if (a !== null && a !== undefined && a !== "" && Number.isFinite(+a)) return normAngle(+a);
-  const f = animations?.[0]?.frames?.[0];
-  return f ? weaponAim(f.rgba, f.w, f.h, grip) : 0;
 }
 
 async function exportAsset(asset, options) {
@@ -247,25 +190,32 @@ async function exportAsset(asset, options) {
   const outDir = path.join(store.paths.exports, base);
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("导出名不合法"), { status: 400 });
   const targets = (options.targets || SPRITE_TARGETS).filter(t => SPRITE_TARGETS.includes(t));
-  const animations = assetAnimations(asset), grip = assetGrip(asset, animations), { effects, notes } = await effectsOf([{ asset, animations }]);
-  for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
-  const r = buildSpriteExport({ name: asset.name, exportName, animations, pivot: asset.pivot, grip, aim: assetAim(asset, animations, grip), effects, options: { ...options, targets } });
+  const { effects, notes } = await effectsOf([asset]);
+  commit();
+  const r = await ask("sprite", packed(asset), { name: asset.name, exportName, pivot: asset.pivot, effects, options: { ...options, targets } });
   if (notes.length) r.summary.warnings = [...(r.summary.warnings || []), ...notes];
-  const written = [];
-  for (const f of r.files) {
-    const full = path.resolve(outDir, f.path);
-    if (!isInside(outDir, full)) continue;
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    writeExported(full, f);
-    written.push(f.path);
-  }
+  const written = await writeExport(outDir, targets, r.files);
   return { outDir, relDir: path.relative(DATA_DIR, outDir).replace(/\\/g, "/"), files: written, summary: r.summary };
 }
 
-function writeExported(full, f) {
-  if (f.kind === "image") fs.writeFileSync(full, encodePng(f.width, f.height, f.rgba));
-  else if (f.kind === "audio") fs.writeFileSync(full, f.data);
-  else fs.writeFileSync(full, f.text, "utf8");
+let exporting = Promise.resolve();
+/** hundreds of small files: one export after the other, with room for the pages in between */
+function writeExport(outDir, targets, files) {
+  const run = async () => {
+    const written = [], pause = () => new Promise(r => setImmediate(r));
+    for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
+    for (const [i, f] of files.entries()) {
+      const full = path.resolve(outDir, f.path);
+      if (!isInside(outDir, full)) continue;
+      if (i % 8 === 7) await pause();
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      if (f.data) fs.writeFileSync(full, f.data); else fs.writeFileSync(full, f.text, "utf8");
+      written.push(f.path);
+    }
+    return written;
+  }, p = exporting.then(run, run);
+  exporting = p.catch(() => null);
+  return p;
 }
 
 /** 合批：several library assets → atlas pages + per-engine slicing data under exports/atlas_<name>/ */
@@ -277,22 +227,11 @@ async function exportAtlas(assetIds, options) {
   const outDir = path.join(store.paths.exports, base);
   if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("名字不合法"), { status: 400 });
   const targets = (options.targets || ATLAS_TARGETS).filter(t => ATLAS_TARGETS.includes(t));
-  const items = assets.map(a => {
-    const animations = assetAnimations(a), grip = assetGrip(a, animations);
-    return { asset: { id: a.id, name: a.name, pivot: a.pivot, ...(grip ? { grip, aim: assetAim(a, animations, grip) } : {}) }, animations };
-  });
-  const { effects, notes } = options.frames === "first" ? { notes: [] } : await effectsOf(items);
-  for (const t of targets) fs.rmSync(path.join(outDir, t), { recursive: true, force: true });
-  const r = buildAtlasExport({ name, items, effects, options: { ...options, targets } });
+  const { effects, notes } = options.frames === "first" ? { notes: [] } : await effectsOf(assets);
+  commit();
+  const r = await ask("atlas", assets.map(packed), { name, effects, options: { ...options, targets } });
   if (notes.length) r.summary.warnings = [...(r.summary.warnings || []), ...notes];
-  const written = [];
-  for (const f of r.files) {
-    const full = path.resolve(outDir, f.path);
-    if (!isInside(outDir, full)) continue;
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    writeExported(full, f);
-    written.push(f.path);
-  }
+  const written = await writeExport(outDir, targets, r.files);
   // the pages of the first target (all of them, an atlas can be several pictures)
   const pngs = written.filter(f => f.endsWith(".png"));
   const dirOf = f => f.slice(0, f.lastIndexOf("/"));
@@ -312,6 +251,7 @@ async function handleApi(req, res, url) {
   const p = url.pathname, m = req.method || "GET";
 
   if (p === "/api/info") return sendJson(res, 200, { ok: true, app: "pixelpipeline", root: path.join(DIR, ".."), mcp: [path.join(DIR, "..", "mcp", "server.mjs")].find(f => fs.existsSync(f)) || null, node: process.execPath === path.join(DIR, "..", "runtime", "node.exe") ? process.execPath : "node", vfxUrl: VFX_URL, dataDir: DATA_DIR, formats: AI_FORMATS, targets: SPRITE_TARGETS, life: life.info() });
+  if (p === "/api/doing") return sendJson(res, 200, { ok: true, ais, ...heavyState() });
   if (p === "/api/restart") return life.restart(req, res);
   if (p === "/api/page-settings") return handlePageSettings(req, res, path.join(DATA_DIR, "page-settings.json"), url.searchParams.has("take"));
   if (p === "/api/presets" && m === "GET") return sendJson(res, 200, { ok: true, ...loadPresets() });
@@ -429,6 +369,7 @@ async function handleApi(req, res, url) {
 
 // ─── server ────────────────────────────────────────────────────────────────────
 
+let ais = 0;   // questions of programs (AIs) that are being worked on
 export function createServer() {
   return http.createServer((req, res) => {
     let url, p;
@@ -437,7 +378,10 @@ export function createServer() {
     if (!letIn(req, res, p, p === "/api/fx/stage" && req.method === "GET" ? new URL(VFX_URL).origin : null)) return;
     if (!life.enter(req, res, p)) return;   // it is being restarted: the page sends it again afterwards
     if (p.startsWith("/api/")) {
-      handleApi(req, res, url).catch(err => {
+      // pages first: what a program asks for (an AI) is done piece by piece, with room for the pages in between
+      const page = Boolean(req.headers["x-pp-client"] || req.headers["sec-fetch-site"]);
+      if (!page) { ais++; res.on("close", () => { ais--; }); }
+      as(page, async () => { await turn(); return handleApi(req, res, url); }).catch(err => {
         if (!res.headersSent) sendJson(res, err.status || 400, { ok: false, ...(err.more || {}), error: err.message || String(err) });
       });
       return;
@@ -453,7 +397,7 @@ export function createServer() {
     if (p.startsWith("/data/")) {
       const full = path.resolve(DATA_DIR, p.slice(6));
       const okDir = [store.paths.raw, store.paths.library, store.paths.exports, store.paths.styleRefs].some(d => isInside(d, full));
-      if (okDir && /\.(png|jpe?g|webp|gif|json|txt)$/i.test(full)) return serveFile(res, full);
+      if (okDir && /\.(png|jpe?g|webp|gif|json|txt)$/i.test(full)) return serveFile(res, full, url.searchParams.get("v"));
     }
     res.writeHead(404); res.end("Not found");
   });
@@ -475,6 +419,7 @@ export function listen(server, port = PORT) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const server = createServer();
   server.requestTimeout = 0;
+  startWorkers();
   listen(server).then(port => {
     console.log(`像素工作台：http://127.0.0.1:${port}/`);
   }).catch(err => { console.error(err.message); process.exit(1); });

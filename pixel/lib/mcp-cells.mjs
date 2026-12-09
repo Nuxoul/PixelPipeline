@@ -15,10 +15,10 @@ import * as C from "../shared/character.js";
 import * as D from "../shared/char-draw.js";
 import * as HD from "../shared/hands.js";
 import { decodePng, encodePng } from "./png.mjs";
-import { fail, one, find, undoable, intoAsset } from "./mcp-routes.mjs";
+import { fail, one, find, undoable, intoAsset, intoNow } from "./mcp-routes.mjs";
+import { now, ask, calmly } from "./heavy.mjs";
 import { HANDS_V, revOf } from "./rig-routes.mjs";
 import { SETTINGS, directionsOf, drawImages, picture, pickService, start, enlarge, dataUrl } from "./pictures.mjs";
-import { sheetOf } from "./mcp-draw.mjs";
 import { noteChange } from "./changes.mjs";
 
 const given = v => v !== undefined && v !== null && v !== "", low = s => String(s ?? "").trim().toLowerCase(), LAYERS = ["back", "front"];
@@ -52,7 +52,7 @@ const screen = h => HD.normAngle(h.flip ? h.angle + 180 : h.angle);
 /** frames with a cross on every hand; the numbers are pixels from the middle of the feet: x to the right, y up */
 function view(frames, hands) {
   const cv = C.canvasFor(frames, 4), pics = frames.map((f, i) => { const p = C.placeFrame(f, cv), o = p.rgba, h = hands?.[i] && HD.handToFrame(hands[i], cv); if (h) for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = Math.floor(h.x) + dx, Y = Math.floor(h.y) + dy; if (X >= 0 && Y >= 0 && X < cv.w && Y < cv.h) o.set([255, 70, 200, 255], (Y * cv.w + X) * 4); } return o; });
-  return { png: sheetOf({ frames: pics, w: cv.w, h: cv.h, cx: cv.cx, base: cv.base }).png.toString("base64"), frames: frames.length, hands: (hands || []).map((h, i) => ({ frame: i + 1, x: Math.round(h.dx), y: Math.round(-h.dy), angle: screen(h), behind: h.behind })) };
+  return { png: Buffer.from(now("frameSheet", { frames: pics, w: cv.w, h: cv.h, cx: cv.cx, base: cv.base }).png).toString("base64"), frames: frames.length, hands: (hands || []).map((h, i) => ({ frame: i + 1, x: Math.round(h.dx), y: Math.round(-h.dy), angle: screen(h), behind: h.behind })) };
 }
 
 /**
@@ -60,29 +60,34 @@ function view(frames, hands) {
  * x: the action as it should be (its frames per second … are his settings too). was: stamp() when the work began
  */
 async function put(ctx, s0, x, d, cell, { text, was }) {
-  const s = load(ctx, { who: s0.a.id }), { a, dir, work } = s, k = keyOf(x, d);
-  if (was !== undefined && stamp(s, k) !== was) throw fail(409, "这一格在这段时间里改过了，没有动它", { cell_changed: true });
-  // (a baked animation has both sides, also when the page shows only one: the other side may not stay the old one)
-  const twins = Object.entries(C.MIRROR_OF).filter(([m, src]) => src === d && ((s.settings.mirror && s.set.includes(m)) || isRig(work.cells?.[`${x.id}|${m}`]) || (a.animations || []).some(q => q.id === `${x.id}_${m}`))).map(([m]) => m);
-  const all = [[d, { ...cell, mirrored: false, status: "done" }], ...twins.map(m => [m, D.mirroredCell(cell, cell.hands)])], views = all.map(([v]) => v), at = f => path.join(dir, f);
-  const info = { id: a.id, name: a.name, what: "cells", act: x.id, actName: one(x.name), text }, layers = views.flatMap(v => LAYERS.flatMap(l => [`char/cell_${x.id}_${v}_${l}.png`, `anim_${x.id}_${v}_${l}.png`]));
-  const files = [...new Set(["char/work.json", "asset.json", ...views.flatMap(v => [`char/cell_${x.id}_${v}.png`, `anim_${x.id}_${v}.png`]), ...layers, ...fs.readdirSync(dir).filter(f => /^anim_.+\.png$/i.test(f))])].map(at);
-  const { n, out } = await undoable(ctx, files, info, () => {
-    const cells = { ...(work.cells || {}) };
-    fs.mkdirSync(at("char"), { recursive: true });
+  // everything read, looked at and worked out in one go, right before it is written
+  const { a, dir, twins, views, files, layers, pics, next } = await calmly(() => {
+    const s = load(ctx, { who: s0.a.id }), { a, dir, work } = s, k = keyOf(x, d);
+    if (was !== undefined && stamp(s, k) !== was) throw fail(409, "这一格在这段时间里改过了，没有动它", { cell_changed: true });
+    // (a baked animation has both sides, also when the page shows only one: the other side may not stay the old one)
+    const twins = Object.entries(C.MIRROR_OF).filter(([m, src]) => src === d && ((s.settings.mirror && s.set.includes(m)) || isRig(work.cells?.[`${x.id}|${m}`]) || (a.animations || []).some(q => q.id === `${x.id}_${m}`))).map(([m]) => m);
+    const all = [[d, { ...cell, mirrored: false, status: "done" }], ...twins.map(m => [m, D.mirroredCell(cell, cell.hands)])], views = all.map(([v]) => v), cells = { ...(work.cells || {}) }, pics = [];
+    const layers = views.flatMap(v => LAYERS.flatMap(l => [`char/cell_${x.id}_${v}_${l}.png`, `anim_${x.id}_${v}_${l}.png`]));
+    const files = [...new Set(["char/work.json", "asset.json", ...views.flatMap(v => [`char/cell_${x.id}_${v}.png`, `anim_${x.id}_${v}.png`]), ...layers, ...fs.readdirSync(dir).filter(f => /^anim_.+\.png$/i.test(f))])];
     for (const [v, c] of all) {
       const cv = C.canvasFor(c.frames, 1), st = C.stripFromFrames(c.frames, cv), file = `char/cell_${x.id}_${v}.png`;
-      fs.writeFileSync(at(file), encodePng(st.w, st.h, st.rgba));
+      pics.push([file, encodePng(st.w, st.h, st.rgba)]);
       cells[`${x.id}|${v}`] = { rawFile: c.rawFile || null, rows: c.rows || 1, mirrored: Boolean(c.mirrored), warnings: c.warnings || [], status: "done", error: "", frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base, prompt: c.prompt || "", file, ...(c.mode ? { mode: c.mode } : {}), ...(c.mode === "steps" ? { rawFiles: c.rawFiles } : {}), ...(c.stepNote ? { stepNote: c.stepNote } : {}), handsV: HANDS_V, hands: c.hands.map(HD.cleanHand) };
     }
-    for (const f of layers) fs.rmSync(at(f), { force: true });
     const actions = s.actions.some(q => q.id === x.id) ? s.actions.map(q => (q.id === x.id ? x : q)) : [...s.actions, x];
-    fs.writeFileSync(at("char/work.json"), JSON.stringify({ ...work, actions, cells, updatedAt: new Date().toISOString() }, null, 2));
-    return { saved: intoAsset(ctx, a.id, [x.id], { views }) };
+    intoNow(ctx, a.id, [x.id], { views, ahead: { files: pics, cells } });
+    return { a, dir, twins, views, files, layers, pics, next: { ...work, actions, cells } };
+  }), at = f => path.join(dir, f), info = { id: a.id, name: a.name, what: "cells", act: x.id, actName: one(x.name), text };
+  const { n, out } = await undoable(ctx, files.map(at), info, async () => {
+    fs.mkdirSync(at("char"), { recursive: true });
+    for (const [file, png] of pics) fs.writeFileSync(at(file), png);
+    for (const f of layers) fs.rmSync(at(f), { force: true });
+    fs.writeFileSync(at("char/work.json"), JSON.stringify({ ...next, updatedAt: new Date().toISOString() }, null, 2));
+    return { saved: await intoAsset(ctx, a.id, [x.id], { views }) };
   });
   const rev = revOf(dir);
   noteChange({ by: "mcp", ...info, rev, undo: n, cells: views.map(v => `${x.id}|${v}`) });
-  return { id: a.id, name: one(a.name), rev, undo: n, text, action: x.id, action_name: one(x.name), view: d, mirrored: twins, warnings: cell.warnings || [], fps: x.fps, loop: Boolean(x.loop), ...view(cell.frames, cell.hands), ...(out.saved.grown ? { grown: true } : {}) };
+  return { id: a.id, name: one(a.name), rev, undo: n, text, action: x.id, action_name: one(x.name), view: d, mirrored: twins, warnings: cell.warnings || [], fps: x.fps, loop: Boolean(x.loop), ...await calmly(() => view(cell.frames, cell.hands)), ...(out.saved.grown ? { grown: true } : {}) };
 }
 
 /** what the AI wants of the action itself; a new one needs a name and a description */
@@ -116,11 +121,11 @@ const rawOf = (ctx, id) => { const p = picture(ctx, id); if (p.clean) throw fail
 const breathe = (s, x, d) => { const frames = C.breatheCycle(standOf(s, d)); return { frames, hands: handsFor(s, x, d, frames), mode: "breathe", rows: 1, warnings: [] }; };
 function walkCell(ctx, s, x, d, raws, stepNote) {
   // (a picture with no figure in it is one that was drawn wrong: the other poses are good)
-  const stand = standOf(s, d), steps = raws.map((id, i) => { const raw = rawOf(ctx, id); try { return D.cutStep(raw, stand, C.stepBob(i, raws.length), s.settings, s.palette); } catch { return { bad: true, warnings: [] }; } }), w = C.stepWalk(steps, stand);
+  const stand = standOf(s, d), steps = raws.map((id, i) => { const raw = rawOf(ctx, id); try { return now("oneStep", raw, stand, C.stepBob(i, raws.length), s.settings, s.palette); } catch { return { bad: true, warnings: [] }; } }), w = C.stepWalk(steps, stand);
   return { cell: { frames: w.frames, hands: handsFor(s, x, d, w.frames), mode: "steps", rawFile: raws[0], rawFiles: raws, rows: 1, warnings: w.warnings, stepNote }, wrong: w.bad.map((b, i) => (b ? i + 1 : 0)).filter(Boolean) };
 }
 function stripCell(ctx, s, x, d, raw, count, { rows, cols }, prompt = "") {
-  const p = rawOf(ctx, raw), r = C.processStrip(p.rgba, p.w, p.h, { count, rows, cols, ...D.procOpts(s.settings, s.palette, standOf(s, d).by + 1) });
+  const p = rawOf(ctx, raw), r = now("strip", p.rgba, p.w, p.h, { count, rows, cols, ...D.procOpts(s.settings, s.palette, standOf(s, d).by + 1) });
   return { frames: r.frames, hands: handsFor(s, x, d, r.frames), rawFile: raw, rows, warnings: r.warnings, prompt };
 }
 function styleOf(ctx, q) {
@@ -173,10 +178,10 @@ export const POST = {
             if (!r.images[0]) throw new Error(r.errors.join("；") || "没有图");
             got.push(r.images[0].file);
             return r.images[0].file;
-          }, match = file => { try { const c = D.cutStep(rawOf(ctx, file), stand, q.bob, s.settings, s.palette); return c.bad ? c.match : -1; } catch { return Infinity; } };
+          }, match = async file => { try { const c = await ask("oneStep", await calmly(() => rawOf(ctx, file)), stand, q.bob, s.settings, s.palette); return c.bad ? c.match : -1; } catch { return Infinity; } };
           raws[q.i] = await draw();
-          const off = steps ? match(raws[q.i]) : -1;
-          if (off >= 0) { const again = await draw().catch(() => null); if (again && match(again) < off) raws[q.i] = again; }
+          const off = steps ? await match(raws[q.i]) : -1;
+          if (off >= 0) { const again = await draw().catch(() => null); if (again && await match(again) < off) raws[q.i] = again; }
         } catch (err) { errors.push(`${q.name}：${err.message}`); }
       }));
       const bill = { made, got, errors, service: one(pick.service.name), model: pick.model };
@@ -185,7 +190,7 @@ export const POST = {
       if (errors.length) throw kept(`没画全：${errors.join("；")}`);
       try {
         let cell, wrong = [];
-        if (steps) ({ cell, wrong } = walkCell(ctx, s, x, d, raws, extra)); else cell = stripCell(ctx, s, x, d, raws[0], x.frames, orders[0].size, given(b.prompt) ? orders[0].prompt : "");
+        if (steps) ({ cell, wrong } = await calmly(() => walkCell(ctx, s, x, d, raws, extra))); else cell = await calmly(() => stripCell(ctx, s, x, d, raws[0], x.frames, orders[0].size, given(b.prompt) ? orders[0].prompt : ""));
         return { ...await put(ctx, s, x, d, cell, { text: `用 AI 画了${label(x, d)}`, was }), ...bill, wrong };
       } catch (err) { throw kept(err.message); }
     }, b.wait_ms);

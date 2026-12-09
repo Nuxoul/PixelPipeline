@@ -861,6 +861,17 @@ export function rigFromLabels(frame, labels, joints) {
   // cloth to the ground, no thighs: a robe (a kilt ends higher, and there are hips under it)
   const robe = Boolean(masks.skirt && !masks.leg_front_upper && !masks.leg_back_upper && boxOf(P, masks.skirt).y1 >= P.y1 - (J.hip_front || J.hip_back ? 0.09 : 0.15) * H);
 
+  // a robe has no feet of its own, its lower legs are the shoes and turn at the ankle: feet painted below one (or a robe painted over the legs) are those shoes
+  if (robe && (masks.foot_front || masks.foot_back)) {
+    for (const s of ["front", "back"]) {
+      const foot = `foot_${s}`, low = `leg_${s}_lower`, knee = J[`knee_${s}`];
+      if (masks[foot]) { for (let i = 0; i < n; i++) if (masks[foot][i]) lab[i] = L[low]; count[L[low]] += count[L[foot]]; count[L[foot]] = 0; delete masks[foot]; masks[low] = vis(low); }
+      // (a knee up in the cloth is none of a shoe's: then it turns at its top)
+      J[`knee_${s}`] = J[`ankle_${s}`] || (knee && masks[low] && knee.y < boxOf(P, masks[low]).y0 - 0.1 * H ? null : knee);
+    }
+    warnings.push("衣摆到地、没有大腿（长袍）：涂成「脚」的地方当鞋子，和小腿是一个部件");
+  }
+
   const feet = !robe && Boolean(masks.foot_front || masks.foot_back), whole = {};   // (a cut from before there were feet stays as it was)
 
   // joints of parts that have pixels but no joint: the middle of the top edge (torso: lower middle, head: bottom)
@@ -1146,7 +1157,9 @@ export function rigFromLabels(frame, labels, joints) {
   if (feet) {
     const state = footState(rig);
     for (const [id, o] of [["foot_front", "back"], ["foot_back", "front"]]) if (state[id] === "out" && state[`foot_${o}`] === "forward" && shoes[o] && !shoes[o].blade) {
-      const pic = shoes[o].pic, b = boxOf(P, pic), bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1, rgba = new Uint8ClampedArray(bw * bh * 4), at = joint[`foot_${o}`];
+      const pic = shoes[o].pic, b = boxOf(P, pic);
+      if (!b) continue;
+      const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1, rgba = new Uint8ClampedArray(bw * bh * 4), at = joint[`foot_${o}`];
       for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { const k = pic[(y + b.y0) * w + x + b.x0]; if (k) rgba.set([(k >> 16) & 255, (k >> 8) & 255, k & 255, 255], (y * bw + x) * 4); }
       const side = fitFoot(rig, id, { rgba, w: bw, h: bh, pivot: { x: at.x - b.x0, y: at.y - b.y0 }, over: shoes[o].over });
       if (side) rig.parts.find(p => p.id === id).side = side;
@@ -1335,6 +1348,7 @@ function bareArm(P, pic, a, b, thick) {
   for (let i = 0; i < n; i++) if (pic[i] && !keep[i] && off(i) < 0.025 * P.H + 0.5) on[i] = 1;
   const out = new Uint32Array(n);
   for (let i = 0; i < n; i++) if (on[i]) out[i] = pic[i];
+  if (!on.some(v => v)) return pic;   // (its pixels are nowhere near its bone)
   for (let t = 0, edge = on; t < thick; t++) { const next = edge.slice(); for (let i = 0; i < n; i++) if (!edge[i] && beside(P, i).some(j => edge[j])) { next[i] = 1; out[i] = P.line; } edge = next; }
   return out;
 }

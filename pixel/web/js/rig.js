@@ -18,7 +18,7 @@
  * sides: { <foot>: key }, only when there are some: pictures of forward feet that are his own. Everything about feet is in rig-feet.js (FT here).
  * anims.<action>.fx: effects fired from its frames (only when there are some). Everything about them is in rig-fx.js (FXT here).
  */
-import { h, api, toast, navigate, modal, getPresets, CLIENT } from "./util.js";
+import { h, api, toast, navigate, modal, getPresets, CLIENT, sleep } from "./util.js";
 import { loadRgba, rgbaToCanvas, rgbaToDataUrl, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
 import { icon } from "./icons.js";
@@ -157,10 +157,23 @@ async function renderRig(el, id, { act, mode, frame }) {
   const my = token;
   el.append(h("div", { class: "card row center" }, h("span", { class: "spinner" }), " 读取骨骼中…"));
   try {
-    const [data, { asset, work }] = await Promise.all([api(`/api/rig/${id}`), api(`/api/character/${id}/work`)]);
+    let [data, { asset, work }] = await Promise.all([api(`/api/rig/${id}`), api(`/api/character/${id}/work`)]);
     if (my !== token) return;
-    S = { id, asset, work, el, data, weapons: new Map(), keep: act ? { act, ...(["slice", "joints", "pose"].includes(mode) ? { mode } : {}), frame: Math.max(0, parseInt(frame, 10) || 0) } : null };
-    await show();
+    // a picture that isn't that any more (an AI is cutting in this moment): everything is read again
+    for (let n = 0; ; n++) try {
+      await picturesOf(data);
+      if (my !== token) return;
+      S = { id, asset, work, el, data, weapons: new Map(), keep: act ? { act, ...(["slice", "joints", "pose"].includes(mode) ? { mode } : {}), frame: Math.max(0, parseInt(frame, 10) || 0) } : null };
+      await show();
+      break;
+    } catch (err) {
+      if (my !== token) return;
+      if (n >= 60 || err.message !== "图片打不开") throw err;
+      if (n === 3) el.replaceChildren(h("div", { class: "card row center" }, h("span", { class: "spinner" }), " AI 正在改这个人物的骨骼，好了会自动打开"));
+      await sleep(300);
+      data = await api(`/api/rig/${id}`);
+      if (my !== token) return;
+    }
   } catch (err) {
     if (my !== token) return;
     console.error(err);
@@ -169,6 +182,9 @@ async function renderRig(el, id, { act, mode, frame }) {
       h("div", {}, h("a", { href: "#/library?kind=character", class: "btn sm" }, icon("arrowLeft", 13), "回到素材"))));
   }
 }
+
+/** all pictures of a skeleton at once (the browser keeps them: loadDoc has them at once) */
+const picturesOf = data => Promise.all([data.stand?.url, ...(data.rig?.parts || []).flatMap(p => [p.url, p.side?.url]), data.weapons.find(w => w.id === data.rig?.weapon)?.url].filter(Boolean).map(u => loadRgba(u)));
 
 /** S.data (the GET answer) → the right screen */
 async function show() {
@@ -191,6 +207,7 @@ async function show() {
 async function cutAgain() {
   const s = S, my = token, { rig, slice, stand } = s.data, kind = kindOf(rig);
   if (!slice || !rig.slice || slice.own || Object.keys(rig.anims || {}).length) return;   // (own: somebody painted or moved something in it, an AI for example)
+  if (slice.own === false && (slice.v || 1) >= kind.cutVersion()) return;   // (cut by the program as it is now)
   try {
     const img = await loadRgba(stand.url), f = C.frameFromRegion(img.rgba, img.w, img.h), J = kind.guessJoints(f), now = kind.guessLabels(f, J), had = labelsFrom(slice.labels);
     if (my !== token || (had.length === now.length && had.every((v, i) => v === now[i]))) return;
@@ -503,9 +520,8 @@ async function loadDoc() {
   s.rev = s.data.rev;   // the version on the disk this document belongs to (rig-follow.js)
   s.pics = new Map();
   s.otherAnims = null;
-  for (const p of rig.parts) {
-    if (!p.url) throw new Error(`部件「${partName(p.id)}」的图不见了，去「部件图」重新切一遍`);
-    const im = await loadRgba(p.url);
+  for (const p of rig.parts) if (!p.url) throw new Error(`部件「${partName(p.id)}」的图不见了，去「部件图」重新切一遍`);
+  for (const [p, im] of await Promise.all(rig.parts.map(async p => [p, await loadRgba(p.url)]))) {
     s.pics.set(p.id, { rgba: im.rgba, w: im.w, h: im.h, blank: new Uint8ClampedArray(im.rgba.length) });
   }
   const sides = await FT.load(s, rig.parts), img = await loadRgba(s.data.stand.url);

@@ -37,6 +37,7 @@ import { revOf } from "./rig-routes.mjs";
 import { opened } from "./rig-before.mjs";
 import { drawnWhy } from "./cells.mjs";
 import { noteChange } from "./changes.mjs";
+import { stampOf } from "./stamp.mjs";
 
 const DIRS = new Set(["down", "up", "left", "right", "down_right", "down_left", "up_right", "up_left"]);
 const cleanId = s => String(s || "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 40);
@@ -132,9 +133,8 @@ function readJson(file, fallback) {
 }
 
 const fileUrl = (id, rel, dir) => {
-  let v = 0;
-  try { v = Math.round(fs.statSync(path.join(dir, rel)).mtimeMs); } catch { return null; }
-  return `/data/library/${id}/${rel}?v=${v}`;
+  const v = stampOf(path.join(dir, rel));
+  return v && `/data/library/${id}/${rel}?v=${v}`;
 };
 
 function withUrls(id, dir, work) {
@@ -150,6 +150,7 @@ function withUrls(id, dir, work) {
 /** every action id something is kept under, also of actions that were deleted: a new one must not get it (shared/act-ids.js) */
 const usedActs = (dir, asset, work) => [...new Set([...(work.actions || []).map(a => a?.id), ...Object.keys(work.cells || {}).map(k => k.split("|")[0]), ...(asset.animations || []).map(a => a.actionId), ...Object.keys(readJson(path.join(dir, "char", "rig", "rig.json"), {}).anims || {})].filter(Boolean).map(String))];
 
+const pictureOf = (id, dir, a) => fileUrl(id, (a.versions.find(v => v.v === a.current) || a.versions.at(-1)).file, dir);
 /** what the overview has to know of it */
 function skeletonOf(dir) { const r = readJson(path.join(dir, "char", "rig", "rig.json"), null), k = r && kindOf(r); return r && { weapon: r.weapon || null, rev: revOf(dir), body: k.name, hands: Boolean(k.hands) }; }
 
@@ -174,7 +175,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
   if (what === "work" && method === "GET") {
     const w = readJson(workFile, {});
     if (!url.searchParams.has("again")) opened(id);
-    sendJson(res, 200, { ok: true, asset, work: withUrls(id, dir, w), usedActs: usedActs(dir, asset, w), skeleton: skeletonOf(dir) });
+    sendJson(res, 200, { ok: true, asset, work: withUrls(id, dir, w), usedActs: usedActs(dir, asset, w), skeleton: skeletonOf(dir), picture: pictureOf(id, dir, asset) });
     return true;
   }
 
@@ -264,7 +265,7 @@ export async function handleCharacterApi(req, res, url, ctx) {
   }
 
   if ((what === "ready" || what === "use-rig") && method === "POST") {
-    const b = (await readJsonBody(req)) || {}, R = await import("./ready.mjs"), r = what === "ready" ? await R.makeReady(ctx, id, { actions: b.actions }) : await R.useRig(ctx, id, String(b.action || ""));
+    const b = (await readJsonBody(req)) || {}, R = await import("./ready.mjs"), r = what === "ready" ? await R.makeReady(ctx, id, { actions: b.actions, most: 400 }) : await R.useRig(ctx, id, String(b.action || ""));
     if (r.baked.length) noteChange({ by: "page", client: String(req.headers["x-pp-client"] || "").slice(0, 40) || null, id, name: asset.name, what: "bake", rev: revOf(dir) });
     sendJson(res, 200, { ok: true, ...r });
     return true;
