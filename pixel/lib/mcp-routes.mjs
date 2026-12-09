@@ -33,7 +33,7 @@ import { actionsFor, figureOf, posesFor, drawPoses, editedByHand, changeAction, 
 import { isMotionKey, readMotion, listMotions, saveMotion, motionJob } from "./motion-routes.mjs";
 import { clipsFor, clipPixels } from "./fx-routes.mjs";
 import { noteChange } from "./changes.mjs";
-import { during } from "./busy.mjs";
+import { during, quiet } from "./busy.mjs";
 import { sheetOf } from "./mcp-draw.mjs";
 
 export const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, more });
@@ -153,7 +153,7 @@ const entry = (ctx, n) => readJson(path.join(undoDir(ctx), String(n), "entry.jso
  * info: { id, name, what, act, actName, text }. make() may give back files: [new files], info: more of it, moves: [{ from, to }]: folders (inside DATA_DIR) it has moved
  * itself (deleted = moved into the trash), and info.vfx: the number of the change in the VFX workbench that belongs to it: both come back together
  */
-export const undoable = (ctx, files, info, make) => during(info.id, "AI 正在改这个人物", () => undoableNow(ctx, files, info, make));
+export const undoable = async (ctx, files, info, make) => { if (info.id) await quiet(info.id); return during(info.id, "AI 正在改这个人物", () => undoableNow(ctx, files, info, make)); };
 async function undoableNow(ctx, files, info, make) {
   const n = (entries(ctx).at(-1) || 0) + 1, dir = path.join(undoDir(ctx), String(n)), rel = f => path.relative(ctx.DATA_DIR, f).replace(/\\/g, "/");
   fs.mkdirSync(dir, { recursive: true });

@@ -2,6 +2,10 @@
  * Character animation API (/api/character/...).
  *   GET  /api/character/<id>/work         working state of the character page (directions, every action × direction)
  *   PUT  /api/character/<id>/work         save it (pictures as PNG data URLs; omitted pictures keep the saved file)
+ *                                         keep: true = drawn cells that the page doesn't know (an AI made them since) stay. GET with ?again: not opened, only read once more (rig-before.mjs)
+ *                                         GET also: skeleton: null | { weapon, rev, body, hands }
+ *   POST /api/character/<id>/ready        { actions? } → { baked, kept, warnings, wrote, asset }      bakes what the skeleton changed, writes the animations (ready.mjs)
+ *   POST /api/character/<id>/use-rig      { action } → { key, baked, asset }                          the skeleton's instead of a drawn one, the drawn one into the bin
  *   PUT  /api/character/<id>/animations   write the finished animations into the asset (asset.animations + strip PNGs)
  *
  * Hand anchor points (挂点): work cells keep `hands` (one per frame, { dx, dy, angle, flip, behind } from the frame
@@ -28,6 +32,11 @@ import path from "node:path";
 import { cleanHand, normAngle } from "../shared/hands.js";
 import { timeFx } from "../shared/fx.js";
 import { encodePng, decodePng } from "./png.mjs";
+import { kindOf } from "../shared/bodies.js";
+import { revOf } from "./rig-routes.mjs";
+import { opened } from "./rig-before.mjs";
+import { drawnWhy } from "./cells.mjs";
+import { noteChange } from "./changes.mjs";
 
 const DIRS = new Set(["down", "up", "left", "right", "down_right", "down_left", "up_right", "up_left"]);
 const cleanId = s => String(s || "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 40);
@@ -141,6 +150,9 @@ function withUrls(id, dir, work) {
 /** every action id something is kept under, also of actions that were deleted: a new one must not get it (shared/act-ids.js) */
 const usedActs = (dir, asset, work) => [...new Set([...(work.actions || []).map(a => a?.id), ...Object.keys(work.cells || {}).map(k => k.split("|")[0]), ...(asset.animations || []).map(a => a.actionId), ...Object.keys(readJson(path.join(dir, "char", "rig", "rig.json"), {}).anims || {})].filter(Boolean).map(String))];
 
+/** what the overview has to know of it */
+function skeletonOf(dir) { const r = readJson(path.join(dir, "char", "rig", "rig.json"), null), k = r && kindOf(r); return r && { weapon: r.weapon || null, rev: revOf(dir), body: k.name, hands: Boolean(k.hands) }; }
+
 // keep only plain settings fields (no pictures) in work.json
 function cleanMeta(o, allow) {
   const r = {};
@@ -150,7 +162,7 @@ function cleanMeta(o, allow) {
 
 export async function handleCharacterApi(req, res, url, ctx) {
   const { store, sendJson, readJsonBody, pngFromDataUrl } = ctx;
-  const m = /^\/api\/character\/([a-z0-9_-]+)\/(work|animations)$/i.exec(url.pathname);
+  const m = /^\/api\/character\/([a-z0-9_-]+)\/(work|animations|ready|use-rig)$/i.exec(url.pathname);
   if (!m) return false;
   const [, id, what] = m;
   const method = req.method || "GET";
@@ -161,7 +173,8 @@ export async function handleCharacterApi(req, res, url, ctx) {
 
   if (what === "work" && method === "GET") {
     const w = readJson(workFile, {});
-    sendJson(res, 200, { ok: true, asset, work: withUrls(id, dir, w), usedActs: usedActs(dir, asset, w) });
+    if (!url.searchParams.has("again")) opened(id);
+    sendJson(res, 200, { ok: true, asset, work: withUrls(id, dir, w), usedActs: usedActs(dir, asset, w), skeleton: skeletonOf(dir) });
     return true;
   }
 
@@ -192,6 +205,13 @@ export async function handleCharacterApi(req, res, url, ctx) {
       if (!a || !DIRS.has(d) || !v) continue;
       const rel = `char/cell_${a}_${d}.png`;
       if (v.mode === "rig" && !v.png && !old.cells?.[`${a}|${d}`]) continue;   // cleared with its skeleton since the page read it (rig-clear.mjs)
+      // since the page read it the cell was baked, or drawn: what is there stays as it is, the page has no picture to put in its place
+      const there = old.cells?.[`${a}|${d}`];
+      if (!v.png && there?.file && (v.mode === "rig") !== (there.mode === "rig") && fs.existsSync(path.join(dir, there.file))) {
+        work.cells[`${a}|${d}`] = there;
+        for (const f of [there.file, there.layers?.back, there.layers?.front]) if (f) keepFiles.add(f);
+        continue;
+      }
       const was = v.mode === "rig" ? old.cells?.[`${a}|${d}`] : null, src = was && savedLayers(dir, was);
       // baked again since the page read it: the files are the new ones, so are the sizes, hands and speed
       if ((src || was?.noHands) && !v.png && (Boolean(v.noHands) !== Boolean(was.noHands) || ["frameW", "frameH", "count", "cx", "base"].some(k => v[k] !== was[k]))) v = was;
@@ -234,10 +254,19 @@ export async function handleCharacterApi(req, res, url, ctx) {
       if (hands) work.cells[`${a}|${d}`].hands = hands;
       if (has) keepFiles.add(rel);
     }
+    // drawn since the page read it: the page would throw away what it has never seen
+    if (b.keep === true) for (const [k, c] of Object.entries(old.cells || {})) if (!work.cells[k] && drawnWhy(dir, c)) { work.cells[k] = c; if (c.file) keepFiles.add(c.file); }
     // drop pictures of directions / cells that no longer exist
     for (const f of fs.readdirSync(path.join(dir, "char"))) if (!keepFiles.has(`char/${f}`) && /\.png$/i.test(f)) fs.rmSync(path.join(dir, "char", f), { force: true });
     writeJson(workFile, work);
     sendJson(res, 200, { ok: true, work: withUrls(id, dir, work) });
+    return true;
+  }
+
+  if ((what === "ready" || what === "use-rig") && method === "POST") {
+    const b = (await readJsonBody(req)) || {}, R = await import("./ready.mjs"), r = what === "ready" ? await R.makeReady(ctx, id, { actions: b.actions }) : await R.useRig(ctx, id, String(b.action || ""));
+    if (r.baked.length) noteChange({ by: "page", client: String(req.headers["x-pp-client"] || "").slice(0, 40) || null, id, name: asset.name, what: "bake", rev: revOf(dir) });
+    sendJson(res, 200, { ok: true, ...r });
     return true;
   }
 

@@ -37,7 +37,7 @@
 .mo-card.no .mo-pic { opacity: 0.6; }
 .mo-card.no .mo-sub { color: var(--warn); }
 .mo-card.bad { opacity: 0.5; cursor: default; }
-.mo-pic { display: flex; align-items: center; justify-content: center; height: 130px; margin-bottom: 3px; border-radius: 6px; background: #1b202b; overflow: hidden; }
+.mo-pic { display: flex; align-items: center; justify-content: center; height: 130px; margin-bottom: 3px; border-radius: 6px; background: repeating-conic-gradient(var(--checker-b) 0 25%, var(--checker-a) 0 50%) 0 0 / 16px 16px; overflow: hidden; }
 .mo-pic.big { flex: none; width: 208px; height: 176px; margin: 0; }
 .mo-pic.dim { opacity: 0.45; }
 .mo-moving { display: block; flex: none; }

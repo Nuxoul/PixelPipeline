@@ -4,13 +4,14 @@ import { icon } from "./icons.js";
 import { ask, createThings } from "./things.js";
 import { kindName } from "./asset-acts.js";
 
-const TYPE = { asset: "素材", rig: "骨骼", action: "动作", version: "旧版本", raw: "AI 原图", motion: "我的动作", effect: "特效", folder: "特效文件夹" };
+const TYPE = { asset: "素材", rig: "骨骼", action: "动作", version: "旧版本", raw: "AI 原图", motion: "我的动作", effect: "特效", folder: "特效文件夹", cell: "画好的动画", export: "导出的文件" };
 const when = t => { const d = new Date(t), p = n => String(n).padStart(2, "0"); return `${d.toDateString() === new Date().toDateString() ? "今天" : `${d.getMonth() + 1} 月 ${d.getDate()} 日`} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const post = (name, body) => api(`/api/things/${name}`, { method: "POST", body });
 
-export async function renderBin(el, presets) {
+/** tabs: the tabs of 素材; count(n): how many there are */
+export async function renderBin(el, presets, { tabs = null, count: tell = null } = {}) {
   let all = [], type = "all", off = false;
-  const grid = h("div", { class: "thumbs bin" }), count = h("span", { class: "tag" }), chips = h("div", { class: "lib-filters" }), bar = h("div", { class: "pick-bar hidden" }), note = h("div", { class: "callout hidden" }, icon("info", 14), h("span", {}, "特效工作台没开，删掉的特效这里看不到。"));
+  const grid = h("div", { class: "thumbs bin" }), count = h("span", { class: "muted small" }), chips = h("div", { class: "lib-filters" }), bar = h("div", { class: "pick-bar hidden" }), note = h("div", { class: "callout hidden" }, icon("info", 14), h("span", {}, "特效工作台没开，删掉的特效这里看不到。"));
   const clear = h("button", { class: "btn danger", "data-act": "bin-empty", onclick: () => away(all, true) }, icon("trash", 14), "清空");
 
   async function back(list, replace = false) {
@@ -30,9 +31,9 @@ export async function renderBin(el, presets) {
   }
 
   const T = createThings({
-    grid, key: t => t.key, name: t => (t.type === "rig" ? `${t.name}的骨骼` : t.name),
+    grid, box: document.querySelector("main"), key: t => t.key, name: t => (t.type === "rig" ? `${t.name}的骨骼` : t.name),
     card: t => [h("div", { class: "pic checker" }, t.picture ? h("img", { src: t.picture, class: "px", loading: "lazy" }) : h("div", { class: "bin-none" }, icon({ folder: "folder", effect: "bolt", raw: "image", version: "image" }[t.type] || "bone", 34))),
-      h("div", { class: "thumb-meta" }, h("span", { class: `tag ${t.type === "asset" ? "" : "blue"}` }, t.type === "asset" && t.kind ? kindName(presets, t.kind) : TYPE[t.type]), h("span", { class: "muted xs" }, when(t.at)))],
+      [h("div", { class: "thumb-meta" }, h("span", { class: `tag ${t.type === "asset" ? "" : "blue"}` }, t.type === "asset" && t.kind ? kindName(presets, t.kind) : TYPE[t.type]), h("span", { class: "muted xs" }, when(t.at))), h("div", { class: "thing-btns" }, h("button", { type: "button", class: "btn sm", "data-act": "card-back", onclick: () => back([t]) }, icon("undo", 12), "拿回来"))]],
     more: l => [{ label: l.length > 1 ? `拿回来 ${l.length} 个` : "拿回来", icon: "undo", act: "bin-back", run: () => back(l) }, null, { label: l.length > 1 ? `彻底删掉 ${l.length} 个…` : "彻底删掉…", icon: "trash", danger: true, act: "bin-away", run: () => away(l) }],
     empty: () => h("div", { class: "empty-state", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, icon("trash", 20)), h("div", { class: "empty-state-title" }, type === "all" ? "回收站是空的" : `没有删掉的${TYPE[type]}`), h("div", { class: "empty-state-desc" }, "删掉的素材、骨骼、动作、特效都会先放在这里。")),
     picked: l => {
@@ -44,15 +45,13 @@ export async function renderBin(el, presets) {
     const has = [...new Set(all.map(t => (t.type === "folder" ? "effect" : t.type)))];
     if (type !== "all" && !has.includes(type)) type = "all";
     const shown = all.filter(t => type === "all" || t.type === type || (type === "effect" && t.type === "folder"));
-    count.textContent = `${all.length} 个`; clear.disabled = !all.length; note.classList.toggle("hidden", !off);
+    count.textContent = `${all.length} 个`; tell?.(all.length); clear.disabled = !all.length; note.classList.toggle("hidden", !off);
     chips.replaceChildren(...(has.length > 1 ? ["all", ...has].map(t => h("button", { type: "button", class: `chip ${type === t ? "on" : ""}`, "data-type": t, onclick: () => { type = t; draw(); } }, t === "all" ? "全部" : TYPE[t])) : []));
     T.show(shown);
   }
   async function load() { const r = await api("/api/things/bin"); all = r.items; off = !r.vfx; draw(); }
 
-  el.append(h("div", { class: "card" },
-    h("div", { class: "lib-toolbar" }, h("a", { href: "#/library", class: "btn sm ghost" }, icon("arrowLeft", 13), "素材库"), h("div", { class: "lib-toolbar-title" }, h("h3", {}, "回收站"), count), h("span", { class: "grow" }), clear),
-    note, chips, grid), bar);
+  el.append(h("div", { class: "lib-toolbar" }, tabs, h("span", { class: "grow" }), count, clear), note, chips, grid, bar);
   await load();
   return { destroy: T.destroy, reload: load };
 }

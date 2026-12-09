@@ -6,7 +6,7 @@
  *   POST remove  { ids }                   { gone: [{ key, id, name }], failed, held: [names of characters that hold it] }   into the bin
  *   POST edit    { list: [{ id, name?, tags?, kind?, pivot? }] }   { assets, before: the same list as it was (send it back = undone), failed }
  *   POST add     { png, raw?, name, kind, pivot?, tags?, params?, palette? }   { asset }      raw: the big picture it was made from
- *   GET  bin                               { items: [{ key, type: "asset" | "rig" | "action" | "version" | "raw" | "motion" | "effect" | "folder", name, kind, at, was, picture }], vfx: is the VFX workbench there }
+ *   GET  bin                               { items: [{ key, type: "asset" | "rig" | "action" | "version" | "raw" | "motion" | "cell" | "export" | "effect" | "folder", name, kind, at, was, picture }], vfx: is the VFX workbench there }
  *   GET  bin-picture?key=                  the picture of a deleted asset
  *   POST restore { keys }                  { back: [{ key, type, id, name, text }], failed: [{ key, error, exists? }] }   replace: true = a skeleton made since goes into the bin
  *   POST empty   { keys, sure: true }      { gone: how many, failed }                for good
@@ -15,17 +15,19 @@
  *   POST raw     { file, do: "name" | "remove", name? }   { key, used } | { before }
  * failed: [{ id | key, name, error }]: one that can't doesn't stop the others.
  * The bin is what was there before: data/trash (pages), data/mcp/trash (an AI), data/trash/rigs (skeletons, rig-clear.mjs), projects/.mcp-trash of the VFX workbench (pp-files.mjs),
- * and boxes for small things: data/trash/actions, versions, raws, motions (boxes.mjs).
+ * and boxes for small things: data/trash/actions, versions, raws, motions, cells, exports (boxes.mjs).
  */
 import fs from "node:fs";
 import path from "node:path";
-import { busyWith } from "./busy.mjs";
+import { busyWith, quiet } from "./busy.mjs";
 import { noteChange } from "./changes.mjs";
 import { restoreRig } from "./rig-clear.mjs";
 import { trashOf, GET as REST } from "./mcp-rest.mjs";
-import { boxes, openBox, dropBox } from "./boxes.mjs";
+import { boxes, copyTree, openBox, dropBox } from "./boxes.mjs";
 import { restoreAction } from "./action-routes.mjs";
 import { restoreMotion } from "./motion-routes.mjs";
+import { restoreCells } from "./ready.mjs";
+import { restoreExport } from "./exports.mjs";
 import { versionDo, restoreVersion, rawList, rawName, rawRemove, restoreRaw } from "./versions.mjs";
 
 const fail = (status, message, more) => Object.assign(new Error(message), { status, more });
@@ -50,7 +52,7 @@ function copyOne(ctx, id, taken) {
   calm(id, "复制");
   const from = store.assetDir(id), next = store.newAssetId(), to = store.assetDir(next), now = new Date().toISOString();
   try {
-    fs.cpSync(from, to, { recursive: true, errorOnExist: true, filter: f => f !== path.join(from, "asset.json") && !/\.tmp\d+$/.test(f) });
+    copyTree(from, to, { skip: f => f === path.join(from, "asset.json") || f === path.join(from, "char", "before") || /\.tmp\d+$/.test(f) });
     const made = { ...a, id: next, name: copyName(a.name, taken), createdAt: now, updatedAt: now };
     fs.writeFileSync(path.join(to, "asset.json"), JSON.stringify(made, null, 2), "utf8");
     return made;
@@ -87,10 +89,10 @@ async function vfx(ctx, name, body) {
 async function effectsIn(ctx) {
   try { return (await vfx(ctx, "trash?all=1")).items.map(t => ({ key: `fx:${t.id}`, type: t.folder ? "folder" : "effect", id: null, name: t.name, kind: "", at: +t.id, was: t.was, picture: null })); } catch { return null; }
 }
-const OUT = { actions: restoreAction, versions: restoreVersion, raws: restoreRaw, motions: restoreMotion };
+const OUT = { actions: restoreAction, versions: restoreVersion, raws: restoreRaw, motions: restoreMotion, cells: restoreCells, exports: restoreExport };
 const boxesIn = ctx => boxes(ctx).map(b => {
   const a = b.info.id ? ctx.store.readAsset(b.info.id) : null, pic = b.info.picture ? `/api/things/bin-picture?key=${encodeURIComponent(b.key)}` : a ? `/data/library/${a.id}/${(a.versions.find(v => v.v === a.current) || a.versions.at(-1))?.file}` : null;
-  return { key: b.key, type: b.type.slice(0, -1), id: b.info.id || null, name: b.type === "actions" ? `${a?.name || b.info.of}：${b.name}` : b.name, kind: "", at: b.at, dir: b.dir, picture: pic };
+  return { key: b.key, type: b.type.slice(0, -1), id: b.info.id || null, name: ["actions", "cells"].includes(b.type) ? `${a?.name || b.info.of}：${b.name}` : b.name, kind: "", at: b.at, dir: b.dir, picture: pic };
 });
 const here = ctx => [...assetsIn(ctx), ...rigsIn(ctx), ...boxesIn(ctx)];
 
@@ -135,14 +137,14 @@ export async function handleThingsApi(req, res, url, ctx) {
   const each = async (list, f) => { const ok = [], failed = []; for (const x of list) try { ok.push(await f(x)); } catch (err) { if (!err.status) console.error(err); failed.push({ ...(typeof x === "string" ? (x.includes(":") ? { key: x } : { id: x, name: store.readAsset(x)?.name || "" }) : { id: x.id, name: store.readAsset(x.id)?.name || "" }), error: err.message, ...(err.exists ? { exists: true } : {}) }); } return { ok, failed }; };
 
   if (what === "POST copy") {
-    const taken = new Set(store.listAssets("").map(a => a.name)), r = await each(idsOf(b.ids), id => copyOne(ctx, id, taken));
+    const taken = new Set(store.listAssets("").map(a => a.name)), r = await each(idsOf(b.ids), async id => { await quiet(id); return copyOne(ctx, id, taken); });
     for (const a of r.ok) tell(a.id, a.name, `复制出了「${a.name}」`);
     yes({ made: r.ok, failed: r.failed });
   } else if (what === "POST remove") {
     const ids = idsOf(b.ids);
     let holders = [];
     try { holders = [...new Set(REST.weapons(ctx).items.filter(w => ids.includes(w.id)).flatMap(w => w.held_by))]; } catch { /* only not said */ }
-    const r = await each(ids, id => removeOne(ctx, id));
+    const r = await each(ids, async id => { await quiet(id); return removeOne(ctx, id); });
     for (const a of r.ok) tell(a.id, a.name, `删掉了「${a.name}」`);
     yes({ gone: r.ok, failed: r.failed, held: holders });
   } else if (what === "POST edit") {
@@ -172,7 +174,7 @@ export async function handleThingsApi(req, res, url, ctx) {
   } else if (what === "POST restore") {
     // (what went last comes back first: then everything finds its old place)
     const num = k => +(/(\d{10,})$/.exec(k)?.[1] || 0), r = await each(idsOf(b.keys, "keys").sort((p, q) => num(q) - num(p)), async key => ({ key, ...await restoreOne(ctx, key, b) }));
-    for (const t of r.ok) if (t.id) tell(t.id, t.name, t.text, t.type === "rig" ? { what: "restore", rev: t.rev } : t.type === "action" ? { what: "actions", list: true, rev: t.rev } : {});
+    for (const t of r.ok) if (t.id) tell(t.id, t.name, t.text, t.type === "rig" ? { what: "restore", rev: t.rev } : t.type === "action" ? { what: "actions", list: true, rev: t.rev } : t.type === "cell" ? { what: "cells", act: t.act, list: true } : {});
     yes({ back: r.ok, failed: r.failed });
   } else if (what === "POST empty") {
     if (b.sure !== true) throw fail(400, "彻底删掉要先问过他（sure）");

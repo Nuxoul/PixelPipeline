@@ -2,17 +2,20 @@
  * Router: #/<page>/<arg>?k=v — each page module exports render(el, ctx) and optionally leave() and
  * mayLeave(go): false = stay (unsaved work; the page asks the user and calls go() when leaving is fine).
  * unsaved() and bookmark(): what restart.js asks before it loads the page again.
+ * The top bar has 素材, 出图, 设置; the two pages of a character (#/character/<id>, #/rig/<id>) belong to 素材. Without an id they are the tab 人物 there.
  */
 import { h, api } from "./util.js";
 import { icon } from "./icons.js";
 import { watchLife, pageOpened } from "./restart.js";
+import { themeButton } from "./theme.js";
+import { openShortcuts } from "./shortcuts.js";
 
 const PAGES = [
+  { id: "library", title: "素材", ico: "library", load: () => import("./library.js") },
   { id: "generate", title: "出图", ico: "sparkle", load: () => import("./generate.js") },
-  { id: "character", title: "人物动画", ico: "character", load: () => import("./character.js") },
-  { id: "rig", title: "骨骼", ico: "bone", load: () => import("./rig.js") },
-  { id: "library", title: "素材库", ico: "library", load: () => import("./library.js") },
-  { id: "settings", title: "设置", ico: "settings", load: () => import("./settings.js") }
+  { id: "settings", title: "设置", ico: "settings", load: () => import("./settings.js") },
+  { id: "character", under: "library", load: () => import("./character.js") },
+  { id: "rig", under: "library", load: () => import("./rig.js") }
 ];
 
 let current = null;
@@ -22,9 +25,12 @@ const nav = document.getElementById("nav");
 const main = document.getElementById("main");
 let shownUrl = location.href;   // the address of the page on screen
 
-for (const p of PAGES) {
+for (const p of PAGES) if (!p.under) {
   nav.append(h("a", { href: `#/${p.id}`, "data-page": p.id }, icon(p.ico, 15), h("span", {}, p.title)));
 }
+
+document.getElementById("top-tools").append(themeButton(), h("button", { type: "button", class: "btn ghost sm", "data-act": "keys", title: "所有快捷键 (?)", onclick: openShortcuts }, icon("keyboard", 15), "快捷键"));
+document.addEventListener("keydown", e => { if (e.key === "?" && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !e.target.closest?.("input, textarea, select, [contenteditable]") && !document.querySelector(".modal-mask")) { e.preventDefault(); openShortcuts(); } });
 
 async function route() {
   const target = location.href;
@@ -32,13 +38,15 @@ async function route() {
     history.replaceState(null, "", shownUrl);
     return;
   }
-  shownUrl = target;
-  const raw = location.hash.replace(/^#\/?/, "") || "generate";
+  // (the lists of characters were pages of their own once)
+  if (/^#\/(character|rig)\/?(\?|$)/.test(location.hash)) history.replaceState(null, "", "#/library?kind=character");
+  shownUrl = location.href;
+  const raw = location.hash.replace(/^#\/?/, "") || "library";
   const [pathPart, queryPart = ""] = raw.split("?");
   const [pageId, ...rest] = pathPart.split("/");
   const page = PAGES.find(p => p.id === pageId) || PAGES[0];
   for (const a of nav.children) {
-    const active = a.dataset.page === page.id;
+    const active = a.dataset.page === (page.under || page.id);
     a.classList.toggle("on", active);
     a.setAttribute("aria-current", active ? "page" : "false");
   }

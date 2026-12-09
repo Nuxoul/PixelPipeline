@@ -46,7 +46,12 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
   const cw = num(p.canvas?.[0] ?? preset.size?.[0] ?? 32, 1, 1024), ch = num(p.canvas?.[1] ?? preset.size?.[1] ?? 32, 1, 1024);
   const align = h("select", { class: "inp" }, h("option", { value: "center" }, "居中"), h("option", { value: "bottom" }, "脚底贴底边"));
   align.value = p.align;
-  const zoomSel = h("select", { class: "inp", "aria-label": "缩放倍数" }, h("option", { value: "fit" }, "适合大小"), ...[1, 2, 4, 8, 12, 16].map(z => h("option", { value: z }, `${z} 倍`)));
+  let zoom = "fit";
+  const zoomSel = h("div", { class: "seg", role: "group", "aria-label": "缩放倍数" }, ["fit", 1, 2, 4, 8, 16].map(z => h("button", { type: "button", class: z === zoom ? "on" : "", "data-seg": `zoom:${z}`, onclick: e => { zoom = z; for (const b of zoomSel.children) b.classList.toggle("on", b === e.currentTarget); show(); } }, z === "fit" ? "适合" : `${z}×`)));
+  // the ground behind both pictures: a light rim or a dark line is only seen on one of them
+  const GROUND = { checker: "格子", "flat-light": "浅底", "flat-dark": "深底" }, ground = localStorage.getItem("pp.cleanupGround") in GROUND ? localStorage.getItem("pp.cleanupGround") : "checker", boxes = () => el.querySelectorAll(".cleanup-view .pic-box");
+  const onGround = g => { for (const b of boxes()) { b.classList.remove(...Object.keys(GROUND)); b.classList.add(g); } for (const b of groundSel.children) b.classList.toggle("on", b.dataset.seg === `ground:${g}`); };
+  const groundSel = h("div", { class: "seg", role: "group", "aria-label": "底色" }, Object.entries(GROUND).map(([g, t]) => h("button", { type: "button", "data-seg": `ground:${g}`, onclick: () => { localStorage.setItem("pp.cleanupGround", g); onGround(g); } }, t)));
   const editedNote = h("div", { class: "callout warn hidden" }, icon("warn", 15), h("span", {}, "手改过。再调左边参数会重新整理，手改的内容会丢。"));
   const resultDimTag = h("span", { class: "tag blue" }, "—");
 
@@ -70,7 +75,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
   function show() {
     if (!result) return;
     const box = out.parentElement;
-    const z = zoomSel.value === "fit" ? fitScale(result.w, result.h, (box?.clientWidth || 420) - 24, 420) : +zoomSel.value;
+    const z = zoom === "fit" ? fitScale(result.w, result.h, (box?.clientWidth || 420) - 24, 420) : zoom;
     drawScaled(out, result.rgba, result.w, result.h, z, { checker: false });
   }
 
@@ -176,7 +181,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
         h("div", { class: "cleanup-pane" },
           h("div", { class: "cleanup-pane-head" },
             h("span", { class: "section-title", style: { margin: 0 } }, "AI 原图"),
-            h("span", { class: "tag mono" }, `${raw.w}×${raw.h}`)),
+            h("span", { class: "tag mono" }, `${raw.w}×${raw.h}`), h("span", { class: "grow" }), groundSel),
           h("div", { class: "checker pic-box" }, rawImg)),
         h("div", { class: "cleanup-pane" },
           h("div", { class: "cleanup-pane-head" },
@@ -191,7 +196,7 @@ export async function createCleanup({ src, rawFile = null, preset = {}, params =
     c.addEventListener("input", c.type === "number" || c.tagName === "TEXTAREA" ? typing : schedule);
     c.addEventListener("change", schedule);
   }
-  zoomSel.addEventListener("change", show);
+  onGround(ground);
   run();
   return { el, getResult: () => { flush(); return result; } };
 }

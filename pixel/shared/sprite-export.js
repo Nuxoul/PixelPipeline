@@ -117,7 +117,7 @@ export function cleanLayers(layers, frames) {
 
 /** Chinese lines for animations that should have layers but export as plain ones (layers missing / not fitting) */
 export const layerWarnings = animations => (animations || []).filter(a => a?.frames?.length && (a.layersError || (a.layers && !cleanLayers(a.layers, a.frames))))
-  .map(a => `动画「${a.name}」：${a.layersError || "前后两层的图和动画对不上（张数或大小不一样）"}，这段先按不分层导出（武器会整个盖在身体前面或后面）。在骨骼编辑器里重新烘一次、再到人物动画页存一次就好。`);
+  .map(a => `动画「${a.name}」：${a.layersError || "前后两层的图和动画对不上（张数或大小不一样）"}，这段先按不分层导出（武器会整个盖在身体前面或后面）。在「骨骼与特效」里打开一次这个人物，再导出就好。`);
 
 export const LAYER_SPACE = "layers (skeleton animations): every frame is also split in two pictures of the same size and place — back = the body behind the weapon, front = the near arm / hand in front of it (back + front = the whole frame). Draw back, then the weapon on the hand point, then front, all on the same frame. On frames where the weapon goes behind the body (hand.behind) draw the weapon first; skeleton frames then have an empty back and everything in front, so back → weapon → front gives the same picture";
 

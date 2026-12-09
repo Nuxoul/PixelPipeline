@@ -17,6 +17,8 @@ export function createFollow(R) {
   let clash = null;    // { data (as on the disk), by, text }
   let news = [];       // changes that came while he had something in his hands that can't be interrupted
   let looking = false;
+  let deciding = false;   // he has chosen, it is being done
+  let reading = 0;        // saving was refused, the other version is being read
 
   function open(s) {
     S = s;
@@ -36,7 +38,7 @@ export function createFollow(R) {
     if (!S?.doc) return;
     if (c.what === "motion" && c.by === "mcp") { R.motionsChanged(); toast(`AI 刚${c.text}`, "ok"); return; }
     if (!c.reset && c.id !== S.id) return;
-    if (c.what === "actions" || c.what === "undo") { const s = S; api(`/api/character/${s.id}/work`).then(({ work }) => { if (S === s) { s.work = work; R.redraw(); } }).catch(() => null);
+    if (c.what === "actions" || c.what === "undo") { const s = S; api(`/api/character/${s.id}/work?again`).then(({ work }) => { if (S === s) { s.work = work; R.redraw(); } }).catch(() => null);
       // (another list of actions, here or in another window: only that is read again)
       if (c.what === "actions") { if (c.by === "mcp") toast(`AI 刚${c.text}`, "ok"); R.acts(c).then(only => { if (!only && S === s) { news.push(c); look(); } }).catch(err => console.warn("actions:", err.message)); return; } }
     if (c.by === "mcp" && c.rev && c.rev === S.rev) { if (c.what === "bake") toast(`AI 刚${c.text}`, "ok"); return; }
@@ -63,11 +65,11 @@ export function createFollow(R) {
 
   /** there is no skeleton any more */
   function gone({ by, text, undo }) {
-    if (R.dirty()) { clash = { cleared: true, by, text }; draw(); return; }
+    if (R.dirty()) { clash = { cleared: true, by, text }; draw(); R.decided(); return; }
     R.reopen(S.id);
     if (by === "mcp") said(by, "clear", text, undo); else toast("这个人物的骨骼在另一个窗口里清掉了", "ok");
   }
-  const goneBar = btn => [h("span", { class: "grow" }, h("b", {}, clash.by === "mcp" ? "AI 把这个人物的骨骼清掉了。" : "这个人物的骨骼在别处清掉了。"), "你这边还有没保存的改动。"),
+  const goneBar = btn => [h("span", { class: "grow" }, h("b", {}, clash.by === "mcp" ? "AI 把这个人物的骨骼清掉了。" : "这个人物的骨骼在别处清掉了。"), "你这边也有刚改的。"),
     btn("gone-back", "primary", "放回去，留着我的", "骨骼恢复，再保存你的改动", () => end(async () => {
       const { rev } = await api(`/api/rig-clear/${S.id}/restore`, { method: "POST", body: {} });
       S.rev = rev;
@@ -76,8 +78,12 @@ export function createFollow(R) {
     btn("gone-ok", "", "清掉吧", "你没保存的改动就没有了", () => end(async () => { R.reopen(S.id); }))];
 
   async function decide(data, { by, what, text, undo }) {
-    const s = S;
-    if (R.dirty() || !(await R.take(data, { onlyClean: true }))) { if (S === s) { clash = { data, by, text }; draw(); } return; }
+    const s = S, rev = s.rev;
+    if (R.dirty() || !(await R.take(data, { onlyClean: true }))) {
+      // (reading it took a while: saving has met the same version meanwhile and he is being asked already, or has chosen)
+      if (S === s && s.rev === rev && clash?.data?.rev !== data.rev) { clash = { data, by, text }; draw(); R.decided(); }
+      return;
+    }
     said(by, what, text, undo);
   }
   function said(by, what, text, undo) {
@@ -119,7 +125,7 @@ export function createFollow(R) {
     const btn = button;
     box.replaceChildren(h("div", { class: "callout warn rig-notice", "data-notice": "clash" }, icon("warn", 15),
       h("span", { class: "grow" }, h("b", {}, ai ? "AI 也改了这个人物" : "你在另一个窗口里也改了这个人物"), ai && clash.text ? `：${clash.text}。` : "。",
-        both && d.mine.length ? `你改的是${names(d.mine)}，不冲突。` : "你这边还有没保存的改动。"),
+        both && d.mine.length ? `你改的是${names(d.mine)}，不冲突。` : "你这边也有刚改的。"),
       both ? btn("clash-both", "primary", "都要", "两边改的都留着，然后保存", () => end(async () => { await R.take(clash.data, { keep: d.mine }); if (await R.save()) toast("两边改的都留下了", "ok"); })) : null,
       btn("clash-mine", both ? "" : "primary", ai ? "用我的" : "用这边的", ai ? "保存你的，AI 改的不要了" : "保存这边的，那边改的不要了", () => end(async () => { S.rev = clash.data.rev; if (!d) S.savedSlice = null; /* other parts are on the disk: his cut has to go along */ if (await R.save()) toast(ai ? "用了你的" : "用了这边的", "ok"); })),
       btn("clash-theirs", "", ai ? "用 AI 的" : "用那边的", d ? "你没保存的先放一边，按 Ctrl+Z 还能找回来" : "你没保存的就没有了", () => end(async () => {
@@ -129,17 +135,25 @@ export function createFollow(R) {
       }))));
   }
   /** f → false = he would rather think about it */
-  async function end(f) { const c = clash; if ((await f()) !== false && clash === c) clash = null; }
+  async function end(f) { const c = clash; deciding = true; try { if ((await f()) !== false && clash === c) clash = null; } finally { deciding = false; R.decided(); } }
 
   /** saving met another version on the disk (the 409's body) */
   async function refused(r) {
-    const s = S, data = await api(`/api/rig/${s.id}`);
+    const s = S;
+    let data;
+    reading++;
+    try { data = await api(`/api/rig/${s.id}`); } catch (err) { if (S === s) setTimeout(R.decided); throw err; } finally { reading--; }   // (no answer: saving tries again)
     if (S !== s) return;
-    if (!data.rig) { clash = { cleared: true, by: r.by, text: r.text || "" }; draw(); toast("这个人物的骨骼在别处清掉了，先选一下", "err"); return; }
+    if (!data.rig) { clash = { cleared: true, by: r.by, text: r.text || "" }; draw(); R.decided(); toast("这个人物的骨骼在别处清掉了，先选一下", "err"); return; }
     clash = { data, by: r.by, text: r.by === "mcp" ? r.text || "" : "" };
     draw();
+    R.decided();
     toast(r.by === "mcp" ? "AI 刚改过这个人物，先选一下用哪边的" : "这个人物在别处改过，先选一下用哪边的", "err");
   }
 
-  return { open, close, refused, look: draw };
+  /** both changed it and he hasn't chosen yet: nothing is saved until then */
+  const clashing = () => Boolean(clash) && !deciding;
+  /** … or what he chose is being done: no saving by itself now, the choice does its own */
+  const asking = () => Boolean(clash) || reading > 0;
+  return { open, close, refused, clashing, asking, look: draw };
 }

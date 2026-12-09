@@ -392,15 +392,18 @@ async function handleApi(req, res, url) {
     }
     if (sub === "export" && m === "POST") {
       const b = await readJsonBody(req);
-      return sendJson(res, 200, { ok: true, ...await exportAsset(asset, b.options || {}) });
+      return sendJson(res, 200, { ok: true, ...await (await import("./lib/exports.mjs")).exportFrom(ctx, store.readAsset(id) || asset, b.options) });
     }
   }
 
   if (p.startsWith("/api/actions/") && await (await import("./lib/action-routes.mjs")).handleActionsApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/things/") && await (await import("./lib/things.mjs")).handleThingsApi(req, res, url, ctx)) return;
 
+  if (p === "/api/exports" && m === "GET") return sendJson(res, 200, { ok: true, items: (await import("./lib/exports.mjs")).listExports(ctx) });
   if (p === "/api/atlas" && m === "POST") {
     const b = await readJsonBody(req);
+    // (characters as they are now: the pages have no button for it any more)
+    for (const id of Array.isArray(b.assetIds) ? b.assetIds : []) if (store.readAsset(id)?.animations?.length && fs.existsSync(path.join(store.assetDir(id), "char", "work.json"))) await (await import("./lib/ready.mjs")).makeReady(ctx, id, { only: true }).catch(err => console.error(err));
     return sendJson(res, 200, { ok: true, ...await exportAtlas(b.assetIds, b.options || {}) });
   }
 
@@ -415,6 +418,7 @@ async function handleApi(req, res, url) {
   if (p === "/api/changes" && m === "GET") return (await import("./lib/changes.mjs")).handleChangesApi(req, res, url, ctx);
   if (p.startsWith("/api/mcp/") && await (await import("./lib/mcp-routes.mjs")).handleMcpApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/character/") && await handleCharacterApi(req, res, url, ctx)) return;
+  if (p.startsWith("/api/rig-before/") && await (await import("./lib/rig-before.mjs")).handleBeforeApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/rig-clear/") && await (await import("./lib/rig-clear.mjs")).handleRigClearApi(req, res, url, ctx)) return;
   if (p.startsWith("/api/rig/") && await (await import("./lib/rig-routes.mjs")).handleRigApi(req, res, url, ctx)) return;
   if (/^\/api\/motions(\/|$)/.test(p) && await (await import("./lib/motion-routes.mjs")).handleMotionApi(req, res, url, ctx)) return;

@@ -91,7 +91,7 @@ export function createFeet(H) {
       const rig = H.rigNow(), o = F.footOrder(rig, s.stand), refs = o.refs.map(im => { const q = D.solidRef(im, "transparent"); return enlargeToDataUrl(q.rgba, q.w, q.h, 512); });
       const r = await generateImages({ serviceId: p.serviceId, model: p.model, prompt: o.prompt, n: 1, size: o.size, refImages: refs, extra: p.format !== "openai-chat" ? { background: "transparent", output_format: "png" } : {} }), raw = await loadRgba(r.images[0].url);
       if (S !== s) return;
-      setSides(F.footSides(rig, raw, C.paletteOf(s.stand.rgba)), "朝前的脚画好了，动起来就会用它，还没保存。不满意可以再画一次，或者点「画」自己改");
+      setSides(F.footSides(rig, raw, C.paletteOf(s.stand.rgba)), "朝前的脚画好了，动起来就会用它。不满意可以再画一次，或者点「画」自己改");
     } catch (err) { toast(`没画成：${err.message}`, "err"); } finally { done(); }
   }
 
@@ -120,7 +120,7 @@ export function createFeet(H) {
       ...(need.length === feet.length && need.length ? [h("div", { class: "muted xs" }, "站立图上两只脚都对着外面，走起来会像横着挪。画一只朝前的，动起来就自动用它。")] : []));
       pics.classList.toggle("hidden", !pics.childElementCount);
     });
-    return H.group("脚", seg, pics);
+    return H.group("脚的朝向", seg, pics);
   }
   return { load, dress, fill, news, toSave, saved, box, open: s => { S = s; } };
 }

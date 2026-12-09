@@ -24,7 +24,9 @@ export function createActs(R) {
       more: l => [...(l.length === 1 ? [{ label: "英文名…", icon: "edit", act: "act-id", run: () => askId(l[0]) }] : []), { label: "加一个动作", icon: "plus", act: "act-add", run: add }]
     });
     T.show(S.data.actions);
-    return h("div", { class: "rig-tabs-box" }, tabs, h("button", { type: "button", class: "btn ghost icon-only sm", "data-act": "add-action", title: "加一个动作", "aria-label": "加一个动作", onclick: add }, icon("plus", 13)));
+    const now = () => S.data.actions.find(a => a.id === S.act), small = (act, ico, title, run, cls = "") => h("button", { type: "button", class: `btn ghost icon-only sm ${cls}`, "data-act": act, title, "aria-label": title, onclick: run }, icon(ico, 13));
+    return h("div", { class: "rig-tabs-box" }, tabs, h("button", { type: "button", class: "btn ghost sm", "data-act": "add-action", title: "加一个动作", onclick: add }, icon("plus", 13), "加动作"),
+      small("act-rename", "edit", "给这个动作改名（双击名字也行）", () => T.rename(S.act)), small("act-copy", "copy", "把这个动作复制一份", () => both("copy", [now()])), small("act-remove", "trash", "删掉这个动作（能撤销）", () => both("remove", [now()]), "danger"));
   }
   function close() { T?.destroy(); T = S = tabs = null; }
 
@@ -50,12 +52,12 @@ export function createActs(R) {
 
   /** what is on the disk: the list, and the poses of actions that weren't here. map: { from: to } = another id */
   async function reread({ select = null, map = null, data = null } = {}) {
-    const s = S, [d, { work }] = await Promise.all([data || api(`/api/rig/${s.id}`), api(`/api/character/${s.id}/work`)]);
+    const s = S, [d, { work }] = await Promise.all([data || api(`/api/rig/${s.id}`), api(`/api/character/${s.id}/work?again`)]);
     if (S !== s || !d.rig) return;
     const clean = !R.dirty(), was = s.doc.anims, from = Object.fromEntries(Object.entries(map || {}).map(([a, b]) => [b, a]));
     s.data = { ...s.data, actions: d.actions, rig: d.rig }; s.work = work; s.rev = d.rev;
     s.doc.anims = Object.fromEntries(d.actions.map(a => [a.id, was[from[a.id] || a.id] || R.loadAnim(a, d.rig)]));
-    for (const k of ["fresh", "mine", "stale"]) s.news[k] = s.news[k].map(a => map?.[a] || a).filter(a => s.doc.anims[a]);
+    for (const k of ["fresh", "mine"]) s.news[k] = s.news[k].map(a => map?.[a] || a).filter(a => s.doc.anims[a]);
     s.derived.clear();
     const now = map?.[s.act] || s.act, next = select && s.doc.anims[select] ? select : s.doc.anims[now] ? now : d.actions[Math.min(Math.max(0, Object.keys(was).indexOf(s.act)), d.actions.length - 1)].id;
     if (clean) s.saved = R.docKey();
@@ -95,7 +97,7 @@ export function createActs(R) {
     const id = S.id, r = await send(at(id), { do: "add" }, { select: x => x.act });
     if (!r) return;
     let keys = null;
-    keep(`${r.text}。双击名字改名，点「换一个动作…」挑动作`, { undo: async () => { const x = await send(at(id), { do: "remove", acts: [r.act] }); if (x) keys = x.keys; return Boolean(x); }, redo: async () => Boolean(await send(...gone(keys), { select: x => x.back[0].act })) });
+    keep(`${r.text}。双击名字改名，点「换动作 / AI…」挑动作`, { undo: async () => { const x = await send(at(id), { do: "remove", acts: [r.act] }); if (x) keys = x.keys; return Boolean(x); }, redo: async () => Boolean(await send(...gone(keys), { select: x => x.back[0].act })) });
     T?.rename(r.act);
   }
   function askId(a) {

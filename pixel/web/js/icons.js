@@ -47,6 +47,9 @@ const PATHS = {
   sound: '<path d="M2.5 6.2v3.6h2.4L8.2 12.6V3.4L4.9 6.2z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"/>',
   soundOff: '<path d="M2.5 6.2v3.6h2.4L8.2 12.6V3.4L4.9 6.2z"/><path d="M10.8 6l3.4 4M14.2 6l-3.4 4"/>',
   external: '<path d="M6 3h7v7M13 3L6 10M11 10v3H3V5h3"/>',
+  sun: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/>',
+  moon: '<path d="M13 9.6A5.6 5.6 0 0 1 6.4 3a5.6 5.6 0 1 0 6.6 6.6z"/>',
+  keyboard: '<rect x="1.5" y="4" width="13" height="8.5" rx="1.4"/><path d="M4 6.8h.1M6.6 6.8h.1M9.3 6.8h.1M12 6.8h.1M5 10h6"/>',
   bookmark: '<path d="M4 2.5h8v11l-4-2.8-4 2.8z"/>'
 };
 

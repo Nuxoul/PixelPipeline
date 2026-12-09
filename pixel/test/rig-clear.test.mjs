@@ -15,7 +15,7 @@ import { connect } from "./mcp-client.mjs";
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? "OK  " : "FAIL"} ${msg}`); if (!ok) fails++; };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), sleep = ms => new Promise(r => setTimeout(r, ms));
-const HERE = path.dirname(fileURLToPath(import.meta.url)), TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pp-clear-")), DATA = path.join(TMP, "data"), VFX = path.join(TMP, "vfx-studio"), WIN = process.platform === "win32";
+const HERE = path.dirname(fileURLToPath(import.meta.url)), TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pp-clear-")), DATA = path.join(TMP, "数据"), VFX = path.join(TMP, "vfx-studio"), WIN = process.platform === "win32";
 const free = port => new Promise(ok => { const s = net.createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
 const ports = [];
 for (let p = 14560; p <= 14590 && ports.length < 3; p++) if (await free(p)) ports.push(p);

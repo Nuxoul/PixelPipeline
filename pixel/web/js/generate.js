@@ -1,17 +1,20 @@
-/** 出图：描述 + 预设 → AI 出图 → 挑一张 → 整理成像素 → 存进素材库 */
+/** 出图：左边写要什么（「生成」一直看得见），右边上面是图（本次出图 / 以前的图），点一张就在下面整理成像素 → 存进素材库 */
 import { h, api, toast, navigate, session, getPresets, generateImages } from "./util.js";
 import { servicePicker, refDropZone } from "./widgets.js";
 import { createCleanup } from "./cleanup.js";
 import { stylePicker, styleRefsAsDataUrls } from "./styles.js";
 import { icon } from "./icons.js";
-import { createThings, askName, done } from "./things.js";
+import { createThings, askName, done, fold } from "./things.js";
 import { isCharacterKind, formFor, genPrompt } from "/shared/gen-prompt.js";
 
 const LS = "pp.generateForm.v1";
-const SS = "pp.generateResults.v1";
+const SS = "pp.generateResults.v1", NOW = "pp.generateNow";
 const state = { picked: null };
 /** what was asked for, of pictures from before it was written down (data/raw.json) */
 const asked = new Map((() => { try { return JSON.parse(sessionStorage.getItem(SS)) || []; } catch { return []; } })().map(r => [r.file, r.meta]));
+/** what was drawn since this window was opened: 本次出图 (the rest is 以前的图) */
+const now = new Set((() => { try { return JSON.parse(sessionStorage.getItem(NOW)) || [...asked.keys()]; } catch { return [...asked.keys()]; } })());
+const drawn = files => { for (const f of files) now.add(f); try { sessionStorage.setItem(NOW, JSON.stringify([...now].slice(-200))); } catch { /* only not after loading the page again */ } };
 let things = null;
 export function leave() { things?.destroy(); things = null; }
 
@@ -88,9 +91,10 @@ export async function render(el) {
   for (const c of [subject, w, hh, view, bgSel, outline, colors]) { c.addEventListener("input", refreshPrompt); c.addEventListener("change", refreshPrompt); }
   for (const c of [view, bgSel, pivot, size]) c.addEventListener("change", updateMoreSummary);
 
-  const resultsCount = h("span", { class: "tag" }, "0 张");
+  let show = now.size ? "now" : "old";
+  const which = h("div", { class: "seg", role: "tablist" });
   const results = h("div", { class: "thumbs gen-gallery" });
-  const work = h("div", { class: "stack" });
+  const work = h("div", { class: "stack" }), right = h("div", { class: "gen-right" });
 
   function formValues() {
     return { v: 2, kind: kindSel.value, subject: subject.value, w: +w.value, h: +hh.value, view: view.value, bg: bgSel.value, outline: outline.checked, colors: +colors.value, pivot: pivot.value, n: +n.value, size: size.value };
@@ -129,6 +133,7 @@ export async function render(el) {
       progressBar.classList.add("hidden");
       statusText.textContent = `出了 ${r.images.length} 张，用了 ${(r.ms / 1000).toFixed(1)} 秒${r.errors?.length ? `；有 ${r.errors.length} 次失败：${r.errors[0]}` : ""}`;
       find.value = "";
+      drawn(r.images.map(i => i.file)); show = "now";
       await load();
       const first = T.items().find(x => x.file === r.images[0]?.file);
       if (first) open(first);
@@ -147,23 +152,38 @@ export async function render(el) {
   const when = t => { const d = new Date(t), p2 = x => String(x).padStart(2, "0"); return `${d.getMonth() + 1}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; }, post = (name, body) => api(`/api/things/${name}`, { method: "POST", body });
   /** (a picture nobody wrote anything down about: as the form is now) */
   const metaOf = r => r.meta || asked.get(r.file) || { ...formValues(), subject: r.name || "", finalPrompt: "", style: null, source: null };
+  const bar = h("div", { class: "pick-bar hidden" }), save = l => { for (const r of l) h("a", { href: r.url, download: r.file }).click(); };
   const T = things = createThings({
     grid: results, local: true, key: r => r.file, name: r => r.name || asked.get(r.file)?.subject || "没写描述的图",
-    card: r => { const m = r.meta || asked.get(r.file), on = state.picked === r.file; return [h("div", { class: "pic checker" }, h("img", { src: r.url, loading: "lazy", draggable: "false" }), on ? h("span", { class: "thumb-badge gen-now" }, "正在整理") : ""), h("div", { class: "thumb-meta" }, m?.w ? h("span", { class: "tag mono" }, `${m.w}×${m.h}`) : null, h("span", { class: "muted xs" }, when(r.at)))]; },
+    box: right,
+    card: r => { const m = r.meta || asked.get(r.file), on = state.picked === r.file; return [h("div", { class: "pic checker" }, h("img", { src: r.url, loading: "lazy", draggable: "false" }), on ? h("span", { class: "thumb-badge gen-now" }, "正在整理") : ""),
+      [h("div", { class: "thumb-meta" }, m?.w ? h("span", { class: "tag mono" }, `${m.w}×${m.h}`) : null, h("span", { class: "muted xs" }, when(r.at))), h("div", { class: "thing-btns" }, h("button", { type: "button", class: "btn sm", "data-act": "card-open", title: "在下面调好再存（点图也行）", onclick: () => open(r) }, "整理"), h("button", { type: "button", class: "btn sm", "data-act": "card-keep", title: "自动整理，直接存进素材库", onclick: () => keep([r]) }, "直接存"))]]; },
     open: r => open(r),
     rename: async (r, name) => { const was = (await post("raw", { do: "name", file: r.file, name })).before; r.name = name; done(`改名叫「${name}」了`, async () => { await post("raw", { do: "name", file: r.file, name: was }); await load(); }); return true; },
     remove: async l => {
       const keys = [], used = new Set();
-      try { for (const r of l) { const x = await post("raw", { do: "remove", file: r.file }); keys.push(x.key); for (const u of x.used) used.add(u); if (state.picked === r.file) { state.picked = null; work.innerHTML = ""; } } } catch (e) { toast(`没删掉：${e.message}`, "err"); }
+      try { for (const r of l) { const x = await post("raw", { do: "remove", file: r.file }); keys.push(x.key); for (const u of x.used) used.add(u); if (state.picked === r.file) { state.picked = null; work.innerHTML = ""; right.classList.remove("working"); } } } catch (e) { toast(`没删掉：${e.message}`, "err"); }
       await load();
       if (keys.length) done(`删掉了 ${keys.length} 张图${used.size ? `。「${[...used].slice(0, 3).join("」「")}」重新切的时候要用它` : ""}`, async () => { const b = await post("restore", { keys }); await load(); if (b.failed.length) throw new Error(b.failed[0].error); });
     },
     more: l => [...(l.length === 1 ? [{ label: "整理成像素", icon: "sliders", act: "raw-open", run: () => open(l[0]) }, { label: "照这个再出一张", icon: "sparkle", act: "raw-again", run: () => { const m = metaOf(l[0]); session.generateFrom = m; navigate("#/generate"); } }] : []),
-      { label: l.length > 1 ? `自动整理，${l.length} 张都存进素材库` : "自动整理，存进素材库", icon: "library", act: "raw-keep", run: () => keep(l) }, { label: l.length > 1 ? `下载 ${l.length} 张原图` : "下载原图", icon: "download", act: "raw-save", run: () => { for (const r of l) h("a", { href: r.url, download: r.file }).click(); } }],
-    empty: () => h("div", { class: "empty-state compact", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, icon("image", 20)), h("div", { class: "empty-state-title" }, find.value.trim() ? "没找到" : "还没有生成的图"), h("div", { class: "empty-state-desc" }, find.value.trim() ? "换个词试试。以前的图没有记下描述，搜不到。" : "在左边填好描述，点「生成像素图」，出的图都在这里，以后也找得到。"))
+      { label: l.length > 1 ? `自动整理，${l.length} 张都存进素材库` : "自动整理，存进素材库", icon: "library", act: "raw-keep", run: () => keep(l) }, { label: l.length > 1 ? `下载 ${l.length} 张原图` : "下载原图", icon: "download", act: "raw-save", run: () => save(l) }],
+    picked: l => {
+      bar.classList.toggle("hidden", !l.length);
+      bar.replaceChildren(h("span", { class: "pick-count" }, `已选 ${l.length} 张`), h("button", { class: "btn sm ghost", onclick: () => T.none() }, "取消"), h("span", { class: "grow" }), h("button", { class: "btn sm primary", "data-act": "bar-keep", onclick: () => keep(l) }, icon("library", 13), "自动整理，都存进素材库"), h("button", { class: "btn sm", "data-act": "bar-save", onclick: () => save(l) }, icon("download", 13), "下载原图"), h("button", { class: "btn sm danger", "data-act": "bar-remove", onclick: () => T.remove(l) }, icon("trash", 13), "删除"));
+    },
+    empty: () => h("div", { class: "empty-state compact", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, icon("image", 20)), h("div", { class: "empty-state-title" }, find.value.trim() ? "没找到" : show === "now" ? "这次还没有出图" : "还没有生成的图"), h("div", { class: "empty-state-desc" }, find.value.trim() ? "换个词试试。以前的图没有记下描述，搜不到。" : "在左边填好描述，点「生成像素图」，出的图都在这里，以后也找得到。"))
   });
   async function load(count = 24) {
-    try { const r = await api(`/api/things/raws?n=${Math.min(200, count)}&q=${encodeURIComponent(find.value.trim())}`); if (things !== T) return; resultsCount.textContent = `${r.total} 张`; T.show(r.items); moreBtn.classList.toggle("hidden", r.items.length >= r.total || r.items.length >= 200); } catch (e) { toast(`画过的图读不出来：${e.message}`, "err"); }
+    try {
+      // (本次: those few; 以前的: the pages of all without them)
+      const r = await api(`/api/things/raws?n=${show === "now" ? 200 : Math.min(200, count + now.size)}&q=${encodeURIComponent(find.value.trim())}`);
+      if (things !== T) return;
+      const mine = r.items.filter(i => now.has(i.file)), rest = r.items.filter(i => !now.has(i.file)).slice(0, count), old = Math.max(0, r.total - mine.length);
+      which.replaceChildren(...[["now", "本次出图", mine.length], ["old", "以前的图", old]].map(([k, t, n]) => h("button", { type: "button", role: "tab", class: show === k ? "on" : "", "aria-selected": String(show === k), "data-seg": `gen:${k}`, onclick: () => { show = k; load(); } }, t, h("i", {}, String(n)))));
+      T.show(show === "now" ? mine : rest);
+      moreBtn.classList.toggle("hidden", show === "now" || rest.length >= old || r.items.length >= 200);
+    } catch (e) { toast(`画过的图读不出来：${e.message}`, "err"); }
   }
   let typing = 0;
   find.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => load(), 250); });
@@ -182,6 +202,7 @@ export async function render(el) {
     r = { ...r, meta: metaOf(r) };
     for (const el of results.children) { el.querySelector(".gen-now")?.remove(); if (el.dataset.id === r.file) el.querySelector(".pic").append(h("span", { class: "thumb-badge gen-now" }, "正在整理")); }
     work.innerHTML = "";
+    right.classList.add("working");
     const name = h("input", { class: "inp", value: (r.name || r.meta.subject || "未命名").slice(0, 30) });
     const tags = h("input", { class: "inp", placeholder: "空格分开，如 药水 消耗品" });
     const kindObj = presets.kinds.find(k => k.id === String(r.meta.kind || "").split(":")[0]) || {};
@@ -207,89 +228,42 @@ export async function render(el) {
         work.prepend(h("div", { class: "card ok-card row center" },
           icon("check", 16),
           h("span", { class: "grow" }, h("b", {}, `已存进素材库：${a.name}`)),
-          isCharacterKind(presets, a.kind) ? h("button", { class: "btn sm primary", onclick: () => navigate(`#/character/${a.id}`) }, icon("character", 13), "去做人物动画") : "",
-          h("button", { class: "btn sm", onclick: () => navigate(`#/library/${a.id}`) }, "在素材库里看 →")));
+          isCharacterKind(presets, a.kind) ? h("button", { class: "btn sm", onclick: () => navigate(`#/character/${a.id}`) }, icon("character", 13), "总览与动作") : "",
+          isCharacterKind(presets, a.kind) ? h("button", { class: "btn sm primary", onclick: () => navigate(`#/rig/${a.id}`) }, icon("bone", 13), "做骨骼") : "",
+          h("button", { class: "btn sm", onclick: () => navigate(`#/library/${a.id}`) }, "打开素材")));
       }
     });
     work.append(h("div", { class: "card" },
       h("div", { class: "card-head" },
-        h("h3", {}, "整理成真像素"),
-        h("span", { class: "muted small" }, "左侧调参数，右侧实时看效果")),
+        icon("sliders", 14), h("h3", {}, "整理成真像素"),
+        h("span", { class: "muted small grow" }, r.name || r.meta.subject || ""),
+        h("button", { class: "btn ghost icon-only sm", title: "收起来", "aria-label": "收起来", "data-act": "gen-close", onclick: () => { state.picked = null; work.innerHTML = ""; right.classList.remove("working"); results.querySelector(".gen-now")?.remove(); } }, icon("close", 13))),
       c.el));
   }
 
-  const groupHead = (num, title, extra = null) => h("div", { class: "gen-group-head" },
-    h("span", { class: "step-num" }, num),
-    h("span", { class: "gen-group-title" }, title),
-    h("span", { class: "grow" }),
-    extra);
+  const head = (title, ...extra) => h("div", { class: "gen-group-head" }, h("span", { class: "gen-group-title" }, title), h("span", { class: "grow" }), extra);
+  const f = (t, e) => h("label", { class: "field" }, h("span", {}, t), e);
 
-  el.append(h("div", { class: "split gen" },
-    h("div", { class: "card gen-panel" },
-      /* 1. 选服务和风格 */
+  right.append(
+    h("div", { class: "card" },
+      h("div", { class: "card-head" }, which, h("span", { class: "grow" }), h("div", { class: "search-wrap gen-find" }, h("span", { class: "search-ico" }, icon("search", 14)), find)),
+      results, h("div", { class: "row center gen-more" }, moreBtn)),
+    work);
+  const panel = h("div", { class: "card gen-panel" },
+    h("div", { class: "gen-form" },
+      h("div", { class: "gen-group" }, head("服务和风格", h("a", { class: "btn ghost sm", href: "#/settings" }, "管理服务")), picker.el, style.el),
       h("div", { class: "gen-group" },
-        groupHead("1", "服务与风格"),
-        picker.el,
-        style.el),
-
-      /* 2. 画什么 */
-      h("div", { class: "gen-group" },
-        groupHead("2", "画什么"),
-        h("label", { class: "field" }, h("span", {}, "素材类型"), kindSel),
-        h("label", { class: "field" }, h("span", {}, "画面描述（中文就行）"), subject)),
-
-      /* 3. 尺寸与颜色（次要参数收起） */
-      h("div", { class: "gen-group" },
-        groupHead("3", "尺寸与颜色"),
-        h("div", { class: "grid3" },
-          h("label", { class: "field" }, h("span", {}, "宽（像素）"), w),
-          h("label", { class: "field" }, h("span", {}, "高（像素）"), hh),
-          h("label", { class: "field" }, h("span", {}, "颜色数"), colors)),
+        head("画什么", h("button", { class: "btn sm", "data-act": "save-preset", title: "把现在的尺寸、颜色数这些存下来，下次在「类型」里直接选", onclick: saveAsPreset }, icon("bookmark", 12), "存为我的预设")),
+        f("类型", kindSel), h("label", { class: "field" }, h("span", {}, "画面描述（中文就行）", h("span", { class: "muted xs" }, "Ctrl+Enter 生成")), subject),
+        h("div", { class: "grid3" }, f("宽（像素）", w), f("高（像素）", hh), f("颜色数", colors)),
         h("label", { class: "check" }, outline, "要 1 像素深色描边"),
-        h("details", { class: "sub-fold" },
-          h("summary", {},
-            h("span", { class: "sub-fold-chev" }, icon("chevronDown", 13)),
-            h("span", {}, "更多画面设置"),
-            moreSummary),
-          h("div", { class: "sub-fold-body" },
-            h("div", { class: "grid2" },
-              h("label", { class: "field" }, h("span", {}, "视角"), view),
-              h("label", { class: "field" }, h("span", {}, "背景"), bgSel)),
-            h("div", { class: "grid2" },
-              h("label", { class: "field" }, h("span", {}, "轴心"), pivot),
-              h("label", { class: "field" }, h("span", {}, "模型出图尺寸"), size))))),
-
-      /* 4. 参考图 */
-      h("div", { class: "gen-group" },
-        groupHead("4", "参考图", h("span", { class: "muted xs" }, "可选")),
-        refs.el),
-
-      /* 5. 提示词 */
-      h("div", { class: "gen-group" },
-        groupHead("5", "最终提示词", dirtyBadge),
-        h("details", { class: "sub-fold prompt-box" },
-          h("summary", {},
-            h("span", { class: "sub-fold-chev" }, icon("chevronDown", 13)),
-            h("span", {}, "查看 / 手动修改发给模型的原文")),
-          h("div", { class: "sub-fold-body" }, prompt, resetBtn))),
-
-      /* 突出生成主按钮与进度区 */
-      h("div", { class: "gen-footer" },
-        h("div", { class: "gen-cta-row" },
-          h("label", { class: "gen-count-field", title: "一次出几张" }, h("span", {}, "张数"), n),
-          genBtn),
-        statusBox,
-        h("button", { class: "btn sm ghost block", onclick: saveAsPreset }, icon("bookmark", 13), "把这些设置存为我的预设"))),
-
-    h("div", { class: "stack-lg" },
-      h("div", { class: "card" },
-        h("div", { class: "card-head" },
-          h("h3", {}, "出的图"),
-          resultsCount,
-          h("span", { class: "grow" }),
-          h("div", { class: "search-wrap gen-find" }, h("span", { class: "search-ico" }, icon("search", 14)), find)),
-        results, h("div", { class: "row center gen-more" }, moreBtn)),
-      work)));
+        fold("gen.more", "更多画面设置", [h("div", { class: "grid2" }, f("视角", view), f("背景", bgSel)), h("div", { class: "grid2" }, f("轴心", pivot), f("模型出图尺寸", size))], { open: innerHeight >= 860, side: moreSummary })),
+      h("div", { class: "gen-group" }, refs.el, fold("gen.prompt", "发给模型的提示词", [prompt, resetBtn], { side: dirtyBadge, cls: "prompt-box" }))),
+    h("div", { class: "gen-footer" },
+      statusBox,
+      h("div", { class: "gen-cta-row" }, h("label", { class: "gen-count-field", title: "一次出几张" }, h("span", {}, "张数"), n), genBtn)));
+  panel.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing && !ac) { e.preventDefault(); genBtn.click(); } });
+  el.append(h("div", { class: "split gen" }, panel, right), bar);
 
   await load();
   { const r = state.picked && T.items().find(x => x.file === state.picked); if (r) open(r); else state.picked = null; }

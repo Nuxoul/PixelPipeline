@@ -1,8 +1,11 @@
 /**
- * A list of things of the library, the same on every page that has one: 素材库, 人物动画, 骨骼. Search, sort, filters, cards with menu, picking several, pictures dropped in.
+ * A list of things of the library (the page 素材; anything else that shows some can use it). Search, sort, tags, cards with their buttons and menu, picking several, pictures dropped in.
+ * What is done often is on the card and in the bar at the bottom; the menu has it once more, and the rest.
  *   assetList(el, o) → { T, load, destroy }      o: {
  *     at          where (what he searched for stays there while the program is open)        title, about (elements under it)        presets
  *     only(a)     which ones belong here           filters: of "kind", "tag", "rig", "anim"
+ *     tabs        an element at the left of the toolbar        buttons(a) → the buttons of a card        badge(a) → [class, text] in the corner of its picture
+ *     loaded(all) everything there is, after each reading (before only() takes out what belongs here)
  *     open(a)     tags(a) → elements under the name (left out: kind, skeleton, actions)        more(list) → further lines of the menu        bar(list) → further buttons for several
  *     add         the kind of pictures that are dropped in (left out: none can)        head → further buttons        bin: the way to the recycle bin
  *     empty(pick) → [icon, title, text, …buttons] when there is nothing at all
@@ -25,9 +28,10 @@ export async function assetList(el, o) {
   let all = [];
   const q = h("input", { class: "inp", placeholder: "搜名字、标签、描述…", value: F.q, "data-field": "lib-search" });
   const none = h("button", { class: "search-clear hidden", type: "button", title: "清空搜索", onclick: () => { q.value = F.q = ""; draw(); q.focus(); } }, icon("close", 12));
-  const count = h("span", { class: "tag" }, "0 个"), grid = h("div", { class: "thumbs" }), bar = h("div", { class: "pick-bar hidden" }), filters = h("div", { class: "lib-filters" }), pickBtn = h("button", { class: "btn", "data-act": "pick" });
+  const count = h("span", { class: "muted small" }, "0 个"), grid = h("div", { class: "thumbs" }), bar = h("div", { class: "pick-bar hidden" }), filters = h("div", { class: "lib-filters" });
   const file = h("input", { type: "file", accept: "image/*", multiple: true, style: { display: "none" }, onchange: () => { const l = [...file.files]; file.value = ""; take(l); } }), drop = h("div", { class: "lib-drop" }, "松开就加进来"), pick = () => file.click();
 
+  const sorts = h("select", { class: "inp", "data-field": "lib-sort", "aria-label": "排序", onchange: e => { F.sort = e.target.value; localStorage.setItem("pp.librarySort", F.sort); draw(); } }, Object.entries(SORTS).map(([k, [t]]) => h("option", { value: k }, t)));
   const everything = () => { Object.assign(F, NONE); q.value = ""; draw(); };
   const after = async made => { await load(); if (made?.length) { if (made.some(a => !T.items().some(x => x.id === a.id))) everything(); T.focus(made[0].id); } };
   const allTags = () => [...new Set(all.flatMap(a => a.tags || []))].sort((a, b) => a.localeCompare(b, "zh-CN"));
@@ -35,29 +39,31 @@ export async function assetList(el, o) {
 
   const T = createThings({
     grid, key: a => a.id, name: a => a.name, open: o.open,
-    card: a => { const v = versionOf(a); return [h("div", { class: "pic checker" }, h("img", { src: pictureUrl(a), class: "px", draggable: "false", loading: "lazy" })),
-      h("div", { class: "thumb-meta" }, o.tags ? o.tags(a) : [h("span", { class: "tag" }, kindName(presets, a.kind)), a.skeleton ? h("span", { class: "tag ok" }, "骨骼") : null, a.moves ? h("span", { class: "tag accent" }, `${a.moves} 个动作`) : h("span", { class: "tag mono" }, `${v.w}×${v.h}`)], (a.tags || []).slice(0, 2).map(t => h("span", { class: "tag" }, t)))]; },
+    box: document.querySelector("main"),
+    card: a => { const v = versionOf(a), b = o.badge?.(a), btns = o.buttons?.(a); return [h("div", { class: "pic checker" }, h("img", { src: pictureUrl(a), class: "px", draggable: "false", loading: "lazy" }), b ? h("span", { class: `thumb-badge ${b[0]}` }, b[1]) : null),
+      [h("div", { class: "thumb-meta" }, o.tags ? o.tags(a) : h("span", { class: "tag mono" }, `${v.w}×${v.h}`), (a.tags || []).slice(0, 3).map(t => h("button", { type: "button", class: "tag", title: `只看「${t}」`, "data-tag-of": t, onclick: () => { F.tag = F.tag === t ? "" : t; draw(); } }, t))), btns ? h("div", { class: "thing-btns" }, btns) : null]]; },
     rename: (a, name) => renameAsset(a, name, load), copy: l => copyAssets(l, after), remove: l => removeAssets(l, load),
     more: l => [...(o.more?.(l) || []), ...menuLines(l, load, { presets, tags: allTags() })],
     empty: () => { const [ico, title, text, ...btns] = all.length ? [icon("search", 20), F.q.trim() ? `没找到「${F.q.trim()}」` : "没有这样的", "换个词，或者把筛选去掉。", h("button", { class: "btn sm", "data-act": "no-filter", onclick: everything }, "看全部")] : o.empty(pick); return h("div", { class: "empty-state", style: { gridColumn: "1 / -1" } }, h("div", { class: "empty-state-ico" }, ico), h("div", { class: "empty-state-title" }, title), h("div", { class: "empty-state-desc" }, text), h("div", { class: "row center" }, btns)); },
-    mode: on => { pickBtn.classList.toggle("primary", on); pickBtn.replaceChildren(icon(on ? "close" : "checkSquare", 14), on ? "退出多选" : "多选"); },
     picked: l => {
       bar.classList.toggle("hidden", !l.length); el.classList.toggle("has-picked", l.length > 0); el.classList.toggle("is-picking", l.length > 0);
-      bar.replaceChildren(h("span", { class: "pick-count" }, `已选 ${l.length} 个`), h("button", { class: "btn sm", "data-act": "bar-all", onclick: () => T.all() }, "全选当前"), h("button", { class: "btn sm ghost", "data-act": "bar-none", onclick: () => { T.none(); T.mode(false); } }, "取消"), h("span", { class: "grow" }), ...(o.bar?.(l) || []),
-        h("button", { class: "btn sm", "data-act": "bar-tags", onclick: () => tagAssets(l, load, allTags()) }, icon("bookmark", 13), "标签"), has("kind") ? h("button", { class: "btn sm", "data-act": "bar-kind", onclick: () => kindAssets(l, load, presets) }, "类型") : "", h("button", { class: "btn sm", "data-act": "bar-copy", onclick: () => copyAssets(l, after) }, icon("copy", 13), "复制"),
+      bar.replaceChildren(h("span", { class: "pick-count" }, `已选 ${l.length} 个`), h("button", { class: "btn sm", "data-act": "bar-all", onclick: () => T.all() }, "全选当前"), h("button", { class: "btn sm ghost", "data-act": "bar-none", onclick: () => T.none() }, "取消"), h("span", { class: "grow" }), ...(o.bar?.(l) || []),
+        h("button", { class: "btn sm", "data-act": "bar-tags", onclick: () => tagAssets(l, load, allTags()) }, icon("bookmark", 13), "标签"), h("button", { class: "btn sm", "data-act": "bar-kind", onclick: () => kindAssets(l, load, presets) }, "类型"), h("button", { class: "btn sm", "data-act": "bar-copy", onclick: () => copyAssets(l, after) }, icon("copy", 13), "复制"),
         h("button", { class: "btn sm", "data-act": "bar-atlas", onclick: async () => (await import("./atlas-dialog.js")).openAtlasDialog(l) }, icon("layers", 13), "合批"), h("button", { class: "btn sm danger", "data-act": "bar-remove", onclick: () => removeAssets(l, load) }, icon("trash", 13), "删除"));
     }
   });
-  T.mode(false);
 
   function drawFilters() {
     const kinds = new Map(); for (const a of all) kinds.set(a.kind, (kinds.get(a.kind) || 0) + 1);
     if (F.kind && !kinds.has(F.kind)) F.kind = "";
-    const tags = allTags(); if (F.tag && !tags.includes(F.tag)) F.tag = "";
+    const tags = allTags(), nOf = t => all.filter(a => (a.tags || []).includes(t)).length; if (F.tag && !tags.includes(F.tag)) F.tag = "";
     const sel = (field, first, list) => h("select", { class: "inp", "data-field": `lib-${field}`, "aria-label": first, onchange: e => { F[field] = e.target.value; draw(); }, value: F[field] }, h("option", { value: "" }, first), list.map(([v, t]) => h("option", { value: v }, t)));
     const chip = (field, text) => h("button", { type: "button", class: `chip ${F[field] ? "on" : ""}`, "aria-pressed": String(F[field]), "data-act": `lib-${field}`, onclick: () => { F[field] = !F[field]; draw(); } }, text);
     filters.classList.toggle("hidden", !all.length);
-    filters.replaceChildren(...[has("kind") && (kinds.size > 1 || F.kind) ? sel("kind", "全部类型", [...kinds].map(([k, n]) => [k, `${kindName(presets, k)}（${n}）`])) : null, has("tag") && tags.length ? sel("tag", "全部标签", tags.map(t => [t, t])) : null, has("rig") ? chip("rig", "有骨骼") : null, has("anim") ? chip("anim", "有动画") : null, h("span", { class: "grow" }), h("span", { class: "muted small" }, "排序"), h("select", { class: "inp", "data-field": "lib-sort", "aria-label": "排序", value: F.sort, onchange: e => { F.sort = e.target.value; localStorage.setItem("pp.librarySort", F.sort); draw(); } }, Object.entries(SORTS).map(([k, [t]]) => h("option", { value: k }, t)))].filter(Boolean));
+    filters.replaceChildren(...[has("kind") && (kinds.size > 1 || F.kind) ? sel("kind", "全部类型", [...kinds].map(([k, n]) => [k, `${kindName(presets, k)}（${n}）`])) : null, has("rig") ? chip("rig", "有骨骼") : null, has("anim") ? chip("anim", "有动画") : null,
+      has("tag") && tags.length ? [h("span", { class: "top-sep" }), h("span", { class: "muted small" }, "标签")] : null,
+      has("tag") ? h("div", { class: "lib-tags" }, tags.map(t => h("button", { type: "button", class: `chip ${F.tag === t ? "on" : ""}`, "aria-pressed": String(F.tag === t), "data-tag-filter": t, onclick: () => { F.tag = F.tag === t ? "" : t; draw(); } }, t, h("i", {}, String(nOf(t)))))) : h("span", { class: "grow" }), count].flat().filter(Boolean));
+    sorts.value = F.sort;
   }
   function draw() {
     drawFilters();
@@ -68,9 +74,8 @@ export async function assetList(el, o) {
     T.show(shown);
     o.shown?.(shown);
   }
-  async function load() { all = (await api("/api/things/list")).assets.filter(a => !o.only || o.only(a)); draw(); }
+  async function load() { const every = (await api("/api/things/list")).assets; o.loaded?.(every); all = every.filter(a => !o.only || o.only(a)); draw(); }
 
-  pickBtn.addEventListener("click", () => { const on = !T.choosing(); if (!on) T.none(); T.mode(on); });
   q.addEventListener("input", () => { F.q = q.value; draw(); });
   q.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing && q.value) { e.preventDefault(); q.value = F.q = ""; draw(); } else if (e.key === "ArrowDown" && T.items().length) { e.preventDefault(); T.focus(T.items()[0].id); } });
 
@@ -90,16 +95,14 @@ export async function assetList(el, o) {
   }
 
   el.append(
-    h("div", { class: "card" },
-      h("div", { class: "lib-toolbar" },
-        h("div", { class: "lib-toolbar-title" }, h("h3", {}, o.title), count),
-        h("span", { class: "grow" }),
-        h("div", { class: "search-wrap" }, h("span", { class: "search-ico" }, icon("search", 14)), q, none),
-        o.head || null,
-        o.add ? h("button", { class: `btn ${o.addMain ? "primary" : ""}`, "data-act": "add-pictures", title: "也可以直接把图片拖到页面上，或者按 Ctrl+V 粘贴", onclick: pick }, icon("upload", 14), o.addLabel || "加图片") : null, pickBtn,
-        h("a", { class: "btn", href: "#/library/bin", "data-act": "bin" }, icon("trash", 14), "回收站"), file),
-      o.about || null, filters, grid),
-    bar, o.add ? drop : "");
+    h("div", { class: "lib-toolbar" },
+      o.tabs || h("h3", {}, o.title),
+      h("span", { class: "grow" }),
+      h("div", { class: "search-wrap" }, h("span", { class: "search-ico" }, icon("search", 14)), q, none),
+      sorts,
+      o.add ? h("button", { class: "btn", "data-act": "add-pictures", title: "也可以直接把图片拖到页面上，或者按 Ctrl+V 粘贴", onclick: pick }, icon("upload", 14), o.addLabel || "导入图片") : null,
+      o.head || null, file),
+    o.about || "", filters, grid, bar, o.add ? drop : "");
   await load();
   return { T, load, all: () => all, destroy: () => { T.destroy(); for (const f of closing) f(); } };
 }

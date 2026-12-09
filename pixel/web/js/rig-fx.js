@@ -631,7 +631,7 @@ export function createFx(R) {
     return inp;
   }
 
-  /** how it is played: speed, length, which pictures, how often, what dragging the ends does */
+  /** how it is played → { time: speed and length, cut: which pictures, how often, what dragging the ends does } */
   function playGroup(it, clip) {
     const play = fn => { change(q => { fn(q); setPlay(q, { ...q, speed: undefined, first: undefined, last: undefined, times: undefined, lasts: undefined, ...FX.cleanPlay(q) }); }); R.fitIfAuto(); R.requestDraw(); }, now2 = () => playOf(it(), clip), span = () => FX.fxSpan(it(), clip, timing()), N = clip.count;
     const speed = () => it().speed || 1, bar = h("input", { type: "range", min: 0, max: SPEEDS.length - 1, step: 1, "data-range": "fx-speed", "aria-label": "速度", oninput: () => { R.liveEdit(() => { const q = it(); q.speed = SPEEDS[+bar.value]; if (q.speed === 1) delete q.speed; }); sync(); }, onchange: () => { R.endLive(); R.fitIfAuto(); R.requestDraw(); } });
@@ -650,20 +650,21 @@ export function createFx(R) {
       note.textContent = cut ? `打中的那一张（第 ${clip.hitFrame + 1} 张）截掉了${f.align === "hit" ? `，所以从第 ${f.frame + 1} 帧开始放` : ""}` : !s.p.loop && past > 0.05 ? `动作完了以后还要放 ${sec(past / A.fps)}` : clip.loop ? (s.p.loop ? "一直放到动作结束" : `放到第 ${Math.max(1, Math.ceil(s.end - 0.01))} 帧`) : `到第 ${Math.max(1, Math.ceil(s.end - 0.01))} 帧放完`;
     });
     const shown = v => (Number.isFinite(v) ? short(v) : "");
-    return R.group("播放",
+    const time = [
       h("label", { class: "rig-num has-range", title: `${FX.MIN_SPEED} 到 ${FX.MAX_SPEED} 倍，声音跟着一起变。也可以拖特效条的两头` }, h("span", {}, "速度"), bar, numBox("fx-speed", () => Math.round(speed() * 1000) / 1000, v => { if (v > 0) play(q => { q.speed = FX.speedIn(v); }); }, { step: 0.05, label: "速度，几倍" }), h("span", { class: "muted" }, "倍")),
       quick.el,
       h("div", { class: "fx-line" },
         clip.loop
           ? h("label", { title: "这个特效会一直转：放多少秒就停。空着 = 一直放到动作结束" }, "放", numBox("fx-length", () => (it().lasts ? shown(span().sec) : ""), v => play(q => { if (v > 0) q.lasts = v * timing().fps; else delete q.lasts; }), { step: 0.1, label: "放几秒", placeholder: "一直" }), h("span", { class: "muted" }, "秒"))
-          : h("label", { title: "从开始到放完一共几秒，填了就改速度" }, "时长", numBox("fx-length", () => shown(span().sec), v => { if (v > 0) play(q => { const p = now2(); q.speed = FX.speedIn(p.count / p.fps * speed() / v); }); }, { step: 0.1, label: "时长，几秒" }), h("span", { class: "muted" }, "秒")),
-        clip.loop ? null : h("label", { title: `连着放几遍，1 到 ${FX.MAX_TIMES}` }, "放", numBox("fx-times", () => it().times || 1, v => { if (v > 0) play(q => { q.times = clamp(Math.round(v), 1, FX.MAX_TIMES); }); }, { label: "放几遍" }), h("span", { class: "muted" }, "遍"))),
+          : h("label", { title: "从开始到放完一共几秒，填了就改速度" }, "时长", numBox("fx-length", () => shown(span().sec), v => { if (v > 0) play(q => { const p = now2(); q.speed = FX.speedIn(p.count / p.fps * speed() / v); }); }, { step: 0.1, label: "时长，几秒" }), h("span", { class: "muted" }, "秒"))),
+      note, h("div", { class: "fx-flips" }, fit, normal)];
+    const cut = [
+      clip.loop ? null : h("div", { class: "fx-line" }, h("label", { title: `连着放几遍，1 到 ${FX.MAX_TIMES}` }, "放", numBox("fx-times", () => it().times || 1, v => { if (v > 0) play(q => { q.times = clamp(Math.round(v), 1, FX.MAX_TIMES); }); }, { label: "放几遍" }), h("span", { class: "muted" }, "遍"))),
       h("div", { class: "fx-line fx-pics", title: "只放其中几张图" },
         h("label", {}, "从第", numBox("fx-first", () => (now2().from || 0) + 1, v => { if (v > 0) play(q => { const p = now2(), b = (p.from || 0) + (p.long || N) - 1; q.first = clamp(Math.round(v) - 1, 0, b); }); }, { label: "从第几张开始" })),
         h("label", {}, "到第", numBox("fx-last", () => (now2().from || 0) + (now2().long || N), v => play(q => { const a = now2().from || 0, b = Number.isFinite(v) ? clamp(Math.round(v) - 1, a, N - 1) : N - 1; if (b === N - 1) delete q.last; else q.last = b; }), { label: "到第几张结束" })), pics),
-      note,
-      clip.loop ? null : h("div", { class: "fx-line fx-ends" }, h("span", {}, "拖两头时"), ends.el),
-      h("div", { class: "fx-flips" }, fit, normal));
+      clip.loop ? null : h("div", { class: "fx-line fx-ends" }, h("span", {}, "拖两头时"), ends.el)];
+    return { time, cut };
   }
 
   function panel() {
@@ -704,24 +705,25 @@ export function createFx(R) {
       if (q.align === "hit" && clip && e?.late > 0) whenNote.replaceChildren(h("span", { class: "warn-text" }, `前面的帧不够，打中会晚 ${e.late} 帧。`), h("button", { type: "button", class: "btn xs", "data-act": "fx-later", onclick: () => { const to = clamp(q.frame + Math.ceil(e.late), 0, R.frameCount() - 1); S.frame = to; change(x => { x.frame = to; }); } }, `挪到第 ${Math.min(R.frameCount(), n + Math.ceil(e.late))} 帧`));
       else whenNote.textContent = q.align === "hit" ? (p && p.hitFrame < 0 ? `${clip.hitFrame < 0 ? "这个特效没有打中的时刻" : "打中的那一张截掉了"}，就从第 ${n} 帧开始` : `第 ${n} 帧正好打中${e && e.start < q.frame - 0.05 ? "，前面一点先开始" : ""}`) : `从第 ${n} 帧开始放`;
     });
+    const play = clip ? playGroup(it, clip) : null;
     return [head,
-      R.group("大小和方向",
-        size, quick.el,
+      R.group("大小", size, quick.el),
+      R.group("旋转和翻转",
         R.numberRow("转", () => it().angle, v => { it().angle = wrap(v); }, { min: -180, max: 180, range: true, field: "fx-angle", unit: "°", title: "也可以在画面上拖框上面的圆点。按住 Shift：每次 15°" }),
         h("div", { class: "fx-flips" }, flip("flipX", "左右翻转", "左右反过来；会飞的就往后飞"), flip("flipY", "上下翻转", "上下反过来"), back),
         check("turn", "跟着手或部件的方向转", "剑指哪边，特效就朝哪边")),
-      clip ? playGroup(it, clip) : null,
-      R.group("从哪里发出", at, lost,
+      R.group("位置", at, lost,
         h("div", { class: "rig-pair", title: "也可以直接在画面上拖。按住 Shift 按方向键：每次挪 1 像素" },
           R.numberRow("x", () => it().dx, v => { it().dx = Math.round(v); }, { min: -500, max: 500, field: "fx-x" }),
           R.numberRow("y", () => it().dy, v => { it().dy = Math.round(v); }, { min: -500, max: 500, field: "fx-y" })),
         check("follow", "发出以后跟着他走", "勾着：特效一直跟着那个地方动；不勾：留在发出来的地方")),
-      R.group([h("span", {}, "这一帧"), how], when.el, whenNote,
+      R.fold("时间和速度", { note: how }, when.el, whenNote, play?.time,
         check("sound", "有声音", "导出到游戏里带不带它的声音；这里播放要先点「特效」旁边的喇叭")),
       R.group("层级", layer.el, order),
+      play ? R.fold("截取和重复", { open: false }, play.cut) : null,
       h("div", { class: "rig-group" },
         h("button", { type: "button", class: "btn sm fx-edit", "data-act": "fx-edit", disabled: st.state === "off" || st.state === "gone", title: "打开特效工作台改它的样子，那边能看到这个人物放这个动作", onclick: editEffect }, icon("external", 13), "去特效工作台改"),
-        h("div", { class: "muted xs" }, f.effect.startsWith("tpl:") ? "会先存一份成你自己的再改。" : "改完回到这里就是新的样子。", "动作会先自动保存。"))];
+        h("div", { class: "muted xs" }, f.effect.startsWith("tpl:") ? "会先存一份成你自己的再改。" : "改完回到这里就是新的样子。", "动作会先存好。"))];
   }
 
   function stateBox(f, st) {

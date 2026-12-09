@@ -18,7 +18,7 @@ import { actNumber, freshAct, freeAct } from "../shared/act-ids.js";
 import { migrateActions } from "../shared/char-draw.js";
 import { kindOf } from "../shared/bodies.js";
 import { revOf, sameAsSeen, TEMPLATE_OF } from "./rig-routes.mjs";
-import { busyWith } from "./busy.mjs";
+import { busyWith, quiet } from "./busy.mjs";
 import { noteChange } from "./changes.mjs";
 import { boxUp, patient, writeJson } from "./boxes.mjs";
 
@@ -151,6 +151,7 @@ const DO = {
 
 /** one of them out of the bin (things.mjs): its place, its id if nobody has it now. Poses only onto the same kind of body */
 export async function restoreAction(ctx, box) {
+  await quiet(box.info.id);
   const { id, index, action, cells, animations, pose, body } = box.info, b = busyWith(id);
   if (!ctx.store.readAsset(id)) throw fail(409, `先把人物「${box.info.of}」拿回来，这个动作才有地方放`);
   if (b) throw fail(409, `${b}，等它好了再拿`);
@@ -175,6 +176,7 @@ export async function handleActionsApi(req, res, url, ctx) {
   if (!m || req.method !== "POST") return false;
   const b = (await ctx.readJsonBody(req)) || {}, id = m[1], f = Object.hasOwn(DO, b.do) ? DO[b.do] : null;
   if (!f) throw fail(400, "不知道要做什么");
+  await quiet(id);
   const t = open(ctx, id), wait = busyWith(id);
   if (wait) throw fail(409, `${wait}，等它好了再改`);
   sameAsSeen(id, t.dir, b.base);

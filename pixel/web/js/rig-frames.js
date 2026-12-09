@@ -36,7 +36,7 @@ export function createFrames(R) {
     const l = about(), f = R.framesOf();
     clip = { body: R.K().id, name: R.K().name, poses: l.map(i => structuredClone(f[i])) };
     R.copied("frames");
-    toast(`${words(l)}复制好了。到哪一帧（别的动作也行）按 Ctrl+V，就放在它后面`, "ok");
+    toast(`${words(l)}复制好了。到别的帧（别的动作也行）点「贴姿势」就换成它，按 Ctrl+V 就放在它后面`, "ok");
   }
   function fits() {
     if (!clip) return false;
@@ -121,5 +121,5 @@ export function createFrames(R) {
     if (k === "escape" && none()) { e.preventDefault(); return true; }
     return false;
   }
-  return { open, click, mark, menu, ctrl, key, move, remove, twice, count: () => (S ? about().length : 0), none };
+  return { open, click, mark, menu, ctrl, key, move, remove, twice, copy, over, canPaste: () => Boolean(clip) && clip.body === R.K().id, count: () => (S ? about().length : 0), none };
 }

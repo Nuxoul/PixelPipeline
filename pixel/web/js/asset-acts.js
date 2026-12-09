@@ -19,6 +19,10 @@ const names = l => (l.length === 1 ? `「${l[0].name}」` : ` ${l.length} 个素
 const tell = (failed, what) => { if (failed?.length) toast(`${what}：${failed.map(f => `${f.name ? `「${f.name}」` : ""}${f.error}`).slice(0, 3).join("；")}${failed.length > 3 ? ` 等 ${failed.length} 个` : ""}`, "err"); };
 export const kindName = (presets, id) => (presets.kinds.find(k => k.id === id)?.name || id || "没有类型").replace(/（.*）$/, "");
 
+/** somebody with a body: a page of its own with actions and skeleton */
+export const isFigure = (presets, a) => Boolean(a.skeleton) || isCharacterKind(presets, a.kind) || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions));
+export const isWeapon = a => /weapon|handheld/i.test(String(a.kind || "")) || Boolean(a.grip);
+
 const tryTo = async (f, what) => { try { return await f(); } catch (err) { toast(`${what}：${err.message}`, "err"); return null; } };
 
 /** a list of changes, and the way back */
@@ -93,10 +97,12 @@ export async function addPictures(files, kind, after, presets) {
 
 /** o: { presets, tags: every tag there is } */
 export function menuLines(list, after, { presets, tags = [] }) {
-  const a = list[0], one = list.length === 1, figure = one && isCharacterKind(presets, a.kind);
+  const a = list[0], one = list.length === 1, figure = one && isFigure(presets, a);
   return [
-    figure ? { label: "人物动画", icon: "character", act: "to-character", run: () => navigate(`#/character/${a.id}`) } : null,
-    figure ? { label: a.skeleton ? "改骨骼动作" : "做骨骼", icon: "bone", act: "to-rig", run: () => navigate(`#/rig/${a.id}`) } : null,
+    figure ? { label: "总览与动作", icon: "character", act: "to-character", run: () => navigate(`#/character/${a.id}`) } : null,
+    figure ? { label: a.skeleton ? "骨骼与特效" : "做骨骼", icon: "bone", act: "to-rig", run: () => navigate(`#/rig/${a.id}`) } : null,
+    figure ? { label: "版本和手改像素", icon: "image", act: "to-detail", run: () => navigate(`#/library/${a.id}`) } : null,
+    one && !figure ? { label: "拿来当人物做动画", icon: "character", act: "to-character", run: () => navigate(`#/character/${a.id}`) } : null,
     null,
     { label: "标签…", icon: "bookmark", act: "tags", run: () => tagAssets(list, after, tags) },
     { label: "换类型…", icon: "library", act: "kinds", run: () => kindAssets(list, after, presets) },

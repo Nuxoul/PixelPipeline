@@ -109,7 +109,7 @@ export function pickAsset(title = "从素材库选一个") {
   });
 }
 
-export async function renderStyleManager(el) {
+export async function renderStyleManager(el, count = null) {
   let styles = await getStyles();
   const list = h("div", { class: "style-list" });
   const editor = h("div", { class: "style-editor" });
@@ -150,7 +150,7 @@ export async function renderStyleManager(el) {
     sort: async order => { const was = styles.map(idOf), to = o => tryTo(async () => { for (const sc of ["team", "mine"]) if (styles.some(s => s.scope === sc)) await put(sc, m => [...m].sort((a, b) => o.indexOf(idOf(a)) - o.indexOf(idOf(b)))); }); if (await to(order)) { again(shown); done("换了顺序", async () => { await to(was); again(shown); }); } },
     empty: () => h("div", { class: "empty-state compact" }, h("div", { class: "empty-state-ico" }, icon("palette", 20)), h("div", { class: "empty-state-title" }, "还没有风格模板"), h("div", { class: "empty-state-desc" }, "点右上角「新建风格」，配一套固定画风给团队共用。"))
   });
-  function drawList() { countBadge.textContent = `${styles.length} 个`; T.show(styles); }
+  function drawList() { countBadge.textContent = `${styles.length} 个`; count?.(styles.length); T.show(styles); }
 
   function edit(src, asNew = false) {
     const st = src ? structuredClone(src) : { id: "", name: "", prefix: "", palette: [], refs: [], refUrls: [], colors: 16, outline: true, scope: "mine" };

@@ -8,6 +8,7 @@
  *     copy(items), remove(items)                                             Ctrl+D, Delete
  *     more(items)              further lines of the menu                      → [{ label, icon, run, key?, danger?, off?, act? } | null = a line between]
  *     picked(items)            another choice: for the bar of the page        empty() → element when there is nothing to show
+ *     box                      an element (the page): dragging over its empty places draws a frame and picks what is in it
  *   Other shapes than cards (a list of rows, tabs):
  *     make(item)               the whole element instead of card(); the name in it has the class "name", `dots` (class) is where the 「…」 goes (left out: only the right click)
  *     local                    keys only while the list has the focus (several lists on a page, or a page with keys of its own)
@@ -20,6 +21,7 @@
  *   T.show(items)  T.items()  T.picked()  T.pick(ids)  T.all()  T.none()  T.mode(on): a click picks  T.rename(id)  T.destroy()
  * Picking: the mark on the card, Ctrl + click, Shift + click (from the last one), Ctrl+A, Space; as soon as something is picked a click picks too. Arrows move, Esc lets go.
  *
+ * fold(key, title, body, { open, side })  a group that can be shut; how he left it is remembered (details.sub-fold)
  * openMenu(x, y, lines)  the menu itself        ask(title, lines, buttons) → value        askName(title, value) → text        done(text, undo)  said, with 撤销; Ctrl+Z does the last one as well
  */
 import { h, toast, modal } from "./util.js";
@@ -58,6 +60,14 @@ export function askName(title, value = "") {
     m.body.append(h("div", { class: "stack-sm" }, inp, h("div", { class: "modal-foot" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => m.close() }, "取消"), h("button", { class: "btn primary", "data-act": "ask-name-go", onclick: go }, "好"))));
     inp.focus(); inp.select();
   });
+}
+
+/** side: what is said at the right of the title while it is shut */
+export function fold(key, title, body, { open = false, side = null, cls = "" } = {}) {
+  const K = `pp.fold.${key}`, was = localStorage.getItem(K), d = h("details", { class: `sub-fold ${cls}`, "data-fold": key }, h("summary", {}, h("span", { class: "sub-fold-chev" }, icon("chevronDown", 13)), h("span", {}, title), side), h("div", { class: "sub-fold-body" }, body));
+  d.open = was === null ? open : was === "1";
+  d.addEventListener("toggle", () => localStorage.setItem(K, d.open ? "1" : "0"));
+  return d;
 }
 
 // ─── the menu ──────────────────────────────────────────────────────────────────
@@ -213,6 +223,7 @@ export function createThings(o) {
     c.addEventListener("click", e => {
       if (e.target.closest('[data-act="mark"]')) { e.shiftKey ? upTo(id, true) : toggle(id); focus(id, false); return; }
       if (e.target.closest('[data-act="dots"]')) { const r = dots.getBoundingClientRect(); focus(id, false); openMenu(r.left, r.bottom + 4, lines(id)); return; }
+      if (e.target.closest("button, a")) return;   // (buttons of the card: what they do is their own)
       if (e.shiftKey) { upTo(id, e.ctrlKey || e.metaKey); focus(id, false); return; }
       if (e.ctrlKey || e.metaKey || mode || chosen.size) { toggle(id); focus(id, false); return; }
       // the name: one click only goes there (two change it), the picture opens it
@@ -264,12 +275,36 @@ export function createThings(o) {
     // the one he stood on is gone: the next one
     if (had !== null && had !== undefined && list.length) focus(item(had) ? had : o.key(list[Math.min(Math.max(0, i), list.length - 1)]));
   }
-  grid.addEventListener("click", e => { if (e.target === grid && chosen.size) { chosen.clear(); sync(); } });
+  grid.addEventListener("click", e => { if (e.target === grid && chosen.size && !dragged) { chosen.clear(); sync(); } });
+
+  /** a frame drawn over an empty place of the page. (A click there lets go) */
+  function onBox(e) {
+    if (e.button !== 0 || naming || e.target.closest(".thumb, button, a, input, select, textarea, label, summary, .menu, .pick-bar, .modal-mask") || e.clientX > document.documentElement.clientWidth - 2) return;
+    const x0 = e.pageX, y0 = e.pageY, keep = e.ctrlKey || e.metaKey || e.shiftKey ? new Set(chosen) : new Set(), box = h("div", { class: "pick-box" });
+    let on = false;
+    const move = ev => {
+      if (!on && Math.hypot(ev.pageX - x0, ev.pageY - y0) < 6) return;
+      if (!on) { on = true; document.body.append(box); document.body.style.userSelect = "none"; getSelection()?.removeAllRanges(); }
+      ev.preventDefault();
+      const l = Math.min(x0, ev.pageX), t = Math.min(y0, ev.pageY), r = Math.max(x0, ev.pageX), b = Math.max(y0, ev.pageY), sx = scrollX, sy = scrollY;
+      Object.assign(box.style, { left: `${l}px`, top: `${t}px`, width: `${r - l}px`, height: `${b - t}px` });
+      chosen.clear(); for (const k of keep) chosen.add(k);
+      for (const [k, c] of cards) { const q = c.getBoundingClientRect(); if (q.left + sx < r && q.right + sx > l && q.top + sy < b && q.bottom + sy > t) chosen.add(k); }
+      sync();
+    };
+    const end = () => {
+      for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) window.removeEventListener(t, f);
+      box.remove(); document.body.style.userSelect = "";
+      if (on) { dragged = true; setTimeout(() => { dragged = false; }, 0); last = null; } else if (chosen.size) { chosen.clear(); sync(); }
+    };
+    for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) window.addEventListener(t, f);
+  }
+  o.box?.addEventListener("pointerdown", onBox);
 
   return {
     show, items: () => list, picked, rename, focus, copy: l => o.copy(l), remove: l => o.remove(l),
     pick: ids => { chosen.clear(); for (const id of ids) if (item(id)) chosen.add(id); last = ids.at(-1) ?? null; sync(); },
     all: () => { for (const a of list) chosen.add(o.key(a)); sync(); }, none: () => { chosen.clear(); sync(); }, mode: setMode, choosing: () => mode,
-    destroy: () => { keys.removeEventListener("keydown", onKey); closeMenu(); }
+    destroy: () => { keys.removeEventListener("keydown", onKey); o.box?.removeEventListener("pointerdown", onBox); closeMenu(); }
   };
 }

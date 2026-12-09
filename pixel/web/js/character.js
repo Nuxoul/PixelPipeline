@@ -1,14 +1,14 @@
 /**
- * 人物动画: a finished character picture (定稿) → directions → animations (default 移动 / 攻击 / 死亡 / 待机).
- *   #/character            pick a character from the library, or upload a picture
- *   #/character/<assetId>  work on that character
+ * 人物 · 总览与动作 (#/character/<id>?act=…). Contract: docs/新界面-约定.md. Left: the final picture, the list of actions, the weapon, the line that opens the AI part. Right: all actions,
+ * moving. The bar over it is workspace.js. Everything is saved by itself; what the skeleton changed is baked and the animations go into the asset by themselves too (makeReady).
+ * The AI part: a finished picture → directions → frames drawn by an image service (default 移动 / 攻击 / 死亡 / 待机), with everything it ever could.
  */
-import { h, api, toast, navigate, generateImages, modal, esc, getPresets } from "./util.js";
+import { h, api, toast, navigate, generateImages, modal, getPresets, CLIENT } from "./util.js";
 import { loadRgba, rgbaToDataUrl, rgbaToCanvas, drawScaled, fitScale, enlargeToDataUrl, fileToDataUrl } from "./imageio.js";
 import { servicePicker } from "./widgets.js";
-import { stylePicker, pickAsset } from "./styles.js";
-import { assetList, versionOf } from "./asset-list.js";
-import { nameField } from "./asset-acts.js";
+import { stylePicker } from "./styles.js";
+import { tagAssets } from "./asset-acts.js";
+import { mountWorkspace } from "./workspace.js";
 import { ask, createThings, done } from "./things.js";
 import { icon } from "./icons.js";
 import { pixelize } from "/shared/pixelize.js";
@@ -21,7 +21,7 @@ import { follow } from "./changes.js";
 import { actNumber, freshAct } from "/shared/act-ids.js";
 
 const LS = "pp.character.v1";
-const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow", FX_LS = "pp.character.fx";
+const WEAPON_LS = "pp.character.weapon", WEAPON_SHOW_LS = "pp.character.weaponShow", FX_LS = "pp.character.fx", AI_LS = "pp.character.ai", GROUND_LS = "pp.character.ground";
 // 2: hands guessed at waist height and angles meaning where the weapon points (with its own direction, aim);
 // hands saved before are guessed again once (they sat on the face and their angles meant something else)
 // 3: swinging actions turn the weapon with the arm
@@ -31,47 +31,46 @@ let frameClip = null, frameNo = 0;   // copied frames of a cell: [{ f, hand }], 
 let W = null;          // weapon preview: { id, asset, rgba, w, h, canvas, show }
 let ticker = 0;        // preview animation timer
 let unfollow = null;   // what others change (changes.js)
-let list = null;       // the list of characters (asset-list.js)
+let opening = 0;       // a newer render() makes older ones stop
+let ground = localStorage.getItem(GROUND_LS) || "dark";   // what the previews stand on
+const versionOf = a => a.versions.find(x => x.v === a.current) || a.versions.at(-1);
 let fxOn = localStorage.getItem(FX_LS) !== "0", fxStop = null;   // effects in the previews
 
 export function leave() {
-  list?.destroy();
-  list = null;
+  opening++;
   if (ticker) cancelAnimationFrame(ticker);
   ticker = 0;
   fxStop?.();
   fxStop = null;
   unfollow?.();
   unfollow = null;
-  if (S) { S.things?.destroy(); S.stop = true; S.aborts.forEach(a => a.abort()); flushSave(); }
-  S = null;
+  const s = S;
+  if (s) {
+    s.unwatch?.(); s.things?.destroy(); s.stop = true; s.aborts.forEach(a => a.abort());
+    // (what he changed here goes into the asset too)
+    if (s.saveTimer || s.saving || s.touched) savedNow(s).then(() => (s.touched ? api(`/api/character/${s.id}/ready`, { method: "POST", body: {} }) : null)).catch(err => toast(`自动保存失败：${err.message}`, "err"));
+  }
+  S = conceptEl = weaponEl = cardsEl = toolsEl = noteEl = aiEl = aiMetaEl = settingsMetaEl = dirsEl = gridEl = countEl = progressEl = dirBtnsEl = null;
+  previews = [];
 }
 
-export async function render(el, { arg }) {
+export async function render(el, { arg, query = {} }) {
   leave();
-  if (arg) return renderCharacter(el, arg);
-  return renderPick(el);
+  if (arg) return renderCharacter(el, arg, query);
+  location.replace("#/library?kind=character");
 }
 
-// ─── pick a character ──────────────────────────────────────────────────────────
+const drawing = s => Boolean(s.busy || s.aborts.size || [...Object.values(s.dirs), ...Object.values(s.cells)].some(v => v?.status === "running"));
+/** the router asks before another page opens */
+export function mayLeave(go) {
+  const s = S;
+  if (!s || s.going || !drawing(s)) return true;
+  ask("AI 正在画", ["现在离开，正在画的就停了，已经发出去的请求可能照样算钱。画好的都留着。"], [{ label: "等它画完", value: null, cls: "primary" }, { label: "停下，离开", value: "go", cls: "danger", act: "leave-drawing" }]).then(v => { if (v === "go") { s.going = true; go(); } });
+  return false;
+}
 
 // characters: the "character" kind, or a kind that brings its own directions / actions
 const isCharacter = (a, presets) => a.kind === "character" || presets.kinds.some(k => k.id === a.kind && (k.directions || k.actions));
-
-async function renderPick(el) {
-  const presets = await getPresets();
-  el.append(h("div", { class: "card char-hero" },
-    h("div", { class: "stack-sm" },
-      h("h3", { style: { fontSize: "var(--fs-lg)" } }, "人物动画工作台"),
-      h("div", { class: "char-hero-steps" }, ["选或传定稿", "生成各方向", "生成动作帧", "保存与导出"].flatMap((t, i) => [...(i ? [h("span", { class: "char-hero-arrow" }, "→")] : []), h("span", { class: "char-hero-step" }, h("span", { class: "step-num" }, String(i + 1)), t)])))));
-  list = await assetList(el, {
-    at: "character", title: "人物", presets, only: a => isCharacter(a, presets), filters: ["tag", "rig", "anim"], open: a => navigate(`#/character/${a.id}`),
-    add: "character", addLabel: "上传定稿", addMain: true, added: a => navigate(`#/character/${a.id}`),
-    tags: a => [a.skeleton ? h("span", { class: "tag ok" }, "骨骼") : null, a.moves ? h("span", { class: "tag accent" }, `${a.moves} 个动作`) : h("span", { class: "tag mono" }, `${versionOf(a).w}×${versionOf(a).h}`)],
-    head: [h("button", { class: "btn", "data-act": "from-library", title: "素材库里别的图也能拿来当人物定稿", onclick: async () => { const p = await pickAsset("拿哪张图当人物定稿"); if (p) navigate(`#/character/${p.asset.id}`); } }, icon("library", 14), "从素材库选"), h("button", { class: "btn", onclick: () => navigate("#/generate") }, icon("sparkle", 14), "去出图")],
-    empty: pick => [icon("character", 20), "还没有人物", "把一张全身单人图拖进来，或者去「出图」把类型选成「人物」画一张。", h("button", { class: "btn primary", onclick: pick }, icon("upload", 14), "上传定稿")]
-  });
-}
 
 // ─── state ─────────────────────────────────────────────────────────────────────
 
@@ -108,7 +107,7 @@ async function stripToFrames(url, meta) {
 }
 
 async function loadState(id) {
-  const { asset, work, usedActs = [] } = await api(`/api/character/${id}/work`);
+  const { asset, work, usedActs = [], skeleton = null } = await api(`/api/character/${id}/work`);
   const v = asset.versions.find(x => x.v === asset.current) || asset.versions.at(-1);
   const img = await loadRgba(`/data/library/${id}/${v.file}?v=${asset.updatedAt}`);
   const concept = C.frameFromRegion(img.rgba, img.w, img.h);
@@ -118,7 +117,7 @@ async function loadState(id) {
   const kindPreset = (await getPresets()).kinds.find(k => k.id === asset.kind) || {};
   const kindActions = Array.isArray(kindPreset.actions) && kindPreset.actions.every(a => a && typeof a === "object") ? kindPreset.actions : null;
   const s = {
-    id, asset, concept,
+    id, asset, concept, skeleton, kept: new Map(), said: new Set(), sel: null, openAct: null, view: "right", paused: false, aiOpen: false, touched: false, saving: null, readying: null,
     palette: C.paletteOf(concept.rgba),
     // a new character takes its kind's direction count over what was last used on this computer
     settings: migrateSettings({ ...(saved.settings || {}), ...(!work.settings && kindPreset.directions ? { directions: kindPreset.directions } : {}), ...(work.settings || {}) }, DEFAULT_SETTINGS),
@@ -304,9 +303,11 @@ function watchOthers() {
   const s = S;
   unfollow = follow(async c => {
     if (S !== s || !(c.reset || c.id === s.id)) return;
-    const { work } = await api(`/api/character/${s.id}/work`).catch(() => ({}));
+    const { work, skeleton } = await api(`/api/character/${s.id}/work?again`).catch(() => ({}));
     if (S !== s || !work) return;
-    if (c.list) { const r = await api(`/api/character/${s.id}/work`).catch(() => null); if (S === s && r && !s.inOp && unsaved()?.what !== "正在生成") await takeActions(s, r.work, r.usedActs); return; }
+    if (c.reset || ["rig", "action", "effects", "weapon", "clear", "restore", "undo", "actions"].includes(c.what)) await others(s, skeleton);
+    if (S !== s) return;
+    if (c.list) { const r = await api(`/api/character/${s.id}/work?again`).catch(() => null); if (S === s && r && !s.inOp && unsaved()?.what !== "正在生成") await takeActions(s, r.work, r.usedActs); return; }
     // (drawn by an AI or taken back: those cells too. What is being generated here stays)
     const drawn = k => c.by === "mcp" && (c.cells?.includes(k) || (c.what === "undo" && !s.saveTimer)) && s.cells[k]?.status !== "running";
     if (c.by === "mcp" && ["cells", "undo"].includes(c.what)) for (const a of work.actions || []) { const mine = s.actions.find(x => x.id === a.id); if (!mine) s.actions.push(migrateActions([{ ...a }])[0]); else if (c.act === a.id) Object.assign(mine, a); }
@@ -325,6 +326,17 @@ function watchOthers() {
     drawAll();
     if (c.by === "mcp" && ["bake", "undo", "actions", "cells", "clear", "restore"].includes(c.what)) toast(c.what === "undo" ? c.text : `AI 刚${c.text}`, "ok");
   });
+}
+
+/** the skeleton was changed elsewhere: its weapon, and what is to be baked again */
+async function others(s, skeleton) {
+  const had = s.skeleton;
+  s.skeleton = skeleton;
+  if (had?.rev === skeleton?.rev) return;
+  if ((had?.weapon || null) !== (skeleton?.weapon || null)) { await loadWeapon(skeleton ? skeleton.weapon : localStorage.getItem(WEAPON_LS)); if (S !== s) return; }
+  drawConcept(); drawWeaponCard();
+  clearTimeout(s.readySoon);
+  s.readySoon = setTimeout(() => { if (S === s) makeReady(s); }, 900);
 }
 
 /** a small cross at canvas pixel (x, y), optionally with a line to `to` */
@@ -407,25 +419,44 @@ async function pickWeapon() {
 // ─── saving ────────────────────────────────────────────────────────────────────
 
 function scheduleSave() {
-  if (!S) return;
-  clearTimeout(S.saveTimer);
-  S.saveTimer = setTimeout(() => (S?.inOp ? scheduleSave() : saveWork().catch(err => toast(`自动保存失败：${err.message}`, "err"))), 700);
+  const s = S;
+  if (!s) return;
+  clearTimeout(s.saveTimer);
+  s.ws?.state("dirty");
+  s.saveTimer = setTimeout(() => (s.inOp ? S === s && scheduleSave() : saveWork(s).catch(err => toast(`自动保存失败：${err.message}`, "err"))), 700);
 }
+/** nothing is waiting to be saved any more; throws when it couldn't be */
+async function savedNow(s) { if (s.saveTimer) { clearTimeout(s.saveTimer); await saveWork(s); } else if (s.saving) await s.saving; }
+/** for the bar: → is everything saved */
+async function flush(s) { try { await savedNow(s); return true; } catch (err) { toast(`没保存上：${err.message}`, "err"); return false; } }
 
 /** for restart.js, before it loads the page again */
 export function unsaved() {
   if (!S) return null;
   if (S.busy || S.aborts.size || [...Object.values(S.dirs), ...Object.values(S.cells)].some(v => v?.status === "running")) return { what: "正在生成" };
-  return S.saveTimer ? { what: "还在自动保存", quiet: true, save: async () => { clearTimeout(S.saveTimer); try { await saveWork(); return true; } catch { return false; } } } : null;
+  return S.saveTimer ? { what: "还在自动保存", quiet: true, save: () => flush(S) } : null;
 }
 
-function flushSave() {
-  if (S?.saveTimer && !S.inOp) { clearTimeout(S.saveTimer); S.saveTimer = 0; saveWork().catch(() => {}); }
+/** one after the other */
+function saveWork(s = S) {
+  if (!s) return Promise.resolve();
+  clearTimeout(s.saveTimer);
+  s.saveTimer = 0;
+  const body = workBody(s), run = async () => {
+    if (S === s) s.ws?.state("saving");
+    try { await api(`/api/character/${s.id}/work`, { method: "PUT", body }); s.touched = true; if (S === s && !s.saveTimer && !s.readying) s.ws?.state("saved"); } catch (err) { if (S === s) { s.ws?.state("error"); s.saveTimer ||= setTimeout(() => { if (S === s) saveWork(s).catch(() => null); }, 5000); } throw err; }
+  }, p = (s.saving || Promise.resolve()).then(run, run);
+  s.saving = p;
+  p.catch(() => null).then(() => { if (s.saving === p) s.saving = null; });
+  return p;
 }
-
-async function saveWork() {
-  if (!S) return;
-  S.saveTimer = 0;
+/** everything of this page as it is now. (The helpers look at S: a page that is being left is still there for them) */
+function workBody(s) {
+  const now = S;
+  S = s;
+  try { return workNow(); } finally { S = now; }
+}
+function workNow() {
   localStorage.setItem(LS, JSON.stringify({ settings: S.settings }));
   const cv = sharedCanvas();
   const directions = {};
@@ -453,29 +484,7 @@ async function saveWork() {
     }
     cells[k] = meta;
   }
-  await api(`/api/character/${S.id}/work`, { method: "PUT", body: { settings: { ...S.settings, lastAct: S.lastAct }, actions: S.actions, prompts: S.prompts, directions, cells } });
-}
-
-async function saveAnimations() {
-  const cv = sharedCanvas();
-  const animations = [];
-  for (const a of S.actions) for (const d of dirSet()) {
-    const c = S.cells[key(a.id, d)];
-    if (!c?.frames?.length) continue;
-    const st = C.stripFromFrames(c.frames, cv);
-    animations.push({
-      actionId: a.id, actionName: a.name, direction: d, directionName: C.DIRECTIONS[d].name,
-      fps: speedOf(a, c).fps, loop: speedOf(a, c).loop, png: rgbaToDataUrl(st.rgba, st.w, st.h), frameW: cv.w, frameH: cv.h, count: c.frames.length, cx: cv.cx, base: cv.base,
-      // 不显示武器 (e.g. dying): every frame says so, the game hides the weapon
-      ...(noHands(c) ? {} : { hands: handsOf(c, d, a).map(hd => ({ ...HD.handToFrame(hd, cv), ...(weaponShownOn(a) ? {} : { hidden: true }) })) })
-    });
-  }
-  if (!animations.length) throw new Error("还没有生成好的动画");
-  const { asset } = await api(`/api/character/${S.id}/animations`, { method: "PUT", body: { animations } });
-  S.asset = asset;
-  await saveWork();
-  drawAll();
-  return asset;
+  return { settings: { ...S.settings, lastAct: S.lastAct }, actions: S.actions, prompts: S.prompts, directions, cells, keep: true };
 }
 
 // ─── generation ────────────────────────────────────────────────────────────────
@@ -629,6 +638,9 @@ async function generateDirections({ draw = false } = {}) {
   }
 }
 
+/** one side is drawn now: the skeleton's on the other side would be another figure */
+function dropBaked(a) { for (const d of ["right", "left"]) if (isRig(S.cells[key(a.id, d)])) delete S.cells[key(a.id, d)]; }
+
 function deriveMirrors(actionId) {
   for (const d of dirSet()) {
     const src = mirrorSource(d);
@@ -639,17 +651,19 @@ function deriveMirrors(actionId) {
   }
 }
 
-async function generateCell(a, d, { promptOverride } = {}) {
+/** over: also where the skeleton's is now (it can be had back any time) */
+async function generateCell(a, d, { promptOverride, over = false } = {}) {
   const src = mirrorSource(d);
-  if (src) { await generateCell(a, src, { promptOverride }); return; }
-  if (isRig(S.cells[key(a.id, d)])) return;
+  if (src) { await generateCell(a, src, { promptOverride, over }); return; }
+  if (isRig(S.cells[key(a.id, d)]) && !over) return;
   const ref = S.dirs[d]?.frame || (dirSet().length === 1 ? S.concept : null);
   if (!ref) { S.cells[key(a.id, d)] = { ...(S.cells[key(a.id, d)] || {}), status: "error", error: "这个方向还没生成，先点「生成方向」" }; drawAll(); return; }
   const k = key(a.id, d);
-  if (C.isStepsAction(a)) { await generateStepsCell(a, d, ref, { note: promptOverride }); return; }
+  if (C.isStepsAction(a)) { await generateStepsCell(a, d, ref, { note: promptOverride, over }); return; }
   if (C.actionMake(a) === "breathe") {
     const frames = C.breatheCycle(ref);
     S.cells[k] = { frames, hands: guessHands(frames, d, a), mode: "breathe", rows: 1, status: "done", warnings: [], mirrored: false };
+    if (over) dropBaked(a);
     deriveMirrors(a.id);
     drawAll(); scheduleSave();
     return;
@@ -660,6 +674,7 @@ async function generateCell(a, d, { promptOverride } = {}) {
   try {
     const r = await runGenerate({ prompt, refFrame: ref, count: a.frames, grid: gridOf(a) });
     S.cells[k] = { frames: r.frames, hands: guessHands(r.frames, d, a), rawFile: r.rawFile, rows: gridOf(a).rows, status: "done", warnings: r.warnings, prompt: promptOverride?.trim() ? prompt : (S.cells[k]?.prompt || ""), mirrored: false };
+    if (over) dropBaked(a);
     deriveMirrors(a.id);
   } catch (err) {
     S.cells[k] = { ...(S.cells[k] || {}), status: /abort/i.test(err.message) ? "idle" : "error", error: /abort/i.test(err.message) ? "" : err.message };
@@ -669,7 +684,7 @@ async function generateCell(a, d, { promptOverride } = {}) {
 }
 
 // 站立 + 两步: two requests (step A, step B), then step A, stand, step B, stand
-async function generateStepsCell(a, d, stand, { note } = {}) {
+async function generateStepsCell(a, d, stand, { note, over = false } = {}) {
   const k = key(a.id, d);
   const extra = note !== undefined ? String(note).trim() : (S.cells[k]?.stepNote || "");
   S.cells[k] = { ...(S.cells[k] || {}), status: "running", error: "" };
@@ -682,6 +697,7 @@ async function generateStepsCell(a, d, stand, { note } = {}) {
       rawFile: steps[0].rawFile, rawFiles: steps.map(x => x.rawFile), rows: 1,
       status: "done", warnings: w.warnings, stepNote: extra, mirrored: false
     };
+    if (over) dropBaked(a);
     deriveMirrors(a.id);
   } catch (err) {
     S.cells[k] = { ...(S.cells[k] || {}), status: /abort/i.test(err.message) ? "idle" : "error", error: /abort/i.test(err.message) ? "" : err.message };
@@ -726,7 +742,7 @@ async function generateAll({ redo = false } = {}) {
     const c = S.cells[key(a.id, d)];
     if (!isRig(c) && (redo || c?.status !== "done")) jobs.push([a, d]);
   }
-  if (!jobs.length) { toast("动画都有了；要重做某一格，点那一格的「重做」（带「骨骼」标签的去骨骼编辑器里改）"); return; }
+  if (!jobs.length) { toast("动画都有了；要重做某一格，点那一格的「重做」（带「骨骼」标签的去「骨骼与特效」里改）"); return; }
   S.busy++;
   S.stop = false;
   const total = jobs.length;
@@ -760,9 +776,9 @@ function stopAll() {
 
 // ─── page ──────────────────────────────────────────────────────────────────────
 
-let dirBtnsEl = null, progressEl = null, countEl = null, dirsEl = null, gridEl = null, stepperEl = null, settingsMetaEl = null, actionsMetaEl = null;
+let dirBtnsEl = null, progressEl = null, countEl = null, dirsEl = null, gridEl = null, settingsMetaEl = null, aiMetaEl = null, aiEl = null, cardsEl = null, toolsEl = null, noteEl = null, conceptEl = null;
 
-function progress(t) { if (progressEl) progressEl.textContent = t; }
+function progress(t) { if (progressEl) progressEl.textContent = t; if (S) { S.progress = t; drawAiHead(); } }
 
 function requestCount() {
   const dirsReq = dirSet().length > 1 ? (S.settings.dirMode === "sheet" ? 1 : genDirs().length) : 0;
@@ -771,113 +787,159 @@ function requestCount() {
   return { dirsReq, cellReq };
 }
 
-async function renderCharacter(el, id) {
-  el.append(h("div", { class: "card row center" }, h("span", { class: "spinner" }), " 读取人物数据中…"));
+async function renderCharacter(el, id, query) {
+  const my = ++opening;
+  el.append(h("div", { class: "card row center ov-wait" }, h("span", { class: "spinner" }), " 读取人物数据中…"));
+  let s;
   try {
-    S = await loadState(id);
+    s = await loadState(id);
+    if (my !== opening) return;
+    S = s;
+    await loadWeapon(s.skeleton ? s.skeleton.weapon : localStorage.getItem(WEAPON_LS));
+    s.picker = await servicePicker({ onChange: () => updateSummaries() });
+    s.style = await stylePicker({ onChange: () => { updateSummaries(); S?.refreshExample?.(); } });
   } catch (err) {
-    el.innerHTML = "";
-    el.append(
+    if (my !== opening) return;
+    S = null;
+    el.replaceChildren(
       h("div", { class: "card stack" },
         h("div", { class: "callout err" }, icon("warn", 15), `打不开：${err.message}`),
-        h("div", {}, h("a", { href: "#/character", class: "btn sm" }, icon("arrowLeft", 13), "回到人物列表"))));
+        h("div", {}, h("a", { href: "#/library?kind=character", class: "btn sm" }, icon("arrowLeft", 13), "回到素材"))));
     return;
   }
-  await loadWeapon(localStorage.getItem(WEAPON_LS));
-  el.innerHTML = "";
-  S.picker = await servicePicker({ onChange: () => updateSummaries() });
-  S.style = await stylePicker({ onChange: () => { updateSummaries(); S?.refreshExample?.(); } });
-
-  const conceptCv = h("canvas", { class: "px" });
-  const cvc = C.canvasFor([S.concept], 1);
-  const pc = C.placeFrame(S.concept, cvc);
-  drawScaled(conceptCv, pc.rgba, pc.w, pc.h, fitScale(pc.w, pc.h, 64, 64), { checker: false });
-
-  const saveBtn = h("button", { class: "btn primary", onclick: async () => {
-    try { saveBtn.disabled = true; const a = await saveAnimations(); toast(`已保存 ${a.animations.length} 段动画到素材「${a.name}」`, "ok"); }
-    catch (err) { toast(`保存失败：${err.message}`, "err"); } finally { saveBtn.disabled = false; }
-  } }, icon("check", 14), "保存到素材");
-  const exportBtn = h("button", { class: "btn", onclick: async () => {
-    try {
-      const a = await saveAnimations();
-      let mod;
-      try { mod = await import("./export-dialog.js"); } catch { toast("导出窗口还没好", "err"); return; }
-      mod.openExportDialog(a);
-    } catch (err) { toast(`导出前保存失败：${err.message}`, "err"); }
-  } }, icon("download", 14), "导出…");
-
-  stepperEl = h("div", { class: "char-stepper" });
-
-  el.append(h("div", { class: "card char-top-card" },
-    h("div", { class: "char-head" },
-      h("a", { href: "#/character", class: "btn ghost sm" }, icon("arrowLeft", 13), "人物列表"),
-      h("div", { class: "char-concept-frame checker" }, conceptCv),
-      h("div", { class: "char-title-group grow" },
-        h("div", { class: "char-title" }, nameField(S.asset)),
-        h("div", { class: "muted small mono" }, `定稿 ${S.concept.w}×${S.concept.by + 1} 像素 · ${S.palette.length} 种颜色`)),
-      h("div", { class: "char-head-actions" },
-        h("button", { class: "btn", "data-act": "rig", title: "把人物拆成部件，用关节摆姿势做动画", onclick: () => openRig() }, icon("bone", 14), "骨骼编辑器"),
-        saveBtn, exportBtn)),
-    stepperEl));
-
-  const hasAnyProgress = dirSet().some(d => S.dirs[d]?.frame) || S.actions.some(a => dirSet().some(d => S.cells[key(a.id, d)]?.frames?.length));
-  const openSettingsByDefault = !S.picker.get() || !hasAnyProgress;
-
-  el.append(settingsCard(openSettingsByDefault), actionsCard(false), promptsCard());
-
-  countEl = h("span", { class: "tag" });
-  progressEl = h("span", { class: "char-progress" });
-  el.append(h("div", { class: "card char-bar" },
-    dirBtnsEl = h("span", { class: "char-bar-dirs" }),
-    h("button", { class: "btn primary", onclick: () => generateAll() }, icon("sparkle", 14), "2. 生成全部动画"),
-    h("button", { class: "btn ghost", onclick: () => { ask("全部重做？", ["所有动画都重新生成一遍，会按格子数重新花钱。骨骼做的格子不动。"], [{ label: "取消", value: null }, { label: "全部重做", value: "go", cls: "danger", act: "redo-all" }]).then(v => { if (v === "go" && S) generateAll({ redo: true }); }); } }, icon("refresh", 14), "全部重做"),
-    h("button", { class: "btn ghost danger", onclick: stopAll }, icon("stop", 13), "停止"),
-    h("span", { class: "char-bar-sep" }),
-    countEl,
-    h("span", { class: "grow" }),
-    progressEl));
-  el.append(weaponCard());
-
-  dirsEl = h("div", { class: "char-dirs" });
-  gridEl = h("div", { class: "char-grid" });
-  el.append(h("div", { class: "card" },
-    h("div", { class: "card-head" },
-      h("span", { class: "step-num" }, "2"),
-      h("h3", {}, "各朝向定稿"),
-      h("span", { class: "muted small" }, "按定稿生成各个朝向，后面每个动作都拿对应朝向当参考")),
-    dirsEl));
-  el.append(h("div", { class: "card" },
-    h("div", { class: "card-head" },
-      h("span", { class: "step-num" }, "3"),
-      h("h3", {}, "动作 × 方向矩阵"),
-      h("span", { class: "muted small" }, "点击任意已完成格子可逐帧微调和重新切帧")),
-    h("div", { class: "char-grid-scroll" }, gridEl)));
-
+  if (S !== s || my !== opening) return;
+  el.replaceChildren();
+  s.sel = s.actions.some(a => a.id === query.act) ? query.act : null;
+  s.ws = mountWorkspace(el, {
+    asset: s.asset, tab: "overview", act: () => s.sel, flush: () => flush(s), changed: a => { Object.assign(s.asset, a); drawConcept(); },
+    more: () => [{ label: "手改定稿…", icon: "brush", act: "ws-edit", run: () => editConcept() }]
+  });
+  cardsEl = h("div", { class: "ov-cards" });
+  toolsEl = h("div", { class: "ov-tools" });
+  noteEl = h("div", { class: "ov-note hidden" });
+  aiEl = h("section", { class: "ov-ai hidden", "data-screen": "ai" });
+  el.append(h("div", { class: "ov" },
+    h("div", { class: "ov-side" }, conceptCard(), actionsCard(), weaponCard(), aiHead()),
+    h("div", { class: "ov-main" }, toolsEl, noteEl, aiEl, cardsEl)));
+  buildAi();
+  // (?ai=1: from 骨骼与特效, 「让 AI 画朝右的图」: the button for it is in there)
+  showAi(query.ai === "1" || localStorage.getItem(AI_LS) === "1", false);
+  // (the previews are as big as there is room)
+  let was = "";
+  const ro = new ResizeObserver(() => { const now = `${cardsEl.clientWidth} ${innerHeight}`; if (S === s && now !== was) { was = now; drawCards(); } });
+  ro.observe(cardsEl); window.addEventListener("resize", s.onResize = () => { if (S === s) drawCards(); });
+  s.unwatch = () => { ro.disconnect(); window.removeEventListener("resize", s.onResize); };
   watchFx();
   watchOthers();
   drawAll();
   startTicker();
+  if (s.sel) select(s.sel, true);
+  makeReady(s);
 }
 
-// ─── weapon preview (预览武器) ─────────────────────────────────────────────────
+/** he looks at this action now: in the list and in the previews */
+function select(id, scroll = false) {
+  S.sel = id;
+  for (const e of document.querySelectorAll(".act-row, .ov-card-act")) e.classList.toggle("is-sel", e.dataset.action === id);
+  if (scroll) cardsEl?.querySelector(`[data-action="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+// ─── the final picture ─────────────────────────────────────────────────────────
+
+function conceptCard() {
+  conceptEl = h("div", { class: "ov-box ov-concept" });
+  drawConcept();
+  return conceptEl;
+}
+
+function drawConcept() {
+  if (!conceptEl || !S) return;
+  const a = S.asset, pic = h("canvas", { class: "px" }), cv = C.canvasFor([S.concept], 1), p = C.placeFrame(S.concept, cv), k = S.skeleton;
+  drawScaled(pic, p.rgba, p.w, p.h, Math.max(1, fitScale(p.w, p.h, 86, 110)), { checker: false });
+  const many = a.versions.length > 1, url = v => `/data/library/${a.id}/${v.file}?v=${encodeURIComponent(a.updatedAt || "")}`;
+  conceptEl.replaceChildren(
+    h("div", { class: "ov-head" }, h("b", {}, "定稿"), h("span", { class: "grow" }), h("span", { class: `tag ${k ? "ok" : ""}`, "data-note": "skeleton" }, k ? `有骨骼 · ${k.body}` : "还没有骨骼")),
+    h("div", { class: "ov-body" },
+      h("div", { class: "ov-concept-row" },
+        h("div", { class: "ov-concept-pic checker" }, pic),
+        h("div", { class: "stack-sm grow" },
+          h("div", { class: "row center nowrap" }, h("span", { class: "muted small grow" }, `第 ${a.current} 版 · ${S.palette.length} 色`), h("button", { class: "btn xs", "data-act": "edit-concept", title: "一个像素一个像素地改，存成新的一版", onclick: () => editConcept() }, icon("brush", 11), "手改")),
+          h("div", { class: "ov-tags" }, (a.tags || []).map(t => h("span", { class: "tag" }, t)), h("button", { class: "btn xs ghost", "data-act": "tags", onclick: () => tagAssets([a], async () => { const s = S, r = await api(`/api/assets/${a.id}`); if (S === s) { s.asset.tags = r.asset.tags; drawConcept(); } }) }, icon("plus", 11), "标签")))),
+      many ? h("div", { class: "ov-versions" }, a.versions.slice().reverse().slice(0, 12).map(v => h("button", { type: "button", class: `ov-version checker ${v.v === a.current ? "on" : ""}`, "data-version": v.v, title: `第 ${v.v} 版${v.note ? `：${v.note}` : ""}${v.v === a.current ? "（现在用的）" : "\n点一下换成这一版"}`, onclick: () => { if (v.v !== S.asset.current) useVersion(v.v); } }, h("img", { class: "px", src: url(v), alt: "", draggable: "false" }), h("span", {}, v.v))),
+        h("a", { class: "small", href: `#/library/${a.id}` }, "备注、删除…")) : null,
+      k ? null : h("button", { class: "btn primary sm block", "data-act": "start-rig", title: "把人物拆成头、身体、胳膊、腿，用关节做动画，不花钱。定稿要是朝右站着的", onclick: startRig }, icon("bone", 13), S.dirs.right?.frame ? "切骨骼做动画（不花钱）" : "直接拿定稿切骨骼（不花钱）")));
+}
+
+const samePic = (f, g) => Boolean(f && g) && f.w === g.w && f.h === g.h && f.rgba.every((v, i) => v === g.rgba[i]);
+/** another picture is the final one now. The standing picture was the old one: he is asked */
+async function takeConcept(s, asset) {
+  const v = versionOf(asset), img = await loadRgba(`/data/library/${s.id}/${v.file}?v=${encodeURIComponent(asset.updatedAt || "")}`), f = C.frameFromRegion(img.rgba, img.w, img.h);
+  if (S !== s || !f) return;
+  const old = s.concept, stood = samePic(s.dirs.right?.frame, old) && !samePic(old, f);
+  s.asset = { ...s.asset, ...asset }; s.concept = f; s.palette = C.paletteOf(f.rgba);
+  s.ws.asset(asset);
+  drawConcept(); drawAll();
+  if (!stood || (await ask("站立图也换成新的吗？", ["骨骼和动画是照站立图做的，它现在还是原来那张。", s.skeleton ? "换了以后，去骨骼页把新的部件再切一遍。" : ""].filter(Boolean), [{ label: "先不换", value: null }, { label: "站立图也换", value: "go", cls: "primary", act: "stand-too" }])) !== "go" || S !== s) return;
+  const was = s.dirs.right;
+  s.dirs.right = { frame: C.cloneFrame(f), status: "done", mirrored: false, warnings: [], fromConcept: true };
+  drawAll(); scheduleSave();
+  done("站立图也换好了", async () => { if (S !== s) throw new Error("先回到这个人物的页面"); s.dirs.right = was; drawAll(); scheduleSave(); });
+}
+async function editConcept() {
+  const s = S, v = versionOf(s.asset), img = await loadRgba(`/data/library/${s.id}/${v.file}?v=${encodeURIComponent(s.asset.updatedAt || "")}`), { openEditor } = await import("./editor.js");
+  const r = await openEditor({ rgba: img.rgba, w: img.w, h: img.h, palette: v.palette?.length ? v.palette : s.palette, title: `手改：${s.asset.name}` });
+  if (!r || S !== s) return;
+  try {
+    const { asset } = await api(`/api/assets/${s.id}/versions`, { method: "POST", body: { png: rgbaToDataUrl(r.rgba, r.w, r.h), params: v.params || null, palette: r.palette || v.palette || [], note: "手改" } });
+    toast(`存成了第 ${asset.current} 版，原来的还在`, "ok");
+    await takeConcept(s, asset);
+  } catch (err) { toast(`没存上：${err.message}`, "err"); }
+}
+async function useVersion(v) {
+  const s = S, was = s.asset.current, put = async n => { const { asset } = await api(`/api/assets/${s.id}`, { method: "PATCH", body: { current: n } }); if (S === s) await takeConcept(s, asset); };
+  try { await put(v); done(`换成第 ${v} 版了`, () => put(was)); } catch (err) { toast(`没换成：${err.message}`, "err"); }
+}
+
+async function startRig() {
+  const s = S;
+  if (!s.dirs.right?.frame) { s.dirs.right = { frame: C.cloneFrame(s.concept), status: "done", mirrored: false, warnings: [], fromConcept: true }; drawAll(); scheduleSave(); }
+  if (await flush(s)) openRig();
+}
+
+// ─── the weapon (预览武器) ─────────────────────────────────────────────────────
 
 let weaponEl = null;
 
 function weaponCard() {
-  weaponEl = h("div", { class: "card char-weapon" });
+  weaponEl = h("div", { class: "ov-box char-weapon" });
   drawWeaponCard();
   return weaponEl;
 }
 
+/** with a skeleton the weapon is in its hand: the poses, and what is drawn in that hand, go by it. Without one it is only looked at */
+async function hold(id) {
+  const s = S;
+  if (s.skeleton) {
+    const r = await fetch(`/api/rig/${s.id}`, { method: "PUT", headers: { "Content-Type": "application/json", "X-PP-Client": CLIENT }, body: JSON.stringify({ weapon: id, base: s.skeleton.rev }) }).then(x => x.json());
+    if (!r.ok) throw new Error(r.changed ? "骨骼刚在别处改过，再点一次" : r.error);
+    s.skeleton = { ...s.skeleton, weapon: id, rev: r.rev };
+  }
+  if (id) { localStorage.setItem(WEAPON_LS, id); localStorage.setItem(WEAPON_SHOW_LS, "1"); } else if (!s.skeleton) localStorage.removeItem(WEAPON_LS);
+  await loadWeapon(id);
+  if (S !== s) return;
+  drawWeaponCard(); drawAll();
+  if (id && !W) throw new Error("这张图打不开");
+  if (s.skeleton) makeReady(s);
+}
+async function changeWeapon(id, text) {
+  const s = S, was = s.skeleton ? s.skeleton.weapon : W?.id || null;
+  if (id === was) return;
+  try { await hold(id); done(text, async () => { if (S !== s) throw new Error("先回到这个人物的页面"); await hold(was); }); } catch (err) { toast(`没换成：${err.message}`, "err"); await rereadSkeleton(s); }
+}
+async function rereadSkeleton(s) { const r = await api(`/api/character/${s.id}/work?again`).catch(() => null); if (r && S === s) { s.skeleton = r.skeleton; drawConcept(); drawWeaponCard(); } }
 async function chooseWeapon() {
   const a = await pickWeapon();
-  if (!a || !S) return;
-  await loadWeapon(a.id);
-  if (!W) { toast("这张图打不开", "err"); return; }
-  localStorage.setItem(WEAPON_LS, W.id);
-  W.show = true;
-  localStorage.setItem(WEAPON_SHOW_LS, "1");
-  drawWeaponCard(); drawAll();
+  if (a && S) await changeWeapon(a.id, `拿上了「${a.name}」`);
 }
 
 function setWeaponShown(on) {
@@ -936,70 +998,101 @@ async function setGrip(grip) {
     if (W?.id === id) W.asset = asset;
   } catch (err) { toast(`握点没存上：${err.message}`, "err"); }
   drawWeaponCard(); drawAll();
+  if (S?.skeleton) makeReady();   // (the poses go by where it is held)
 }
 
 const dirWord = a => ["右", "右下", "下", "左下", "左", "左上", "上", "右上"][((Math.round(a / 45) % 8) + 8) % 8];
 
 function drawWeaponCard() {
-  if (!weaponEl) return;
-  weaponEl.innerHTML = "";
-  const head = h("div", { class: "card-head" },
-    h("h3", {}, "预览武器"),
-    h("span", { class: "muted small" }, "武器单独一张图（横着、斜着画都行，自动认朝向），按每一帧的挂点画到手上。只是看效果，不会画进动画图里"));
+  if (!weaponEl || !S) return;
+  const none = S.skeleton && !S.skeleton.hands, head = h("div", { class: "ov-head" }, h("b", {}, "武器"), h("span", { class: "grow" }), W && !none ? h("label", { class: "check small", title: "只管这一页的预览，不影响导出" }, h("input", { type: "checkbox", checked: W.show, "data-field": "show-weapon", onchange: e => setWeaponShown(e.target.checked) }), "显示") : null);
+  if (none) { weaponEl.replaceChildren(head, h("div", { class: "ov-body muted small" }, `「${S.skeleton.body}」没有手，拿不了武器。`)); return; }
   if (!W) {
-    weaponEl.append(head, h("div", { class: "row center" },
-      h("button", { class: "btn sm", onclick: chooseWeapon }, icon("library", 13), "选一张武器图…"),
-      h("span", { class: "muted small" }, "选好后在武器图上点一下手握的位置（握点）")));
+    weaponEl.replaceChildren(head, h("div", { class: "ov-body" },
+      h("button", { class: "btn sm block", "data-act": "pick-weapon", onclick: chooseWeapon }, icon("plus", 13), "选一张武器图…"),
+      h("div", { class: "muted xs" }, "武器单独一张图，按每一帧的手画上去。导出时是分开的，游戏里能换。")));
     return;
   }
-  const grip = gripOf();
-  const sc = fitScale(W.w, W.h, 220, 72);
-  const pic = h("canvas", { class: "px char-weapon-pic", title: "点一下：手握在这里" });
+  const grip = gripOf(), sc = fitScale(W.w, W.h, 92, 72), pic = h("canvas", { class: "px char-weapon-pic", title: "点一下：手握在这里" });
   drawScaled(pic, W.rgba, W.w, W.h, sc, { checker: true });
   const aim = aimOf(), ar = aim * Math.PI / 180, len = Math.max(W.w, W.h) * sc * 0.45;
-  drawMark(pic, grip.x * sc, grip.y * sc, { size: 7, to: [grip.x * sc + Math.cos(ar) * len, grip.y * sc + Math.sin(ar) * len] });
+  drawMark(pic, grip.x * sc, grip.y * sc, { size: 6, to: [grip.x * sc + Math.cos(ar) * len, grip.y * sc + Math.sin(ar) * len] });
   pic.dataset.scale = String(sc);
   pic.addEventListener("click", e => {
     const r = pic.getBoundingClientRect();
     const x = Math.floor((e.clientX - r.left) * pic.width / r.width / sc), y = Math.floor((e.clientY - r.top) * pic.height / r.height / sc);
     setGrip({ x: Math.max(0, Math.min(W.w - 1, x)) + 0.5, y: Math.max(0, Math.min(W.h - 1, y)) + 0.5 });
   });
-  weaponEl.append(head, h("div", { class: "char-weapon-body" },
-    h("div", { class: "char-weapon-frame" }, pic),
-    h("div", { class: "stack-sm grow" },
-      h("div", { class: "row center" },
-        h("b", { class: "char-weapon-name" }, W.asset.name),
-        h("span", { class: "tag mono" }, `${W.w}×${W.h}`),
-        h("span", { class: `tag mono${W.asset.grip ? " blue" : ""}` }, `握点 ${grip.x}, ${grip.y}${W.asset.grip ? "" : "（默认）"}`),
-        h("span", { class: "tag mono", title: "武器图里从握点到尖的方向，自动认的" }, `图里朝向 ${aim}°（${dirWord(aim)}）`)),
-      h("div", { class: "muted small" }, "在左边的武器图上点手握的位置，就是握点，会存进这张武器素材；黄线是自动认出的武器朝向。"),
-      h("div", { class: "row center" },
-        h("label", { class: "check" }, h("input", { type: "checkbox", checked: W.show, onchange: e => setWeaponShown(e.target.checked) }), "显示武器"),
-        h("button", { class: "btn ghost sm", onclick: chooseWeapon }, "换一张…"),
-        h("button", { class: "btn ghost sm", disabled: !W.asset.grip, onclick: () => setGrip(null) }, "握点用默认"),
-        h("button", { class: "btn ghost sm", title: `武器长度大约人物高度的 ${Math.round(WEAPON_SHARE * 100)}%：用 AI 原图按更粗的像素重新整理，存成武器的新版本`, onclick: shrinkWeapon }, "按人物大小缩小"),
-        h("button", { class: "btn ghost sm", onclick: () => { localStorage.removeItem(WEAPON_LS); W = null; drawWeaponCard(); drawAll(); } }, "不用武器")))));
+  weaponEl.replaceChildren(head, h("div", { class: "ov-body" },
+    h("div", { class: "ov-weapon-row" },
+      h("div", { class: "char-weapon-frame" }, pic),
+      h("div", { class: "grow ov-weapon-text" },
+        h("b", { class: "char-weapon-name", title: W.asset.name }, W.asset.name), h("span", { class: "muted xs mono" }, `${W.w}×${W.h}`),
+        h("div", { class: "muted xs", title: `武器图里从握点到尖的方向，自动认的：${aim}°` }, `握点 ${grip.x}, ${grip.y}${W.asset.grip ? "" : "（默认）"} · 朝${dirWord(aim)}`),
+        h("div", { class: "muted xs" }, "点左边的图改握点"))),
+    h("div", { class: "ov-btns" },
+      h("button", { class: "btn xs", "data-act": "pick-weapon", onclick: chooseWeapon }, "换武器…"),
+      h("button", { class: "btn xs ghost", "data-act": "shrink-weapon", title: `武器长度大约人物高度的 ${Math.round(WEAPON_SHARE * 100)}%：用 AI 原图按更粗的像素重新整理，存成武器的新版本`, onclick: shrinkWeapon }, "按人物缩小"),
+      W.asset.grip ? h("button", { class: "btn xs ghost", "data-act": "default-grip", onclick: () => setGrip(null) }, "握点用默认") : null,
+      h("button", { class: "btn xs ghost", "data-act": "no-weapon", onclick: () => changeWeapon(null, "空手了") }, "空手"))));
+}
+
+// ─── AI, frame by frame ────────────────────────────────────────────────────────
+
+/** the line at the left; what belongs to it opens at the right, over the previews: a table of directions needs the room */
+function aiHead() {
+  aiMetaEl = h("span", { class: "muted xs ov-ai-meta" });
+  return h("button", { type: "button", class: "ov-box ov-ai-head", "data-act": "ai", "aria-expanded": "false", onclick: () => showAi(!S.aiOpen) }, h("span", { class: "fold-chev" }, icon("chevronDown", 14)), h("b", {}, "AI 逐帧画、多个方向"), h("span", { class: "grow" }), aiMetaEl);
+}
+function showAi(on, keep = true) {
+  S.aiOpen = on;
+  if (keep) localStorage.setItem(AI_LS, on ? "1" : "0");
+  aiEl.classList.toggle("hidden", !on);
+  const b = document.querySelector(".ov-ai-head");
+  b?.classList.toggle("is-open", on); b?.setAttribute("aria-expanded", String(on));
+  drawAll();
+  if (on) document.querySelector(".ov-main")?.scrollTo({ top: 0 });
+}
+function drawAiHead() {
+  if (!aiMetaEl || !S) return;
+  const run = [...Object.values(S.dirs), ...Object.values(S.cells)].some(v => v?.status === "running");
+  aiMetaEl.replaceChildren(...(run ? [h("span", { class: "spinner" }), " 正在画"] : [`${dirSet().length} 个方向`]));
+}
+
+function buildAi() {
+  const has = dirSet().some(d => S.dirs[d]?.frame) || Object.values(S.cells).some(c => c?.frames?.length);
+  countEl = h("span", { class: "muted xs ov-count" });
+  progressEl = h("span", { class: "char-progress" }, S.progress || "");
+  dirsEl = h("div", { class: "char-dirs" });
+  gridEl = h("div", { class: "char-grid" });
+  aiEl.replaceChildren(
+    h("div", { class: "ov-head" }, h("b", {}, "AI 逐帧画、多个方向"), h("span", { class: "muted small" }, "用骨骼做动画的话不需要这些"), h("span", { class: "grow" }), h("button", { class: "btn xs ghost", "data-act": "ai-close", onclick: () => showAi(false) }, icon("close", 11), "收起")),
+    h("div", { class: "ov-ai-body" },
+      settingsCard(!S.picker.get() || !has),
+      h("div", { class: "char-bar" },
+        dirBtnsEl = h("span", { class: "char-bar-dirs" }),
+        h("button", { class: "btn sm primary", "data-act": "generate-all", onclick: () => generateAll() }, icon("sparkle", 13), "2. 生成全部动画"),
+        h("button", { class: "btn sm ghost", "data-act": "regenerate-all", onclick: () => { ask("全部重做？", ["所有动画都重新生成一遍，会按格子数重新花钱。骨骼做的格子不动。"], [{ label: "取消", value: null }, { label: "全部重做", value: "go", cls: "danger", act: "redo-all" }]).then(v => { if (v === "go" && S) generateAll({ redo: true }); }); } }, icon("refresh", 13), "全部重做"),
+        h("button", { class: "btn sm ghost danger", "data-act": "stop", onclick: stopAll }, icon("stop", 12), "停止"),
+        h("span", { class: "grow" }), progressEl),
+      countEl,
+      h("div", { class: "ov-sub" }, h("b", {}, "各个朝向的站立图"), h("span", { class: "muted small" }, "每个动作都拿对应朝向的图当参考")), dirsEl,
+      h("div", { class: "ov-sub" }, h("b", {}, "动作 × 方向"), h("span", { class: "muted small" }, "点一格可以逐帧改、重新切")), h("div", { class: "char-grid-scroll" }, gridEl),
+      promptsCard()));
 }
 
 function updateSummaries() {
   if (!S) return;
-  if (settingsMetaEl) {
-    settingsMetaEl.innerHTML = "";
-    const pick = S.picker?.get();
-    settingsMetaEl.append(
-      pick ? h("span", { class: "tag blue" }, `${pick.serviceName} / ${pick.model}`) : h("span", { class: "tag err" }, "未选服务"),
-      h("span", { class: "tag" }, `${S.settings.directions} 方向`),
-      S.settings.mirror ? h("span", { class: "tag" }, "左右镜像") : "",
-      S.settings.keepPalette ? h("span", { class: "tag" }, "固定定稿色板") : "",
-      h("span", { class: "tag" }, { transparent: "透明背景", magenta: "品红背景", green: "绿幕", white: "白底" }[S.settings.bg] || S.settings.bg),
-      h("span", { class: "tag" }, S.settings.dirMode === "sheet" ? "方向一张图出" : "方向单独出"));
-  }
-  if (actionsMetaEl) {
-    actionsMetaEl.innerHTML = "";
-    actionsMetaEl.append(
-      h("span", { class: "tag blue" }, `${S.actions.length} 个动作`),
-      ...S.actions.slice(0, 6).map(a => h("span", { class: "tag" }, `${a.name} ${a.frames}帧`)));
-  }
+  drawAiHead();
+  if (!settingsMetaEl) return;
+  const pick = S.picker?.get();
+  settingsMetaEl.replaceChildren(
+    pick ? h("span", { class: "tag blue" }, `${pick.serviceName} / ${pick.model}`) : h("span", { class: "tag err" }, "未选服务"),
+    h("span", { class: "tag" }, `${S.settings.directions} 方向`),
+    ...(S.settings.mirror ? [h("span", { class: "tag" }, "左右镜像")] : []),
+    ...(S.settings.keepPalette ? [h("span", { class: "tag" }, "固定定稿色板")] : []),
+    h("span", { class: "tag" }, { transparent: "透明背景", magenta: "品红背景", green: "绿幕", white: "白底" }[S.settings.bg] || S.settings.bg),
+    h("span", { class: "tag" }, S.settings.dirMode === "sheet" ? "方向一张图出" : "方向单独出"));
 }
 
 /** 「1.」 of the bar: with one direction there are two ways to get it */
@@ -1009,53 +1102,9 @@ function drawDirButtons() {
   if (dirBtnsEl.dataset.mode === mode) return;
   dirBtnsEl.dataset.mode = mode;
   dirBtnsEl.replaceChildren(...(one
-    ? [h("button", { class: "btn", "data-act": "dir-concept", title: "定稿就是朝右站着的：原样拿来用。骨骼动画动起来的时候，脚会自动换成朝前的", onclick: () => generateDirections() }, icon("character", 14), "1. 直接用定稿"),
-       h("button", { class: "btn", "data-act": "dir-draw", title: "照着定稿重新画一张朝右站着的，两只脚的脚尖都朝前", onclick: () => generateDirections({ draw: true }) }, icon("sparkle", 14), "让 AI 画朝右的定稿（脚朝前）")]
-    : [h("button", { class: "btn", "data-act": "dirs", onclick: () => generateDirections() }, icon("character", 14), "1. 生成方向")]));
-}
-
-function updateStepper() {
-  drawDirButtons();
-  if (!S || !stepperEl) return;
-  const dirs = dirSet();
-  const dirDone = dirs.filter(d => Boolean(S.dirs[d]?.frame)).length;
-  const dirRunning = dirs.some(d => S.dirs[d]?.status === "running");
-  const dirError = dirs.some(d => S.dirs[d]?.status === "error" && !S.dirs[d]?.frame);
-  const dirState = dirRunning ? "is-active" : dirError ? "is-error" : dirDone === dirs.length && dirs.length > 0 ? "is-done" : "is-active";
-  const dirStat = dirRunning ? "正在生成方向…" : dirError ? "方向生成出错" : `${dirDone} / ${dirs.length} 已完成`;
-
-  const totalCells = S.actions.length * dirs.length;
-  let cellDone = 0, cellRunning = 0, cellErr = 0;
-  for (const a of S.actions) for (const d of dirs) {
-    const c = S.cells[key(a.id, d)] || {};
-    const st = tileStatus(c, Boolean(c.frames?.length));
-    if (st === "done") cellDone++;
-    else if (st === "running") cellRunning++;
-    else if (st === "error") cellErr++;
-  }
-  const cellState = cellRunning ? "is-active" : cellErr ? "is-error" : totalCells > 0 && cellDone === totalCells ? "is-done" : (dirDone === dirs.length ? "is-active" : "");
-  const cellStat = cellRunning
-    ? `生成中（${cellDone}/${totalCells}）`
-    : cellErr
-      ? `${cellDone}/${totalCells} 完成 · ${cellErr} 失败`
-      : `${cellDone} / ${totalCells} 完成`;
-
-  const savedCount = S.asset?.animations?.length || 0;
-  const saveState = savedCount > 0 ? "is-done" : cellDone > 0 ? "is-active" : "";
-  const saveStat = savedCount > 0 ? `已保存 ${savedCount} 段动画` : (cellDone > 0 ? "可点右上角保存 / 导出" : "等动画生成完");
-
-  const stepNode = (idx, title, stat, cls) => h("div", { class: `char-step ${cls}` },
-    h("span", { class: "char-step-idx" }, cls === "is-done" ? "✓" : idx),
-    h("div", { class: "char-step-body" },
-      h("span", { class: "char-step-name" }, title),
-      h("span", { class: "char-step-stat" }, stat)));
-
-  stepperEl.innerHTML = "";
-  stepperEl.append(
-    stepNode("1", "人物定稿", `${S.concept.w}×${S.concept.by + 1} · ${S.palette.length} 色`, "is-done"),
-    stepNode("2", "各方向图", dirStat, dirState),
-    stepNode("3", "动作 × 方向", cellStat, cellState),
-    stepNode("4", "保存与导出", saveStat, saveState));
+    ? [h("button", { class: "btn sm", "data-act": "dir-concept", title: "定稿就是朝右站着的：原样拿来用。骨骼动画动起来的时候，脚会自动换成朝前的", onclick: () => generateDirections() }, icon("character", 14), "1. 直接用定稿"),
+       h("button", { class: "btn sm", "data-act": "dir-draw", title: "照着定稿重新画一张朝右站着的，两只脚的脚尖都朝前", onclick: () => generateDirections({ draw: true }) }, icon("sparkle", 14), "让 AI 画朝右的定稿（脚朝前）")]
+    : [h("button", { class: "btn sm", "data-act": "dirs", onclick: () => generateDirections() }, icon("character", 14), "1. 生成方向")]));
 }
 
 function settingsCard(openDefault) {
@@ -1129,67 +1178,78 @@ async function actionDo(body, back) {
   return true;
 }
 
-function actionsCard(openDefault) {
-  const body = h("tbody"), restore = keys => actionOp({ keys }, "/api/things/restore");
-  actionsMetaEl = h("div", { class: "fold-meta" });
-  S.things?.destroy();
-  const T = S.things = createThings({
-    grid: body, local: true, line: "y", key: a => a.id, name: a => a.name,
-    make: a => {
-      const inp = (field, type = "text", w) => h("input", {
-        class: "inp", type, value: a[field], style: w ? { width: w } : null, "data-field": `act-${field}`,
-        onchange: e => {
-          if (field === "id") { const to = e.target.value.trim(); if (to && to !== a.id) actionDo({ do: "id", act: a.id, to }, r => actionOp({ do: "id", act: r.act, to: r.before })).then(ok => { if (!ok) e.target.value = a.id; }); else e.target.value = a.id; return; }
-          a[field] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; drawAll(); scheduleSave();
-        }
-      });
-      const make = C.actionMake(a);
-      const framesInp = inp("frames", "number", "62px");
-      if (make === "steps") { framesInp.value = C.STEP_FRAMES; framesInp.disabled = true; framesInp.title = "「站立 + 两步」固定 4 帧：迈步、站立、迈步、站立"; }
-      if (make === "breathe") { framesInp.value = C.BREATHE_FRAMES; framesInp.disabled = true; framesInp.title = "「程序做呼吸」固定 4 帧：站立、往下 1 像素、往下 1 像素、站立"; }
-      return h("tr", { "data-action": a.id },
-        h("td", { class: "act-name", title: "双击改名 · 拖动换顺序 · 右键更多" }, h("div", {}, h("span", { class: "name" }, a.name), h("span", { class: "dots" }))),
-        h("td", {}, inp("id", "text", "92px")),
-        h("td", {}, h("select", {
-          class: "inp", style: { width: "150px" },
-          title: "一次出整条：AI 一张图画完所有帧，便宜但常常前后不像一个人。站立 + 两步：AI 只画左右两步（每步单独一次请求），站立直接用方向图，适合走路。程序做呼吸：用方向图上半身往下 1 像素再回来，不花钱，适合待机",
-          onchange: e => { a.make = e.target.value; delete a.steps; if (a.make === "steps") a.frames = C.STEP_FRAMES; if (a.make === "breathe") a.frames = C.BREATHE_FRAMES; S.drawActions(); drawAll(); scheduleSave(); }
-        }, h("option", { value: "strip", selected: make === "strip" }, "一次出整条"), h("option", { value: "steps", selected: make === "steps" }, "站立 + 两步"), h("option", { value: "breathe", selected: make === "breathe" }, "程序做呼吸（不花钱）"))),
-        h("td", {}, framesInp),
-        h("td", {}, h("select", {
-          class: "inp", style: { width: "112px" },
-          title: "预览和导出时武器怎么画：不显示（比如死亡）、拿着（固定角度）、跟着手臂挥（攻击：武器顺着肩膀到手的方向转）",
-          onchange: e => { a.weapon = e.target.value; for (const d of dirSet()) { const c = S.cells[key(a.id, d)]; if (c?.frames?.length && !c.mirrored && !isRig(c)) c.hands = guessHands(c.frames, d, a); } deriveMirrors(a.id); drawAll(); scheduleSave(); }
-        }, [["hide", "不显示"], ["hold", "拿着"], ["swing", "跟着手臂挥"]].map(([v, t]) => h("option", { value: v, selected: C.actionWeapon(a) === v }, t)))),
-        h("td", {}, inp("fps", "number", "62px")),
-        h("td", {}, h("input", { type: "checkbox", checked: a.loop, onchange: e => { a.loop = e.target.checked; scheduleSave(); } })),
-        h("td", { class: "wide" }, inp("prompt")));
-    },
-    open: () => {}, rename: (a, name) => actionDo({ do: "name", act: a.id, name }, r => actionOp({ do: "name", act: a.id, name: r.before })),
+function actionsCard() {
+  const s = S, grid = h("div", { class: "act-list" }), count = h("span", { class: "tag" }), restore = keys => actionOp({ keys }, "/api/things/restore");
+  s.things?.destroy();
+  const small = (ico, act, title, run, cls = "") => h("button", { type: "button", class: `btn xs ghost icon-only ${cls}`, tabindex: "-1", "data-act": act, title, "aria-label": title, onclick: run }, icon(ico, 12));
+  const T = s.things = createThings({
+    grid, local: true, line: "y", key: a => a.id, name: a => a.name,
+    make: a => h("div", { class: `act-row${S.sel === a.id ? " is-sel" : ""}${S.openAct === a.id ? " is-open" : ""}`, "data-action": a.id },
+      h("div", { class: "act-line" },
+        h("span", { class: "act-grip", title: "拖动换顺序", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i"), h("i")),
+        h("span", { class: "name", title: `${a.name}\n双击改名` }, a.name), h("span", { class: "act-info" }),
+        small("edit", "act-rename", "改名 (F2)", () => T.rename(a.id)), small("copy", "act-copy", "复制一份 (Ctrl+D)", () => T.copy([a])), small("trash", "act-remove", "删除 (Delete)，能撤销", () => T.remove([a]), "danger"),
+        small("sliders", "act-settings", "这个动作的设置", () => { S.openAct = S.openAct === a.id ? null : a.id; draw(); }, S.openAct === a.id ? "on" : ""), h("span", { class: "dots" })),
+      S.openAct === a.id ? actionSettings(a) : null),
+    open: a => select(a.id, true), rename: (a, name) => actionDo({ do: "name", act: a.id, name }, r => actionOp({ do: "name", act: a.id, name: r.before })),
     copy: l => actionDo({ do: "copy", acts: l.map(a => a.id) }, r => actionOp({ do: "remove", acts: r.acts })),
     remove: l => actionDo({ do: "remove", acts: l.map(a => a.id) }, r => restore(r.keys)),
     sort: acts => actionDo({ do: "order", acts }, r => actionOp({ do: "order", acts: r.before })),
-    more: l => (l.length === 1 ? [{ label: "在骨骼编辑器里改", icon: "bone", act: "act-rig", run: () => openRig(l[0]) }] : [])
+    more: l => (l.length === 1 ? [{ label: "编骨骼与特效", icon: "bone", act: "act-rig", run: () => toRigPage(l[0]) }, { label: "动作设置", icon: "sliders", act: "act-settings-menu", run: () => { S.openAct = l[0].id; draw(); } }] : [])
   });
-  const draw = S.drawActions = () => T.show(S.actions);
-  draw();
-  return h("details", { class: "char-fold", open: openDefault },
-    h("summary", {},
-      h("span", { class: "fold-chev" }, icon("chevronDown", 14)),
-      h("span", { class: "fold-title" }, "动作列表"),
-      actionsMetaEl),
-    h("div", { class: "char-fold-body" },
-      h("div", { class: "char-actions-wrap" },
-        h("table", { class: "char-actions" },
-          h("thead", {}, h("tr", {}, ["名称", "英文名（文件名用）", "做法", "帧数", "武器", "帧/秒", "循环", "动作说明（英文，发给模型）"].map(t => h("th", {}, t)))),
-          body)),
-      h("div", { class: "row center" },
-        h("button", { class: "btn sm", "data-act": "add-action", onclick: async () => { let act = null; if (await actionDo({ do: "add" }, r => actionOp({ do: "remove", acts: [r.act] }))) act = S?.actions.at(-1)?.id; if (act) T.rename(act); } }, icon("plus", 13), "加动作"),
-        h("button", { class: "btn ghost sm", "data-act": "default-actions", title: S.kindActions ? "改回这个素材类型自带的那一套" : "改回默认的 移动 / 攻击 / 死亡 / 待机", onclick: () => {
-          const s = S, was = s.actions;
+  const draw = s.drawActions = () => { T.show(S.actions); count.textContent = `${S.actions.length} 个`; syncRows(); };
+  const box = h("div", { class: "ov-box ov-actions" },
+    h("div", { class: "ov-head" }, h("b", {}, "动作"), count, h("span", { class: "grow" }),
+      h("button", { class: "btn xs primary", "data-act": "add-action", onclick: async () => { let act = null; if (await actionDo({ do: "add" }, r => actionOp({ do: "remove", acts: [r.act] }))) act = S?.actions.at(-1)?.id; if (act) { select(act, true); T.rename(act); } } }, icon("plus", 12), "加动作")),
+    h("div", { class: "ov-body" }, grid,
+      h("div", { class: "row center nowrap" }, h("span", { class: "muted xs grow" }, "拖动换顺序，Ctrl 点选几个"),
+        h("button", { class: "btn xs ghost", "data-act": "default-actions", title: s.kindActions ? "改回这个素材类型自带的那一套" : "改回默认的 移动 / 攻击 / 死亡 / 待机", onclick: () => {
+          const was = s.actions;
           s.actions = migrateActions((s.kindActions || C.DEFAULT_ACTIONS).map(a => ({ ...a }))); draw(); drawAll(); scheduleSave();
           done("动作列表改回默认的了", async () => { if (S !== s) throw new Error("先回到这个人物的页面"); s.actions = was; draw(); drawAll(); scheduleSave(); });
         } }, "用默认动作"))));
+  draw();
+  return box;
+}
+/** how many frames, effects: without making the rows again (he may be writing in one) */
+function syncRows() {
+  for (const e of document.querySelectorAll(".act-row")) rowInfo(e);
+}
+function rowInfo(e) {
+  const a = S.actions.find(x => x.id === e.dataset.action), box = e.querySelector(".act-info"), c = a && shownCell(a).cell;
+  if (!a || !box) return;
+  box.replaceChildren(...(c?.fx?.length ? [h("span", { class: "tag fx", title: `${c.fx.length} 个特效` }, "特效")] : []), h("span", { class: "muted xs" }, `${c?.frames?.length || (S.skeleton ? "—" : a.frames)} 帧`));
+}
+
+function actionSettings(a) {
+  const c = shownCell(a).cell, made = isRig(c), make = C.actionMake(a), field = (label, el, title = "") => h("label", { class: "field", title }, h("span", {}, label), el);
+  const inp = (name, type = "text") => h("input", {
+    class: "inp", type, value: a[name] ?? "", "data-field": `act-${name}`, ...(type === "number" ? { min: 1, max: name === "fps" ? 60 : 32 } : {}),
+    onchange: e => {
+      if (name === "id") { const to = e.target.value.trim(); if (to && to !== a.id) { const was = a.id; S.openAct = null; actionDo({ do: "id", act: was, to }, r => actionOp({ do: "id", act: r.act, to: r.before })).then(ok => { if (!ok) e.target.value = was; }); } else e.target.value = a.id; return; }
+      a[name] = type === "number" ? Math.max(1, Math.round(+e.target.value || 1)) : e.target.value; e.target.value = a[name]; drawAll(); scheduleSave();
+    }
+  });
+  const frames = inp("frames", "number");
+  if (make === "steps") { frames.value = C.STEP_FRAMES; frames.disabled = true; frames.title = "「站立 + 两步」固定 4 帧：迈步、站立、迈步、站立"; }
+  if (make === "breathe") { frames.value = C.BREATHE_FRAMES; frames.disabled = true; frames.title = "「程序做呼吸」固定 4 帧：站立、往下 1 像素、往下 1 像素、站立"; }
+  return h("div", { class: "act-settings", "data-screen": "act-settings" },
+    h("div", { class: "grid2" },
+      field("英文名", inp("id"), "导出的文件名里用它"),
+      field("武器", h("select", { class: "inp", "data-field": "act-weapon",
+        onchange: e => { a.weapon = e.target.value; for (const d of dirSet()) { const q = S.cells[key(a.id, d)]; if (q?.frames?.length && !q.mirrored && !isRig(q)) q.hands = guessHands(q.frames, d, a); } deriveMirrors(a.id); drawAll(); scheduleSave(); }
+      }, [["hide", "不显示"], ["hold", "拿着"], ["swing", "跟着手臂挥"]].map(([v, t]) => h("option", { value: v, selected: C.actionWeapon(a) === v }, t))), "预览和导出时武器怎么画：不显示（比如死亡）、拿着（固定角度）、跟着手臂挥（攻击：武器顺着肩膀到手的方向转）")),
+    made
+      ? h("div", { class: "row center nowrap" }, h("span", { class: "muted xs grow" }, `${c.fps} 帧/秒，${c.loop !== false ? "循环" : "放一次"}：在骨骼页里改`), h("button", { class: "btn xs", onclick: () => toRigPage(a) }, icon("bone", 11), "去改"))
+      : h("div", { class: "grid2" }, field("帧/秒", inp("fps", "number")), h("label", { class: "check act-loop" }, h("input", { type: "checkbox", checked: a.loop, "data-field": "act-loop", onchange: e => { a.loop = e.target.checked; drawAll(); scheduleSave(); } }), "循环播放")),
+    h("div", { class: "act-ai" }, h("span", { class: "muted xs" }, "让 AI 画的时候用"),
+      h("div", { class: "grid2" },
+        field("做法", h("select", { class: "inp", "data-field": "act-make",
+          onchange: e => { a.make = e.target.value; delete a.steps; if (a.make === "steps") a.frames = C.STEP_FRAMES; if (a.make === "breathe") a.frames = C.BREATHE_FRAMES; S.drawActions(); drawAll(); scheduleSave(); }
+        }, h("option", { value: "strip", selected: make === "strip" }, "一次出整条"), h("option", { value: "steps", selected: make === "steps" }, "站立 + 两步"), h("option", { value: "breathe", selected: make === "breathe" }, "程序做呼吸（不花钱）")),
+        "一次出整条：AI 一张图画完所有帧，便宜但常常前后不像一个人。站立 + 两步：AI 只画左右两步（每步单独一次请求），站立直接用方向图，适合走路。程序做呼吸：用方向图上半身往下 1 像素再回来，不花钱，适合待机"),
+        field("帧数", frames)),
+      field("动作说明（英文，发给模型）", inp("prompt"))));
 }
 
 function promptsCard() {
@@ -1252,17 +1312,184 @@ function tile({ title, badge, canvas, status, error, warnings = [], tags = [], b
     warnings.length ? h("div", { class: "char-warn warn", title: warnings.join("\n") }, `⚠ ${warnings[0]}${warnings.length > 1 ? ` 等 ${warnings.length} 条` : ""}`) : null);
 }
 
-let previews = [];   // { canvas, frames, fps, loop, cv, scale }
+let previews = [];   // { canvas, cell, a, cv, scale, line, last, look }
+
+/** which side the previews show, and that cell */
+function shownDir() { const set = dirSet(); return set.includes(S.view) ? S.view : set.includes("right") ? "right" : set[0]; }
+function shownCell(a) { const d = shownDir(); return { d, cell: S.cells[key(a.id, d)] || null }; }
+const whose = c => (isRig(c) ? "骨骼" : c?.mode === "breathe" ? "程序做的呼吸" : c?.rawFile || c?.rawFiles?.length || c?.mode === "steps" ? "AI 画的" : "另外画的");
+/** the skeleton can't have this one: one of its sides is drawn */
+const drawnAct = a => ["right", "left"].some(d => { const c = S.cells[key(a.id, d)]; return c?.frames?.length && !isRig(c); });
 
 function drawAll() {
-  if (!S || !dirsEl) return;
+  if (!S || !cardsEl) return;
   updateSummaries();
-  updateStepper();
+  syncRows();
+  previews = [];
+  drawTools();
+  drawCards(true);
+  if (S.aiOpen) drawAi();
+}
+
+function drawTools() {
+  const set = dirSet(), both = set.length === 1, seg = (list, now, run, name) => h("div", { class: "ov-seg", "data-seg": name }, list.map(([v, t, title]) => h("button", { type: "button", class: v === now ? "on" : "", "data-value": v, title: title || "", onclick: () => run(v) }, t)));
+  toolsEl.replaceChildren(...[
+    h("b", {}, "动作预览"),
+    both ? h("span", { class: "muted small" }, S.skeleton ? "朝右，导出的时候朝左的也有" : "朝右") : seg(set.map(d => [d, C.DIRECTIONS[d].name]), shownDir(), d => { S.view = d; drawAll(); }, "view"),
+    fxKeys().length ? h("label", { class: "check small", title: "在预览里画不画特效（不影响导出）" }, h("input", { type: "checkbox", checked: fxOn, "data-field": "show-fx", onchange: e => setFxShown(e.target.checked) }), "显示特效") : null,
+    W && !(S.skeleton && !S.skeleton.hands) ? h("label", { class: "check small", title: "在预览里画不画武器（不影响导出）" }, h("input", { type: "checkbox", checked: W.show, "data-field": "show-weapon-all", onchange: e => setWeaponShown(e.target.checked) }), "显示武器") : null,
+    h("span", { class: "grow" }),
+    seg([["dark", "深底"], ["light", "浅底"]], ground, v => { ground = v; localStorage.setItem(GROUND_LS, v); drawAll(); }, "ground"),
+    h("button", { class: "btn sm", "data-act": "play", onclick: () => { S.paused = !S.paused; drawTools(); } }, icon(S.paused ? "play" : "pause", 12), S.paused ? "播放" : "停住")].filter(Boolean));
+}
+
+/** the previews, as big as there is room for */
+function drawCards(all = false) {
+  if (!S || !cardsEl) return;
+  if (!all) previews = previews.filter(p => !p.card);
+  const width = cardsEl.clientWidth || 900, n = S.actions.length, most4 = Math.max(1, Math.floor((width + 10) / 232)), room = innerHeight - cardsEl.parentElement.getBoundingClientRect().top - 66;
+  const none = !S.skeleton && !Object.values(S.cells).some(c => c?.frames?.length || c?.status === "running");
+  cardsEl.classList.toggle("on-light", ground === "light"); cardsEl.classList.toggle("on-dark", ground !== "light");
+  const have = S.actions.map(a => ({ a, ...shownCell(a) })), dpr = window.devicePixelRatio || 1, needs = new Map(have.filter(x => x.cell?.frames?.length).map(x => [x.a.id, (handsOf(x.cell, x.d, x.a), reach(x.a, x.cell))]));
+  const bodies = [...needs.values()].map(q => q.body), held = [...needs.values()].map(q => q.all), drawnOnes = S.skeleton ? S.actions.filter(drawnAct).length : 0;
+  /**
+   * One zoom for all of them: he is as tall in every preview. All of him is to be seen, also lying on the ground; a weapon may make it a little smaller, else its far end is cut off, like
+   * that of an effect. One action that goes much further than the others (a long dash) is cut off too instead of making all of them tiny.
+   */
+  const tryCols = (cols, least = 190) => {
+    const rows = Math.ceil(n / cols), boxW = Math.floor((width - (cols - 1) * 10) / cols) - 18, boxH = none ? 120 : Math.round(Math.max(least, Math.min(boxW * 1.4, 520, S.aiOpen ? 260 : (room - (drawnOnes ? 48 + 35 * Math.min(rows, drawnOnes) : 0)) / rows - 96)));
+    if (!bodies.length) return { cols, boxW, boxH, zoom: 1 };
+    const fit = o => Math.min(boxW * dpr / (o.l + o.r), boxH * dpr / (o.up + o.down)), each = bodies.map(fit).sort((p, q) => q - p), body = Math.max(each.at(-1), each[Math.floor((each.length - 1) / 2)] * 0.6), zoom = zoomStep(Math.max(Math.min(body, ...held.map(fit)), body * 0.78));
+    return { cols, boxW, zoom, boxH: Math.min(boxH, Math.max(190, Math.round(1.3 * zoom / dpr * Math.max(...bodies.map(o => o.up + o.down))))) };
+  };
+  // as many next to each other as there can be; fewer only when he gets clearly bigger by it, and never with a single one left over in the last row
+  const most = Math.min(most4, Math.max(n, 3)), some = Array.from({ length: most }, (_, i) => most - i).filter(c => c >= Math.min(2, most4)), full = some.filter(c => c >= n || n % c !== 1);
+  let best = null;
+  const look = least => { for (const c of full.length ? full : some) { const t = tryCols(c, least); if (!best || t.zoom > best.zoom * 1.2) best = t; } };
+  look(190);
+  // too small to see anything (a low window, a long sword drawn in his hand): rather higher ones, and the page scrolls a little
+  const tall = bodies.length ? Math.min(...bodies.map(o => o.up)) : 0;
+  if (tall && tall * best.zoom / dpr < 120) look(250);
+  const { cols, boxW, boxH, zoom } = best, high = 2 * Math.ceil(boxH * dpr / zoom / 2), up = Math.max(0, ...bodies.map(o => o.up)), down = Math.max(0, ...bodies.map(o => o.down));
+  // the ground is at the same height in all of them, a little over the lower edge
+  const stage = { zoom, dpr, boxH, w: 2 * Math.ceil(boxW * dpr / zoom / 2), h: high, base: high - 1 - Math.max(Math.min(down, Math.round(high * 0.2)), Math.min(Math.round(high * 0.08), Math.max(0, high - up))) };
+  cardsEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  cardsEl.replaceChildren(...have.map(({ a, d, cell }) => card(a, d, cell, stage, needs.get(a.id))));
+  const kept = S.skeleton ? S.actions.filter(drawnAct) : [];
+  noteEl.classList.toggle("hidden", !kept.length && !none);
+  if (none) noteEl.replaceChildren(h("div", { class: "ov-start", "data-screen": "start" }, h("div", { class: "stack-sm grow" }, h("h3", {}, "还没有动画"), h("div", { class: "text-2" }, "用骨骼做：把人物拆成头、身体、胳膊、腿，移动、攻击、死亡、待机马上就有，每一帧都是同一个人，不花钱。定稿要是朝右站着的。")), h("button", { class: "btn primary", "data-act": "start-rig-big", onclick: startRig }, icon("bone", 14), "用骨骼做（不花钱）"), h("button", { class: "btn", "data-act": "start-ai", onclick: () => showAi(true) }, icon("sparkle", 14), "让 AI 一帧帧画")));
+  if (kept.length) noteEl.replaceChildren(h("div", { class: "callout", "data-note": "kept" }, icon("info", 14), h("div", {}, `${kept.map(a => `「${a.name}」`).join("")}不是骨骼做的，不跟着骨骼变。想用骨骼的，就点它下面的「换成骨骼的」，能撤销。`)));
+}
+/** screen pixels for one of his: whole ones when it is big, halves below 4, quarters when not even one fits */
+const zoomStep = k => (k >= 4 ? Math.floor(k) : k >= 1 ? Math.floor(k * 2) / 2 : Math.max(0.25, Math.floor(k * 4) / 4));
+/** how far an action reaches from where he stands, in his pixels: { body, all: with what is in his hand }, each { l, r, up, down } */
+function reach(a, v) {
+  const o = { l: 0, r: 0, up: 0, down: 0 }, add = (l, r, up, down) => { o.l = Math.max(o.l, l); o.r = Math.max(o.r, r); o.up = Math.max(o.up, up); o.down = Math.max(o.down, down); };
+  for (const f of v.frames) add(f.ax, f.w - f.ax, f.by + 1, f.h - 1 - f.by);
+  const body = { l: o.l + 1, r: o.r + 1, up: o.up + 2, down: o.down };
+  if (weaponOn() && weaponShownOn(a)) for (const hd of v.hands || []) if (hd) { const m = HD.weaponMatrix(HD.handToFrame(hd, { cx: 0, base: 0 }), gripOf(), aimOf()); for (const [x, y] of weaponEdge()) { const X = m[0] * x + m[2] * y + m[4], Y = m[1] * x + m[3] * y + m[5]; add(Math.ceil(-X), Math.ceil(X), Math.ceil(1 - Y), Math.ceil(Y)); } }
+  return { body, all: { l: Math.max(body.l, o.l), r: Math.max(body.r, o.r), up: Math.max(body.up, o.up), down: Math.max(body.down, o.down) } };
+}
+/** the outermost pixels of the weapon's picture: most of a picture with a slanting sword is empty */
+function weaponEdge() {
+  if (W.edge) return W.edge;
+  const out = [];
+  for (let y = 0; y < W.h; y++) { let a = -1, b = -1; for (let x = 0; x < W.w; x++) if (W.rgba[(y * W.w + x) * 4 + 3]) { if (a < 0) a = x; b = x; } if (a >= 0) out.push([a, y], [a, y + 1], [b + 1, y], [b + 1, y + 1]); }
+  return (W.edge = out);
+}
+/** where he stands from left to right: in the middle, moved as far as needed for all of it to be seen; him first, then what he holds */
+function standAt(w, { body, all }) {
+  const mid = (l, r) => (l + r <= w ? Math.max(l, Math.min(w - r, w >> 1)) : Math.round(w * l / (l + r))), x = mid(all.l, all.r);
+  return body.l + body.r <= w ? Math.max(body.l, Math.min(w - body.r, x)) : mid(body.l, body.r);
+}
+
+function card(a, d, v, { zoom, dpr, boxH, w, h: high, base }, need) {
+  const has = Boolean(v?.frames?.length), rig = isRig(v), st = v ? tileStatus(v, has) : "idle", { fps, loop } = speedOf(a, has ? v : null), c = h("canvas", { class: "px" }), why = S.kept?.get(a.id), sk = Boolean(S.skeleton);
+  if (has) {
+    // the whole box is the picture: effects fly as far as it goes. Half steps are drawn twice as big and made smaller by the browser: every pixel stays as wide as the others
+    const whole = Number.isInteger(zoom), k = whole ? zoom : zoom > 1 ? zoom * 2 : 1, css = [w * zoom / dpr, high * zoom / dpr], cv = { w, h: high, cx: standAt(w, need), base };
+    c.width = w * k; c.height = high * k; c.style.width = `${css[0]}px`; c.style.height = `${css[1]}px`; c.dataset.zoom = zoom;
+    c.classList.toggle("soft", !whole);
+    previews.push({ canvas: c, cell: v, a, cv, scale: k, line: true, card: true, css, last: -1 });
+  }
+  c.dataset.cell = key(a.id, d);
+  const empty = () => (sk && S.readying ? [h("span", { class: "spinner" }), "正在更新动画…"] : why?.failed ? [icon("warn", 16), why.why] : sk ? [icon("bone", 18), ["right", "left"].includes(d) ? "骨骼里还没有这个动作" : "骨骼只做朝右和朝左的"] : [icon("image", 18), "还没有画面"]);
+  const fxn = v?.fx?.length || 0, drawn = sk && drawnAct(a) && ["right", "left"].includes(d), main = sk || !has;
+  return h("div", { class: `ov-card-act${S.sel === a.id ? " is-sel" : ""}`, "data-action": a.id, onclick: e => { if (!e.target.closest("button")) select(a.id); } },
+    h("div", { class: "ov-pic checker", style: { height: `${boxH}px` }, title: has ? (rig ? "双击：编骨骼与特效" : "双击：逐帧改") : "", ondblclick: () => { if (has) rig ? toRigPage(a) : openCell(a, d); } },
+      has ? c : h("div", { class: "ov-empty" }, ...empty()),
+      h("div", { class: "ov-badges" },
+        has ? h("span", { class: `tag ${rig ? "ok" : "accent"}`, "data-from": rig ? "rig" : "drawn" }, whose(v)) : null,
+        st === "running" ? h("span", { class: "tag blue" }, h("span", { class: "spinner" }), " 正在画") : st === "error" ? h("span", { class: "tag err", title: v.error }, "没画成") : null,
+        h("span", { class: "grow" }), rig && fxn ? h("span", { class: "tag fx" }, `特效 ×${fxn}`) : null)),
+    h("div", { class: "ov-card-head" }, h("b", { title: a.name }, a.name), h("span", { class: "grow" }), h("span", { class: "muted xs" }, has ? `${v.frames.length} 帧 · ${fps}/秒${loop ? " · 循环" : ""}` : "")),
+    h("div", { class: "ov-card-btns" },
+      main ? h("button", { class: `btn sm ${drawn || (!sk && !has) ? "" : "primary"} grow`, "data-act": "to-rig", onclick: () => (sk ? toRigPage(a) : startRig()) }, icon("bone", 12), sk ? "编骨骼与特效" : "用骨骼做") : null,
+      has ? h("button", { class: `btn sm ${main ? "" : "primary grow"}`, "data-act": "frames", title: rig ? "一帧一帧地看" : "一帧一帧地看和改", onclick: () => (rig ? openRigCell(a, d) : openCell(a, d)) }, "逐帧") : h("button", { class: "btn sm", "data-act": "to-ai", title: "打开 AI 逐帧画", onclick: () => showAi(true) }, "让 AI 画"),
+      !main ? h("button", { class: "btn sm", "data-act": "to-rig", title: "切骨骼，用关节做动画，不花钱", onclick: startRig }, icon("bone", 12), "用骨骼做") : null),
+    drawn ? h("button", { class: "btn sm block", "data-act": "use-rig", title: "换成骨骼里的这个动作。现在这段放进回收站，能撤销", onclick: e => useRig(a, e.currentTarget) }, icon("refresh", 12), "换成骨骼的") : null);
+}
+
+async function toRigPage(a) { const s = S; if (await flush(s)) openRig(a); else toast("还有改动没保存上，先留在这里", "err"); }
+
+/** 「换成骨骼的」: what is drawn goes into the bin, the skeleton's takes its place */
+async function useRig(a, btn) {
+  const s = S;
+  btn.disabled = true;
+  try {
+    if (!(await flush(s))) return;
+    s.inOp = true;
+    const r = await api(`/api/character/${s.id}/use-rig`, { method: "POST", body: { action: a.id } });
+    await takeCells(s, [a.id]);
+    s.asset = { ...s.asset, ...r.asset };
+    done(`「${a.name}」换成骨骼的了`, async () => {
+      const b = await api("/api/things/restore", { method: "POST", body: { keys: [r.key] } });
+      if (b.failed.length) throw new Error(b.failed[0].error);
+      if (S === s) await takeCells(s, [a.id]); else if (S?.id === s.id) await takeCells(S, [a.id]);
+      return `原来的「${a.name}」回来了`;
+    });
+  } catch (err) { toast(`没换成：${err.message}`, "err"); } finally { s.inOp = false; if (S === s) drawAll(); }
+}
+
+/** the cells of these actions as the server has them, both sides */
+async function takeCells(s, acts) {
+  const { work } = await api(`/api/character/${s.id}/work?again`), got = {};
+  for (const [k, m] of Object.entries(work.cells || {})) if (acts.includes(k.split("|")[0]) && m.url) got[k] = await cellFrom(k, m, s);
+  if (S !== s) return;
+  for (const a of acts) for (const d of ["right", "left"]) { const k = key(a, d); if (s.cells[k]?.status === "running") continue; if (got[k]) s.cells[k] = got[k]; else if (s.cells[k]?.frames?.length) delete s.cells[k]; }
+  drawAll();
+}
+
+/**
+ * Baking and saving into the asset by itself (lib/ready.mjs): when the page is opened, and when something that the pictures depend on has changed. The server only touches what is empty
+ * or was baked before. One after the other. → its answer, null = it didn't work
+ */
+function makeReady(s = S) {
+  const run = async () => {
+    if (S !== s) return null;
+    s.ws.state("saving", "正在更新动画…");
+    try {
+      await savedNow(s);
+      const r = await api(`/api/character/${s.id}/ready`, { method: "POST", body: {} });
+      if (S !== s) return r;
+      s.asset = { ...s.asset, ...r.asset }; s.kept = new Map(r.kept.map(k => [k.action, k])); s.touched = false;
+      if (r.baked.length) await takeCells(s, r.baked);
+      for (const w of r.warnings || []) if (!s.said.has(w)) { s.said.add(w); toast(w); }
+      s.ws.state(s.saveTimer ? "dirty" : "saved");
+      return r;
+    } catch (err) { if (S === s) { s.ws.state("error", "动画没更新上"); toast(`动画没更新上：${err.message}`, "err"); } return null; }
+  }, p = (s.readying || Promise.resolve()).then(run, run);
+  s.readying = p;
+  p.finally(() => { if (s.readying === p) { s.readying = null; if (S === s) drawAll(); } });
+  return p;
+}
+
+function drawAi() {
+  drawDirButtons();
   const { dirsReq, cellReq } = requestCount();
   if (countEl) countEl.textContent = `要发的请求：方向 ${dirsReq} 次 + 动画 ${cellReq} 次（${S.actions.length} 个动作 × ${genDirs().length} 个方向${S.settings.mirror && genDirs().length < dirSet().length ? "，镜像的不算" : ""}${S.actions.some(C.isStepsAction) ? "；走路正面、背面每个方向 2 次，侧面 4 次（迈步和收腿各两张），哪张画错了会自动多画 1 次" : ""}${S.actions.some(a => C.actionMake(a) === "breathe") ? "；「程序做呼吸」不花钱" : ""}）`;
   const cv = viewCanvas();
   const scale = fitScale(cv.w, cv.h, 112, 112);
-  previews = [];
   // directions
   dirsEl.innerHTML = "";
   for (const d of dirSet()) {
@@ -1280,9 +1507,9 @@ function drawAll() {
   // animation grid
   gridEl.innerHTML = "";
   const dirs = dirSet();
-  gridEl.style.gridTemplateColumns = `118px repeat(${dirs.length}, minmax(136px, 1fr))`;
+  gridEl.style.gridTemplateColumns = `118px repeat(${dirs.length}, minmax(136px, ${dirs.length < 4 ? "240px" : "1fr"}))`;
   gridEl.append(
-    h("div", { class: "char-gh corner" }, fxKeys().length ? h("label", { class: "check small", title: "骨骼编辑器里加的特效，在预览里画不画（不影响导出）" }, h("input", { type: "checkbox", checked: fxOn, "data-field": "show-fx", onchange: e => setFxShown(e.target.checked) }), "显示特效") : null),
+    h("div", { class: "char-gh corner" }),
     ...dirs.map(d => h("div", { class: "char-gh" }, C.DIRECTIONS[d].name, mirrorSource(d) ? h("span", { class: "tag" }, "镜像") : null)));
   for (const a of S.actions) {
     const row = dirs.map(d => S.cells[key(a.id, d)]), made = row.every(isRig) ? row[0] : null;
@@ -1304,7 +1531,7 @@ function drawAll() {
         canvas: c, status: st, error: v.error, warnings: v.warnings,
         tags: isRig(v) ? ["骨骼", ...(v.fx?.length ? ["特效"] : [])] : src ? ["镜像"] : [], canvasHasPicture: Boolean(v.frames?.length),
         onclick: v.frames?.length ? () => (isRig(v) ? openRigCell(a, d) : openCell(a, d)) : null,
-        buttons: isRig(v) ? [h("button", { class: "btn xs ghost", title: "这一格是骨骼做的，去骨骼编辑器里改动作", onclick: () => openRig(a) }, "在骨骼编辑器里改")] : [h("button", {
+        buttons: isRig(v) ? [h("button", { class: "btn xs ghost", title: "这一格是骨骼做的，去骨骼页里改动作", onclick: () => toRigPage(a) }, "编骨骼"), h("button", { class: "btn xs ghost", "data-act": "redraw-rig", disabled: v.status === "running", title: "让 AI 画一段换掉骨骼的。骨骼还在，以后能换回来", onclick: () => { if (C.actionMake(a) === "breathe" || ensurePicked()) generateCell(a, d, { over: true }); } }, "改成 AI 画")] : [h("button", {
           class: `btn xs ${st === "error" ? "danger" : "ghost"}`,
           disabled: v.status === "running",
           onclick: () => { if (ensurePicked()) generateCell(a, d); }
@@ -1315,10 +1542,11 @@ function drawAll() {
 }
 
 function startTicker() {
-  const t0 = performance.now();
+  let t = 0, was = performance.now();
   const step = now => {
     if (!S) return;
-    const t = Math.max(0, now - t0) / 1000;   // (the first picture can be stamped a little before t0)
+    if (!S.paused) t += Math.max(0, now - was) / 1000;
+    was = now;
     for (const p of previews) {
       const n = p.cell.frames.length;
       if (!n) continue;
@@ -1334,6 +1562,8 @@ function startTicker() {
       p.last = i; p.look = look;
       drawFrame(p.canvas, p.cell.frames[i], weaponShownOn(p.a) ? p.cell.hands?.[i] : null, p.cv, p.scale, p.cell.layerFrames?.front[i]);
       drawFx(p.canvas, fx, p.cv, p.scale);
+      if (p.css) { p.canvas.style.width = `${p.css[0]}px`; p.canvas.style.height = `${p.css[1]}px`; }
+      if (p.line) { const g = p.canvas.getContext("2d"); g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "destination-over"; g.fillStyle = "rgba(62, 207, 142, 0.5)"; g.fillRect(0, Math.round((p.cv.base + 1) * p.scale), p.canvas.width, Math.max(1, Math.round(p.scale / 2))); g.restore(); }
     }
     ticker = requestAnimationFrame(step);
   };
@@ -1378,10 +1608,10 @@ function openRigCell(a, d) {
   const lost = (cell.fx || []).filter(e => ["gone", "off", "bad"].includes(V.clipOf(e.effect).state) && !V.clipOf(e.effect).clip);
   m.body.append(
     h("div", { class: "stack" },
-      h("div", { class: "callout" }, icon("bone", 14), h("div", {}, `这一格是骨骼编辑器烘出来的，${noHands(cell) ? "" : "身体、剑、握剑的手是分层的，所以"}在这里只看不改。要改动作就去骨骼编辑器，改完再烘一次。`)),
+      h("div", { class: "callout" }, icon("bone", 14), h("div", {}, `这一段是骨骼做的，${noHands(cell) ? "" : "身体、剑、握剑的手是分层的，所以"}在这里只看不改。要改就去「骨骼与特效」，改完这里自动跟着变。`)),
       h("div", { class: "row center" }, h("span", { class: "tag" }, `${cell.frames.length} 帧`), h("span", { class: "tag" }, `${fps} 帧/秒`), h("span", { class: "tag" }, loop ? "循环" : "放一次"),
-        (cell.fx || []).map(e => h("span", { class: "tag fx", title: "在骨骼编辑器里加的特效" }, `第 ${e.frame + 1} 帧：${V.effectName(e.effect, e.name)}`))),
-      lost.length ? h("div", { class: "callout warn" }, icon("warn", 14), `特效${[...new Set(lost.map(e => `「${V.effectName(e.effect, e.name)}」`))].join("")}看不到画面：特效工作台没开，或者特效被删了、改了名字。去骨骼编辑器里看看。`) : null,
+        (cell.fx || []).map(e => h("span", { class: "tag fx", title: "在「骨骼与特效」里加的特效" }, `第 ${e.frame + 1} 帧：${V.effectName(e.effect, e.name)}`))),
+      lost.length ? h("div", { class: "callout warn" }, icon("warn", 14), `特效${[...new Set(lost.map(e => `「${V.effectName(e.effect, e.name)}」`))].join("")}看不到画面：特效工作台没开，或者特效被删了、改了名字。去「骨骼与特效」里看看。`) : null,
       h("div", { class: "char-frames" }, cell.frames.map((f, i) => {
         const c = h("canvas", { class: "px" });
         drawFrame(c, f, weaponShownOn(a) ? cell.hands[i] : null, cv, sc, cell.layerFrames?.front[i]);
@@ -1389,17 +1619,10 @@ function openRigCell(a, d) {
         return h("div", { class: "char-frame" }, h("div", { class: "muted xs mono" }, `#${i + 1}`), h("div", { class: "char-frame-canvas checker" }, c));
       }))),
     h("div", { class: "modal-foot" },
-      h("button", { class: "btn ghost danger", title: "清空以后，这个动作就能用 AI 重新生成", onclick: () => {
-        const s = S;
-        ask(`清空「${a.name}」骨骼做的格子？`, ["朝右和朝左的都清掉。骨骼还在的话，随时能再烘。"], [{ label: "取消", value: null }, { label: "清空", value: "go", cls: "danger" }]).then(v => {
-          if (v !== "go" || S !== s) return;
-          for (const k of [key(a.id, "right"), key(a.id, "left")]) if (isRig(S.cells[k])) delete S.cells[k];
-          m.close(); drawAll(); scheduleSave();
-        });
-      } }, "清空这一格"),
+      h("button", { class: "btn ghost", "data-act": "redraw-rig", title: "让 AI 画一段换掉骨骼的。骨骼还在，以后能换回来", onclick: () => { if (C.actionMake(a) === "breathe" || ensurePicked()) { m.close(); generateCell(a, d, { over: true }); } } }, "改成 AI 画"),
       h("span", { class: "grow" }),
       h("button", { class: "btn", onclick: () => m.close() }, "关闭"),
-      h("button", { class: "btn primary", onclick: () => openRig(a) }, icon("bone", 14), "在骨骼编辑器里改")));
+      h("button", { class: "btn primary", onclick: () => { m.close(); toRigPage(a); } }, icon("bone", 14), "编骨骼与特效")));
 }
 
 function openCell(a, d) {
@@ -1489,10 +1712,10 @@ function openCell(a, d) {
 
   const QUICK = [["↗", -45, "右上"], ["↖", -135, "左上"], ["↘", 45, "右下"], ["↙", 135, "左下"], ["→", 0, "右"], ["↑", -90, "上"], ["←", 180, "左"], ["↓", 90, "下"]];
   const weaponRow = W && !weaponShownOn(a)
-    ? h("div", { class: "muted xs" }, `「${a.name}」不显示武器（动作列表的「武器」一栏可以改）。`)
+    ? h("div", { class: "muted xs" }, `「${a.name}」不显示武器（左边动作的设置里可以改）。`)
     : W
     ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: W.show, onchange: e => { setWeaponShown(e.target.checked); drawFrames(); drawBig(); } }), `显示武器（${W.asset.name}）`)
-    : h("div", { class: "muted xs" }, "想看武器拿在手上的样子：关掉这个窗口，在「预览武器」里选一张武器图。");
+    : h("div", { class: "muted xs" }, "想看武器拿在手上的样子：关掉这个窗口，在左边「武器」里选一张武器图。");
   const handBox = h("div", { class: "char-cell-box char-hand-box" },
     h("div", { class: "section-title" }, "挂点（武器拿在哪）", h("span", { class: "muted xs", style: { fontWeight: "normal" } }, src ? "（这是右边翻过来的，改这里会同步改右边）" : "（改完自动保存）")),
     handInfo,

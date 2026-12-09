@@ -15,7 +15,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { actionsFor, figureOf, editedByHand, revOf, sameAsSeen } from "./rig-routes.mjs";
 import { dropCopies } from "./fx-routes.mjs";
-import { busyWith } from "./busy.mjs";
+import { copyTree } from "./boxes.mjs";
+import { busyWith, quiet } from "./busy.mjs";
 import { noteChange } from "./changes.mjs";
 import { decodePng } from "./png.mjs";
 import { kindOf } from "../shared/bodies.js";
@@ -104,7 +105,7 @@ export function clearRig(ctx, id, { baked = false, base, as = null } = {}) {
     fs.mkdirSync(to, { recursive: true });
     writeJson(path.join(to, "info.json"), { id, name: ctx.store.readAsset(id).name, body: kindOf(rig).name, baked: all ? all.list.map(x => x.name) : [], cells: all ? all.cells.map(([k]) => k) : [], animations: all ? all.anims.map(a => a.id) : [] });
     const fx = path.join(dir, "char", "fx");
-    if (fs.existsSync(fx)) fs.cpSync(fx, path.join(to, "fx"), { recursive: true });
+    if (fs.existsSync(fx)) copyTree(fx, path.join(to, "fx"));
     if (all) { if (had.work) fs.writeFileSync(path.join(to, "work.json"), had.work); fs.writeFileSync(path.join(to, "asset.json"), had.asset); for (const f of gone) if (fs.existsSync(path.join(dir, f))) copy(path.join(dir, f), path.join(to, "files", f)); }
     move(rdir, path.join(to, "rig"));
     moved = true;
@@ -146,7 +147,7 @@ export async function restoreRig(ctx, id, { key = null, replace = false } = {}) 
   let cells = 0, anims = 0;
   try {
     const fx = path.join(from, "fx");
-    if (fs.existsSync(fx)) fs.cpSync(fx, path.join(dir, "char", "fx"), { recursive: true, force: false });
+    if (fs.existsSync(fx)) copyTree(fx, path.join(dir, "char", "fx"), { over: false });
     const was = readJson(path.join(from, "work.json"), {}), old = readJson(path.join(from, "asset.json"), {}), work = readJson(workFile, {}), asset = ctx.store.readAsset(id), names = new Map(actionsFor(ctx, id).map(a => [a.id, a.name]));
     const bring = x => { const files = filesOf(x); if (!files.length || !files.every(f => fs.existsSync(path.join(from, "files", f)))) return false; for (const f of files) copy(path.join(from, "files", f), path.join(dir, f)); return true; };
     for (const k of t.cells || []) { const c = was.cells?.[k], here = work.cells?.[k], act = k.split("|")[0]; if (c && !(here?.file) && bring(c)) { work.cells = { ...work.cells, [k]: c }; cells++; } else if (c) left.push(names.get(act) || act); }
@@ -174,6 +175,7 @@ export async function handleRigClearApi(req, res, url, ctx) {
   if (!asset) { sendJson(res, 404, { ok: false, error: "找不到这个素材" }); return true; }
   if (!sub && method === "GET") { sendJson(res, 200, { ok: true, ...(url.searchParams.has("last") ? { last: lastOf(ctx, id) } : await lookAt(ctx, id)) }); return true; }
   if (method !== "POST") { sendJson(res, 405, { ok: false, error: `不支持 ${method}` }); return true; }
+  await quiet(id);
   const b = (await readJsonBody(req)) || {}, tell = (what, text) => noteChange({ by: "page", client: String(req.headers["x-pp-client"] || "").slice(0, 40) || null, id, name: asset.name, what, text, rev: revOf(store.assetDir(id)) });
   if (sub) {
     const r = await restoreRig(ctx, id, { key: typeof b.key === "string" ? b.key : null, replace: b.replace === true });

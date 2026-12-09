@@ -1,5 +1,5 @@
-/** 设置：AI 服务与预设 + 风格模板（双标签页） */
-import { h, api, toast, modal, esc, getPresets } from "./util.js";
+/** 设置：左边分页 AI 服务 / 风格模板 / 我的预设 / 数据与外部 AI（#/settings?tab=styles | presets | data） */
+import { h, api, toast, esc, getPresets } from "./util.js";
 import { renderStyleManager } from "./styles.js";
 import { createThings, done } from "./things.js";
 import { icon } from "./icons.js";
@@ -19,47 +19,32 @@ export async function render(el, { query } = {}) {
   info = await api("/api/info");
   services = (await api("/api/services")).services;
 
-  const svcCountTag = h("span", { class: "tag" }, String(services.length));
-  const tabSvc = h("button", { class: "tab-btn", type: "button", role: "tab" }, icon("sliders", 14), "AI 服务与预设", svcCountTag);
-  const tabStyle = h("button", { class: "tab-btn", type: "button", role: "tab" }, icon("palette", 14), "风格模板");
-  const servicesPane = h("div", { class: "stack-lg" });
-  const styleBox = h("div", { class: "stack-lg" });
-
+  const svcCountTag = h("span", { class: "tag" }, String(services.length)), styleCount = h("span", { class: "tag" }), kindCount = h("span", { class: "tag" });
+  const servicesPane = h("div", { class: "set-two" }), styleBox = h("div", { class: "stack-lg" }), dataPane = h("div", { class: "stack-lg" }), kindPane = await presetsPane(kindCount);
+  const PANES = { services: ["AI 服务", "sliders", servicesPane, svcCountTag], styles: ["风格模板", "palette", styleBox, styleCount], presets: ["我的预设", "bookmark", kindPane, kindCount], data: ["数据与外部 AI", "folder", dataPane, null] };
+  const buttons = Object.fromEntries(Object.entries(PANES).map(([k, [t, ico, , n]]) => [k, h("button", { class: "tab-btn", type: "button", role: "tab", "data-tab": k, onclick: () => switchTab(k, true) }, icon(ico, 14), t, n)]));
   function switchTab(tab, syncUrl = false) {
-    const isStyles = tab === "styles";
-    tabSvc.classList.toggle("on", !isStyles);
-    tabSvc.setAttribute("aria-selected", String(!isStyles));
-    tabStyle.classList.toggle("on", isStyles);
-    tabStyle.setAttribute("aria-selected", String(isStyles));
-    servicesPane.classList.toggle("hidden", isStyles);
-    styleBox.classList.toggle("hidden", !isStyles);
-    if (syncUrl) {
-      const target = isStyles ? "#/settings?tab=styles" : "#/settings";
-      if (location.hash !== target) history.replaceState(null, "", target);
-    }
+    const on = PANES[tab] ? tab : "services";
+    for (const [k, [, , pane]] of Object.entries(PANES)) { pane.classList.toggle("hidden", k !== on); buttons[k].classList.toggle("on", k === on); buttons[k].setAttribute("aria-selected", String(k === on)); }
+    const target = on === "services" ? "#/settings" : `#/settings?tab=${on}`;
+    if (syncUrl && location.hash !== target) history.replaceState(null, "", target);
   }
-  tabSvc.addEventListener("click", () => switchTab("services", true));
-  tabStyle.addEventListener("click", () => switchTab("styles", true));
 
   const list = h("div", { class: "svc-list" });
   const editor = h("div", { class: "svc-editor" });
   servicesPane.append(
-    h("div", { class: "split" },
-      h("div", { class: "stack-lg" },
-        h("div", { class: "card" },
-          h("div", { class: "card-head" },
-            h("h3", {}, "AI 服务"),
-            h("span", { class: "grow" }),
-            h("button", { class: "btn sm primary", onclick: () => edit(null) }, icon("plus", 13), "添加服务")),
-          list),
-        await presetsCard(),
-        h("div", { class: "card stack" },
-          h("h3", {}, "数据放在哪"),
-          h("div", { class: "data-path mono" }, info.dataDir),
-          h("div", { class: "muted small" }, "密钥、生成的原图、素材库、导出都在这个文件夹，不进 git。"),
-          h("div", {}, h("button", { class: "btn sm", onclick: () => api("/api/open-folder", { method: "POST", body: { relDir: "library" } }).catch(e => toast(e.message, "err")) }, icon("folder", 13), "打开素材库文件夹")))),
-      editor),
-    await otherAisCard());
+    h("div", { class: "card" },
+      h("div", { class: "card-head" }, h("h3", {}, "AI 服务"), h("span", { class: "grow" }), h("button", { class: "btn sm primary", "data-act": "new-service", onclick: () => edit(null) }, icon("plus", 13), "添加服务")),
+      list),
+    editor);
+  dataPane.append(
+    h("div", { class: "card stack" },
+      h("h3", {}, "数据放在哪"),
+      h("div", { class: "data-path mono" }, info.dataDir),
+      h("div", { class: "row center" }, h("button", { class: "btn", onclick: () => api("/api/open-folder", { method: "POST", body: { relDir: "library" } }).catch(e => toast(e.message, "err")) }, icon("folder", 13), "打开素材库文件夹"),
+        h("button", { class: "btn", "data-act": "open-exports", onclick: () => api("/api/open-folder", { method: "POST", body: { relDir: "exports" } }).catch(e => toast(e.message, "err")) }, icon("folder", 13), "打开导出文件夹"),
+        h("span", { class: "muted small" }, "密钥、生成的原图、素材库、导出都在这里，不进 git。"))),
+    await otherAisCard() || "");
 
   let shown = null;   // the one in the editor
   /** keys never come to the page: the server keeps the one of a service by its id, also of one that was deleted (in memory, until the program ends) */
@@ -199,40 +184,42 @@ export async function render(el, { query } = {}) {
   drawList();
   if (services.length) edit(services[0]); else edit(null);
 
-  el.append(
-    h("div", { class: "tabs-bar", role: "tablist", "aria-label": "设置分类" }, tabSvc, tabStyle),
-    servicesPane,
-    styleBox);
-
-  switchTab(query?.tab === "styles" ? "styles" : "services", false);
-  await renderStyleManager(styleBox);
+  el.append(h("div", { class: "set-page" }, h("div", { class: "card set-nav", role: "tablist", "aria-label": "设置" }, Object.values(buttons)), h("div", { class: "grow" }, Object.values(PANES).map(x => x[2]))));
+  switchTab(query?.tab || "services");
+  await renderStyleManager(styleBox, n => { styleCount.textContent = String(n); });
 }
 
-async function presetsCard() {
+/** 我的预设: the list at the left, the one he clicked at the right */
+async function presetsPane(count) {
   const p = await getPresets(true);
-  const body = h("div", { class: "stack-sm" }), box = h("div", { class: "card stack" }, h("h3", {}, "我的预设"), body);
+  const body = h("div", { class: "stack-sm" }), side = h("div", { class: "card hidden", "data-screen": "kind" }), box = h("div", { class: "set-two" }, h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "我的预设"), h("span", { class: "grow" }), h("a", { class: "btn sm", href: "#/generate", title: "在「出图」设好尺寸、颜色数，点「存为我的预设」" }, icon("plus", 13), "去出图存一个")), body), side);
+  let shown = null;
   // (as it is now: an AI may have added one since)
-  const put = async f => { p.myKinds = f((await getPresets(true)).myKinds); Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } })); T.show(p.myKinds); };
+  const put = async f => { p.myKinds = f((await getPresets(true)).myKinds); Object.assign(p, await api("/api/presets/mine", { method: "PUT", body: { kinds: p.myKinds } })); draw(); };
   const tryTo = async f => { try { await f(); return true; } catch (e) { toast(`没做成：${e.message}`, "err"); return false; } };
   /** one change, and the list as it was */
   const change = async (text, f) => { let was, now; if (!(await tryTo(() => put(l => { was = structuredClone(l); const next = f(l); now = new Set(next.map(k => k.id)); return next; })))) return false; done(text, () => put(l => [...was, ...l.filter(k => !now.has(k.id) && !was.some(w => w.id === k.id))])); return true; };
   const T = createThings({
     grid: body, local: true, still: true, line: "y", key: k => k.id, name: k => k.name,
-    make: k => h("div", { class: "preset-row row center", title: "双击改名 · 拖动换顺序 · 右键更多" }, h("b", { class: "name" }, k.name), h("span", { class: "muted xs mono grow" }, `${k.size?.join("×")} · ${k.colors} 色`), h("span", { class: "dots" })),
+    make: k => h("div", { class: `preset-row row center ${k.id === shown ? "on" : ""}`, title: "双击改名 · 拖动换顺序 · 右键更多" }, h("b", { class: "name" }, k.name), h("span", { class: "muted xs mono grow" }, `${k.size?.join("×")} · ${k.colors} 色`), h("span", { class: "dots" })),
     open: k => editKind(k), rename: (k, name) => change(`改名叫「${name}」了`, l => l.map(x => (x.id === k.id ? { ...x, name } : x))),
     copy: l => change("复制好了", m => m.flatMap(k => (l.some(x => x.id === k.id) ? [k, { ...structuredClone(k), id: `my_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: `${k.name.replace(/ 副本$/, "")} 副本` }] : [k]))),
     remove: l => change(l.length > 1 ? `删掉了 ${l.length} 个预设` : `删掉了预设「${l[0].name}」`, m => m.filter(k => !l.some(x => x.id === k.id))),
     sort: ids => change("换了顺序", m => [...m].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))),
-    more: l => (l.length === 1 ? [{ label: "改设置…", icon: "sliders", act: "kind-edit", run: () => editKind(l[0]) }] : []),
     empty: () => h("div", { class: "muted small" }, "在「出图」页设好尺寸、颜色数这些，点「存为我的预设」就会出现在这里。团队共用的预设在 pixel/presets/presets.json，改了提交 git 大家都有。")
   });
   function editKind(k) {
-    const m = modal(`预设「${k.name}」`), num = (v, min, max) => h("input", { class: "inp", type: "number", min, max, value: v }), w = num(k.size?.[0] || 32, 4, 512), hh = num(k.size?.[1] || 32, 4, 512), c = num(k.colors || 16, 2, 64), line = h("input", { type: "checkbox", checked: k.outline !== false }), view = h("select", { class: "inp", value: k.view || "front" }, p.views.map(v => h("option", { value: v.id }, v.name))), hint = h("textarea", { class: "inp", rows: 3 }, k.hint || "");
+    shown = k.id;
+    for (const el of body.children) el.classList.toggle("on", el.dataset.id === shown);
+    const num = (v, min, max) => h("input", { class: "inp", type: "number", min, max, value: v }), w = num(k.size?.[0] || 32, 4, 512), hh = num(k.size?.[1] || 32, 4, 512), c = num(k.colors || 16, 2, 64), line = h("input", { type: "checkbox", checked: k.outline !== false }), view = h("select", { class: "inp", value: k.view || "front" }, p.views.map(v => h("option", { value: v.id }, v.name))), hint = h("textarea", { class: "inp", rows: 4 }, k.hint || ""), name = h("input", { class: "inp", value: k.name, maxlength: "60" });
     const lim = (i, a, b) => Math.max(a, Math.min(b, Math.round(+i.value) || a)), f = (t, e) => h("label", { class: "field" }, h("span", {}, t), e);
-    m.body.append(h("div", { class: "stack-sm", "data-screen": "kind" }, h("div", { class: "grid3" }, f("宽", w), f("高", hh), f("颜色数", c)), f("视角", view), h("label", { class: "check" }, line, "要 1 像素深色描边"), f("给模型的说明（英文更好）", hint),
-      h("div", { class: "modal-foot" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => m.close() }, "取消"), h("button", { class: "btn primary", "data-act": "kind-save", onclick: () => { m.close(); change(`「${k.name}」改好了`, l => l.map(x => (x.id === k.id ? { ...x, size: [lim(w, 4, 512), lim(hh, 4, 512)], colors: lim(c, 2, 64), outline: line.checked, view: view.value, hint: hint.value.trim() } : x))); } }, "保存"))));
+    side.classList.remove("hidden");
+    side.replaceChildren(h("div", { class: "card-head" }, h("h3", {}, "改预设"), h("span", { class: "grow" }), h("button", { class: "btn sm", onclick: () => T.copy([k]) }, icon("copy", 13), "复制一份"), h("button", { class: "btn sm danger", onclick: () => T.remove([k]) }, icon("trash", 13), "删除")),
+      h("div", { class: "stack" }, f("名字", name), h("div", { class: "grid3" }, f("宽", w), f("高", hh), f("颜色数", c)), f("视角", view), h("label", { class: "check" }, line, "要 1 像素深色描边"), f("给模型的说明（英文更好）", hint),
+        h("div", {}, h("button", { class: "btn primary", "data-act": "kind-save", onclick: () => change(`「${name.value.trim() || k.name}」改好了`, l => l.map(x => (x.id === k.id ? { ...x, name: name.value.trim() || x.name, size: [lim(w, 4, 512), lim(hh, 4, 512)], colors: lim(c, 2, 64), outline: line.checked, view: view.value, hint: hint.value.trim() } : x))) }, icon("check", 13), "保存预设"))));
   }
-  T.show(p.myKinds);
+  function draw() { count.textContent = String(p.myKinds.length); T.show(p.myKinds); const k = p.myKinds.find(x => x.id === shown) || p.myKinds[0]; if (k) editKind(k); else { shown = null; side.classList.add("hidden"); } }
+  draw();
   return box;
 }
 

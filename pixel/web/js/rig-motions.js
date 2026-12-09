@@ -266,7 +266,7 @@ export function createMotions(R) {
     const s = S, act = W.act;
     if (!text || s.motionAi?.state === "work") return;
     // the AI is told what the saved skeleton is like
-    if ((s.data.rig?.body || "human") !== s.doc.body) { toast("体型换过，还没保存。先关掉这个窗口点「保存」，再让 AI 做", "err"); return; }
+    if ((s.data.rig?.body || "human") !== s.doc.body) { toast("体型刚换过，还在保存。等一下再让 AI 做", "err"); return; }
     const j = s.motionAi = { state: "work", text, act, before: more ? [...more.before, more.text] : [], from: more?.motion || null, last: more, t0: Date.now(), ctl: new AbortController() };
     asked = Date.now();
     drawAi();
@@ -276,7 +276,7 @@ export function createMotions(R) {
     else Object.assign(j, { state: "fail", error: r.error, said: r.said, setup: r.setup, url: r.configUrl });
     if (r.off || r.setup) checkAi();
     if (W) drawAi();
-    else toast(r.ok ? `AI 做好了「${j.motion.name}」，点「换一个动作…」看` : `AI 没做成：${r.error}`, r.ok ? "ok" : "err");
+    else toast(r.ok ? `AI 做好了「${j.motion.name}」，点「换动作 / AI…」看` : `AI 没做成：${r.error}`, r.ok ? "ok" : "err");
   }
   let made = 0;
   function cancel() {
@@ -363,6 +363,8 @@ export function createMotions(R) {
   return {
     open(s) { S = s; }, ready,
     /** somebody has put a motion into the library */
+    /** one more of his own (rig-own.js) */
+    async added() { const b = S?.doc?.body; if (b) await load(b).catch(() => null); if (W) drawList(); },
     reread() { const b = S?.doc?.body; if (b && lists.has(b)) load(b).then(() => { if (W) drawList(); }).catch(() => null); }, frames, choose, groupOf, nameOf,
     hitOf: key => scripts.get(key)?.hit || [],
     fits: (key, body) => (scripts.get(key)?.body || "human") === body && scripts.has(key),

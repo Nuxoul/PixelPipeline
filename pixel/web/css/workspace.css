@@ -1,0 +1,58 @@
+/* 人物的顶栏（js/workspace.js）。有它的页面：main 不留边、不限宽，栏下面的内容自己留边 */
+main:has(> .page > .workspace) { max-width: none; padding: 0; }
+.page:has(> .workspace) { gap: 0; }
+
+.workspace {
+  flex: none;
+  height: var(--workspace-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: calc(var(--z-topbar) - 1);
+  white-space: nowrap;
+}
+.workspace .btn { height: var(--h-ctrl); padding: 0 10px; flex: none; }
+.workspace .btn.icon-only { width: var(--h-ctrl); padding: 0; font-size: 16px; }
+.ws-pic { width: 30px; height: 30px; flex: none; border-radius: var(--radius-sm); border: 1px solid var(--border); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.ws-pic img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.ws-name { display: inline-flex; min-width: 60px; flex: 0 1 auto; max-width: 260px; font-size: var(--fs-md); font-weight: 700; }
+.ws-name .name-field { max-width: 100%; margin-left: 0; font: inherit; }
+.ws-name .name-field > span:first-child { flex: 0 1 auto; min-width: 0; }
+.ws-name .inp { height: var(--h-ctrl); width: 200px; }
+.ws-size { flex: none; }
+.ws-sep { width: 1px; height: 18px; background: var(--border); flex: none; }
+.ws-tabs { display: inline-flex; flex: none; padding: 2px; gap: 2px; border-radius: var(--radius); background: var(--well); border: 1px solid var(--border); }
+.ws-tabs button { height: 24px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.ws-tabs button:hover { color: var(--text); background: var(--panel-hover); }
+.ws-tabs button.on { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); cursor: default; }
+.ws-state { display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; height: 24px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; overflow: hidden; }
+.ws-state > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.ws-state:hover { background: var(--panel-hover); color: var(--text); }
+.ws-state.is-saved { color: var(--ok); }
+.ws-state.is-dirty { color: var(--warn); }
+.ws-state.is-error { color: var(--err); font-weight: 600; }
+.ws-state .spinner { width: 11px; height: 11px; border-width: 1.5px; }
+.ws-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+@media (max-width: 1000px) { .ws-size, .ws-sep { display: none; } }
+
+/* 回到以前的样子 */
+.ws-earlier { display: flex; flex-direction: column; gap: 6px; max-height: 56vh; overflow: auto; }
+.ws-earlier-row { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel2); }
+.ws-earlier-pic { width: 150px; height: 56px; flex: none; border-radius: var(--radius-sm); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.ws-earlier-pic img { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
+
+/* 导出窗口（js/export-dialog.js） */
+.export-dialog .target-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.export-dialog .target-chip { flex: 0 1 auto; min-width: 0; padding: 5px 10px; color: var(--text-2); }
+.export-dialog .target-chip:has(input:checked) { color: var(--text); }
+.export-past { display: flex; flex-direction: column; gap: 4px; }
+.export-past:empty { display: none; }
+.export-past summary { cursor: pointer; color: var(--text-2); padding: 4px 0; }
+.export-row { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--panel2); white-space: nowrap; margin-bottom: 3px; }
+.export-row b { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.export-row .grow { overflow: hidden; text-overflow: ellipsis; }

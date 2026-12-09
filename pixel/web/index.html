@@ -6,9 +6,11 @@
   <title>像素工作台</title>
   <link rel="icon" href="/web/icon.png" />
   <script src="/shared/first.js" data-url="/api/page-settings"></script>
+  <script>/* before anything is drawn: dark, unless he chose light (js/theme.js) */ try { if (localStorage.getItem("pp.theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) { /* dark */ }</script>
   <link rel="stylesheet" href="/web/css/tokens.css" />
   <link rel="stylesheet" href="/web/css/app.css" />
   <link rel="stylesheet" href="/web/css/things.css" />
+  <link rel="stylesheet" href="/web/css/workspace.css" />
   <link rel="stylesheet" href="/web/css/character.css" />
   <link rel="stylesheet" href="/web/css/rig.css" />
   <link rel="stylesheet" href="/web/css/rig-fx.css" />
@@ -17,9 +19,9 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#/generate" aria-label="像素工作台">
+    <a class="brand" href="#/library" aria-label="像素工作台">
       <span class="brand-mark" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none">
           <rect x="2" y="2" width="4" height="4" fill="#5c8aff" />
           <rect x="6" y="2" width="4" height="4" fill="#89adff" />
           <rect x="10" y="2" width="4" height="4" fill="#3ecf8e" />
@@ -35,14 +37,15 @@
     <span class="top-sep" aria-hidden="true"></span>
     <nav id="nav" aria-label="主导航"></nav>
     <span class="grow"></span>
-    <a id="vfx-link" class="btn ghost sm vfx-link" target="_blank" rel="noopener">
-      <span>技能特效工作台</span>
+    <a id="vfx-link" class="btn sm vfx-link" target="_blank" rel="noopener" title="技能特效工作台：做特效、改特效">
+      <span>特效工作台</span>
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M6 3h7v7" />
         <path d="M13 3L6 10" />
         <path d="M11 10v3H3V5h3" />
       </svg>
     </a>
+    <span id="top-tools" class="row center nowrap" style="gap: 2px"></span>
   </header>
   <main id="main"></main>
   <div id="toasts" aria-live="polite"></div>

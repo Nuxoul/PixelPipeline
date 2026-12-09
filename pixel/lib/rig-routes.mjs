@@ -63,6 +63,8 @@ import { isMotionKey, readMotion } from "./motion-routes.mjs";
 import { motionFrames } from "../shared/motion.js";
 import { noteChange, whoMade } from "./changes.mjs";
 import { during } from "./busy.mjs";
+import { drawnWhy } from "./cells.mjs";
+import { keepBefore } from "./rig-before.mjs";
 import { createHash } from "node:crypto";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -638,7 +640,7 @@ export function editedByHand(ready, act) {
  */
 export function changeAction(ctx, id, act, change, { base } = {}) {
   const dir = ctx.store.assetDir(id), old = readRig(dir);
-  if (!old) throw fail(400, loadStand(dir) ? "还没有骨骼，先在骨骼编辑器里把站立图切成部件" : NO_STAND);
+  if (!old) throw fail(400, loadStand(dir) ? "还没有骨骼，先在「骨骼与特效」里把站立图切成部件" : NO_STAND);
   sameAsSeen(id, dir, base);
   const next = change(old.anims?.[act] || null), { [act]: _, ...rest } = old.anims || {}, { anims, lost } = fitFx(next ? cleanAnims({ [act]: next }) : {}, old.parts || [], kindOf(old));
   // (in its old place in the file)
@@ -676,6 +678,10 @@ function posesOf(ctx, { rigJson, rig, kind, weapon }, act) {
 }
 
 const bake = (ctx, id, dir, b) => during(id, "正在烘动画", () => bakeNow(ctx, id, dir, b));
+/**
+ * mine: for ready.mjs. Actions with a drawn cell are left alone (kept), cells that are the same already aren't written, one action that can't be baked doesn't stop the others.
+ * dry: only say what would be written. over(work): also drawn ones; called once, right before anything is written, it throws = nothing has happened
+ */
 async function bakeNow(ctx, id, dir, b) {
   const { store } = ctx, ready = readyToBake(ctx, dir, b), { rigJson, rig, kind, aim } = ready;
   // anchor column: the body centre of the rig standing (the page's rule), the same for every action
@@ -693,29 +699,34 @@ async function bakeNow(ctx, id, dir, b) {
   actions = [...new Set(actions)];
   // the effects on them: as they are in the VFX workbench now, or the copies from last time
   const fxOf = act => anims[act]?.fx || [], fired = actions.flatMap(fxOf);
-  const effects = fired.length ? await clipsFor(ctx, dir, fired.map(f => f.effect), fired.filter(f => f.sound !== false).map(f => f.effect)) : null;
+  const effects = fired.length ? await clipsFor(ctx, dir, fired.map(f => f.effect), b.dry ? [] : fired.filter(f => f.sound !== false).map(f => f.effect), { save: !b.dry }) : null;
   // (read only now: nothing waits between here and writing it back)
   const workFile = path.join(dir, "char", "work.json");
   const work = readJson(workFile, {});
   work.cells = work.cells && typeof work.cells === "object" ? work.cells : {};
-  const cells = [], skipped = [], files = [], gone = [], notes = [];
+  const cells = [], skipped = [], files = [], gone = [], notes = [], kept = [];
   for (const act of actions) {
-    const { poses, fps, loop } = posesOf(ctx, ready, act);
-    if (!poses) { skipped.push(act); continue; }
-    const baked = bakeOne(rig, poses, { aim, shift });
-    if (!baked) throw fail(400, `「${act}」的画面太大了：有的帧把人物挪得太远，或者帧太多`);
+    const whose = b.mine && !b.over ? ["right", "left"].map(d => drawnWhy(dir, work.cells[`${act}|${d}`])).find(Boolean) : null;
+    let got, baked;
+    try {
+      got = posesOf(ctx, ready, act);
+      if (!got.poses) { skipped.push(act); continue; }
+      if (whose) { kept.push({ action: act, why: whose }); continue; }
+      baked = bakeOne(rig, got.poses, { aim, shift });
+      if (!baked) throw fail(400, `「${act}」的画面太大了：有的帧把人物挪得太远，或者帧太多`);
+    } catch (err) { if (!b.mine) throw err; if (!err.status) console.error(err); kept.push({ action: act, why: err.status ? err.message : "烘的时候出错了", failed: true }); continue; }
+    const { poses, fps, loop } = got;
     const { frames, hands, cv } = baked;
     const fx = effects ? bakeFx(rig, { fps, loop, frames: poses }, fxOf(act), effects.clips, { snap: true, aim, shift }) : [];
     for (const e of fx) if (e.late) notes.push(`「${act}」的特效「${e.name}」要提前开始才能在第 ${e.frame + 1} 帧打中，动作前面不够长，会晚 ${e.late} 帧`);
     for (const d of ["right", "left"]) {
       const flip = d === "left" ? C.mirrorFrame : f => f;
-      const rel = `char/cell_${act}_${d}.png`, back = `char/cell_${act}_${d}_back.png`, front = `char/cell_${act}_${d}_front.png`;
+      const rel = `char/cell_${act}_${d}.png`, back = `char/cell_${act}_${d}_back.png`, front = `char/cell_${act}_${d}_front.png`, was = work.cells[`${act}|${d}`], pics = [];
       for (const [file, layer] of kind.hands ? [[rel, "all"], [back, "back"], [front, "front"]] : [[rel, "all"]]) {
         const st = C.stripFromFrames(frames.map(f => flip(f[layer])), cv);
-        files.push([file, encodePng(st.w, st.h, st.rgba)]);
+        pics.push([file, encodePng(st.w, st.h, st.rgba)]);
       }
-      if (!kind.hands) gone.push(back, front);
-      work.cells[`${act}|${d}`] = {
+      const cell = {
         rawFile: null, rows: 1, mirrored: d === "left", warnings: [], status: "done", error: "", prompt: "",
         frameW: cv.w, frameH: cv.h, count: frames.length, cx: cv.cx, base: cv.base,
         file: rel, mode: "rig", ...(kind.hands ? { layers: { back, front } } : { noHands: true }),
@@ -723,11 +734,21 @@ async function bakeNow(ctx, id, dir, b) {
         ...(hands && kind.hands ? { hands: d === "left" ? hands.map(mirrorHand) : hands, handsV: HANDS_V } : {}),
         ...(fx.length ? { fx: d === "left" ? fx.map(mirrorFx) : fx } : {})
       };
+      if (b.mine) {
+        if (sameCell(dir, was, cell, pics)) continue;
+        // (what he wrote for an AI to draw here stays, if he wants that again)
+        if (was?.prompt) cell.prompt = was.prompt;
+        if (was?.stepNote) cell.stepNote = was.stepNote;
+      }
+      files.push(...pics);
+      if (!kind.hands) gone.push(back, front);
+      work.cells[`${act}|${d}`] = cell;
       cells.push(`${act}|${d}`);
     }
   }
-  if (cells.length) {
+  if (cells.length && !b.dry) {
     // everything worked: only now the files change
+    b.over?.(readJson(workFile, {}));
     fs.mkdirSync(path.join(dir, "char"), { recursive: true });
     for (const [file, buf] of files) fs.writeFileSync(path.join(dir, file), buf);
     for (const file of gone) fs.rmSync(path.join(dir, file), { force: true });   // (layers from when it was a person)
@@ -737,8 +758,20 @@ async function bakeNow(ctx, id, dir, b) {
     if (fs.existsSync(path.join(dir, "char", "fx"))) dropCopies(dir, [...Object.values(anims), ...Object.values(work.cells), ...(store.readAsset(id).animations || [])].flatMap(a => a?.fx || []).map(f => f.effect));
   }
   if (effects?.missing.size) notes.unshift(`${effects.off ? "特效工作台没开" : "有的特效找不到了"}，这些特效的画面拿不到：${[...new Set(fired.filter(f => effects.missing.has(f.effect)).map(f => f.name || f.effect.replace(/^.*[:/]|\.vfx\.json$/g, "")))].join("、")}`);
-  return { ok: true, cells, skipped, ...(notes.length ? { warnings: notes } : {}) };
+  return { ok: true, cells, skipped, ...(b.mine ? { kept } : {}), ...(notes.length ? { warnings: notes } : {}) };
 }
+
+/** is this cell what the skeleton gives now: its pictures with both layers, the hands, the effects, the speed */
+function sameCell(dir, was, cell, pics) {
+  if (was?.mode !== "rig" || Boolean(was.noHands) !== Boolean(cell.noHands) || ["file", "frameW", "frameH", "count", "cx", "base", "fps", "loop"].some(k => was[k] !== cell[k])) return false;
+  const str = v => JSON.stringify(v ?? null), hands = l => str(l?.map(h => [round2(h.dx), round2(h.dy), normAngle(h.angle), Boolean(h.flip), Boolean(h.behind)]));
+  if (hands(was.hands) !== hands(cell.hands) || str(was.fx?.length ? was.fx : null) !== str(cell.fx) || (cell.layers && str(was.layers) !== str(cell.layers))) return false;
+  return pics.every(([f, buf]) => { try { return fs.readFileSync(path.join(dir, f)).equals(buf); } catch { return false; } });
+}
+/** for ready.mjs */
+export async function bakeMine(ctx, id, actions, o = {}) { const dir = ctx.store.assetDir(id), r = readRig(dir); if (r?.slice) await kindOf(r).ready(); return bake(ctx, id, dir, { ...o, actions, mine: true }); }
+/** a skeleton that lies in another folder (rig-before.mjs), in the form of figureOf */
+export async function figureAt(ctx, dir) { const r = readRig(dir); if (r?.slice) await kindOf(r).ready(); return readyToBake(ctx, dir); }
 
 /** for MCP: bake these actions (the same as POST …/bake) */
 export const bakeActions = (ctx, id, actions) => bake(ctx, id, ctx.store.assetDir(id), { actions });
@@ -846,11 +879,14 @@ export async function handleRigApi(req, res, url, ctx) {
 
   if (!sub && method === "GET") { sendJson(res, 200, rigView(ctx, id)); return true; }
 
-  const saved = () => noteChange({ by: "page", client: String(req.headers["x-pp-client"] || "").slice(0, 40) || null, id, name: asset.name, what: "rig", rev: revOf(dir) });
+  const client = String(req.headers["x-pp-client"] || "").slice(0, 40) || null;
+  let kept = null;   // (the skeleton as it was before he began, rig-before.mjs)
+  const saved = () => { kept?.(); return tell(); }, keep = () => { kept = keepBefore(ctx, id, client); }, tell = () => noteChange({ by: "page", client, id, name: asset.name, what: "rig", rev: revOf(dir) });
 
   if (!sub && method === "PUT") {
     const b = (await readJsonBody(req)) || {};
     sameAsSeen(id, dir, b.base);
+    keep();
     const { lost } = saveRigFromBody(ctx, dir, b, readRig(dir));
     saved();
     sendJson(res, 200, { ...rigView(ctx, id), ...(lost.length ? { fxLost: lost } : {}) });
@@ -861,6 +897,7 @@ export async function handleRigApi(req, res, url, ctx) {
     const b = (await readJsonBody(req)) || {}, kind = kindFor(dir, b);
     await kind.ready();
     sameAsSeen(id, dir, b.base);
+    keep();
     const r = sliceStand(ctx, id, dir, b, kind);
     saved();
     sendJson(res, 200, r);
@@ -880,6 +917,7 @@ export async function handleRigApi(req, res, url, ctx) {
     }
     if (!raw) throw fail(400, "没有 AI 部件图可切（先生成一张）");
     raw = await readableRaw(ctx, raw);
+    keep();
     const r = recut(ctx, id, dir, raw);
     if (r.status === 200 && !r.body.rejected) saved();
     sendJson(res, r.status, r.body);
@@ -910,6 +948,7 @@ export async function handleRigApi(req, res, url, ctx) {
     const raw = await readableRaw(ctx, store.saveRaw(img.buf, img.ext));
     // (the picture is paid for: when somebody else was faster it can still be cut, with recut and its name)
     try { sameAsSeen(id, dir, b.base); } catch (err) { err.more = { ...err.more, raw }; throw err; }
+    keep();
     const out = recut(ctx, id, dir, raw);
     if (out.status === 200 && !out.body.rejected) saved();
     sendJson(res, out.status, { ...out.body, ms: Date.now() - t0, ...(r.note ? { note: r.note } : {}) });
