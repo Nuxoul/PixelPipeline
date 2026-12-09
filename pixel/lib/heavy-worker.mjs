@@ -18,9 +18,10 @@ function same(x, deep = 0) {
   if (Array.isArray(x)) { if (x.length < 60) for (let i = 0; i < x.length; i++) x[i] = same(x[i], deep + 1); } else if (!(x instanceof Map)) for (const k of Object.keys(x)) x[k] = same(x[k], deep + 1);
   return x;
 }
-parentPort.on("message", ({ n, name, args }) => {
+// (start.mjs --check loads every file here outside of a worker, before a restart: then there is no parentPort)
+parentPort?.on("message", ({ n, name, args }) => {
   try { parentPort.postMessage({ n, v: JOBS[name](...args.map(a => same(a))) }); } catch (err) { parentPort.postMessage({ n, error: { message: err?.message || String(err), ...(err?.status ? { status: err.status } : {}), ...(err?.more ? { more: err.more } : {}) } }); }
 });
 // (the nets: in here nobody waits for them)
 await Promise.all(KINDS.map(k => Promise.resolve(k.ready?.()).catch(() => null)));
-parentPort.postMessage({ up: true });
+parentPort?.postMessage({ up: true });
