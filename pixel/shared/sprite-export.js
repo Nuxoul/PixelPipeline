@@ -7,7 +7,7 @@
  *   name          display name
  *   exportName    file / folder name (ASCII recommended)
  *   animations    [{ name, fps, loop, frames: [{ rgba, w, h }], hands?, layers? }]   — a still image = one animation, one frame
- *                 hands: one { x, y, angle, flip, behind, hidden? } per frame, frame pixels (see shared/hands.js) — the hand
+ *                 hands: one { x, y, angle, flip, behind, hidden?, scale? } per frame, frame pixels (see shared/hands.js) — the hand
  *                 point (挂点) a separate weapon picture is attached to; hidden = no weapon on that frame (e.g. dying).
  *                 Animations without hands export as before.
  *                 layers: { back: [{ rgba, w, h }], front: [{ rgba, w, h }] } — skeleton (rig) animations: the same frames split
@@ -23,7 +23,7 @@
  *                 frame pixels { x, y, angle, flip }). See fx-export.js. No fx = every file exactly as before
  *   options       { targets, scale, padding, unity: { pixelsPerUnit }, godot: { resDir }, roblox: { maxTexture } }
  */
-import { normAngle } from "./hands.js";
+import { normAngle, scaleField } from "./hands.js";
 import { prepareFx, genericFx, FX_SPACE, godotFx, godotFxNode, GODOT_FX_BACK, godotFxReadme, unityFx, addUnityFxEvents, unityFxReadme, robloxFx, withRobloxFx, robloxFxReadme } from "./fx-export.js";
 
 export const SPRITE_TARGETS = ["generic", "roblox", "unity", "godot"];
@@ -96,7 +96,7 @@ export function cleanExportHands(list, count) {
   const out = [];
   for (let i = 0; i < count; i++) {
     const h = list[i];
-    out.push(h && typeof h === "object" ? { x: num(n(h.x)), y: num(n(h.y)), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind), ...(isHidden(h) ? { hidden: true } : {}) } : null);
+    out.push(h && typeof h === "object" ? { x: num(n(h.x)), y: num(n(h.y)), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind), ...(isHidden(h) ? { hidden: true } : {}), ...scaleField(h.scale) } : null);
   }
   if (!out.some(Boolean)) return null;
   // a frame without a point keeps the one before it (the first ones take the first point there is)
@@ -130,6 +130,10 @@ export function cleanGrip(g) {
 export const cleanAim = a => (a === null || a === undefined || a === "" || !Number.isFinite(+a) ? 0 : normAngle(a));
 
 export const HAND_SPACE = "hand: frame pixels from the frame's top-left corner, y down (fractions allowed); angle = degrees clockwise on screen = where the weapon points, 0 = right; flip = draw the weapon mirrored left-right; behind = draw it behind the body; hidden = true: don't show the weapon on this frame (left out when false). Draw a weapon (grip and aim come with the weapon, aim 0 if it has none): translate(x, y) · rotate(angle - (flip ? -aim : aim)) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)";
+/** only in exports whose weapon is drawn bigger or smaller (武器大小): what hand.scale means */
+export const SCALE_SPACE = "hand.scale (only where it isn't 1): draw the weapon that many times bigger, around the grip (the grip stays on the hand). In an engine: the Hand node's scale = (flip ? -scale : scale, scale). 0.5 / 2 / 3 keep it pixel art, other sizes make its pixels uneven";
+/** does any animation hold its weapon bigger or smaller */
+export const anyScale = anims => anims.some(a => a.hands?.some(h => h && h.scale !== undefined && h.scale !== 1));
 export const GRIP_SPACE = "grip: pixels from the picture's top-left corner, y down = the point the hand holds; aim: the direction the weapon points in its own picture, degrees clockwise (y down), 0 = right, -45 = up-right. On a hand the picture turns by angle - aim (mirrored: angle + aim), so weapon pictures may point any way";
 
 /** Unity: the text of a SpriteRenderer component (after its "--- !u!212" line); go: its GameObject's fileID */
@@ -347,7 +351,7 @@ ${vec(pick)}
     path: ${path}
     classID: ${classID}
     script: {fileID: 0}`;
-  const pos = l => [l.x, l.y, l.z], rot = l => [0, 0, l.rz], scl = l => [l.sx, 1, 1];
+  const pos = l => [l.x, l.y, l.z], rot = l => [0, 0, l.rz], scl = l => [l.sx, l.sy ?? 1, 1];
   const crc = crc32(path);
   const binding = (attribute, customType, typeID = 4) => `    - serializedVersion: 2
       path: ${crc}
@@ -383,7 +387,8 @@ export function unityHandLocal(h, { w, h: fh, pivot, ppu }) {
     y: num((fh - h.y - fh * pv.y) / ppu),
     z: h.behind ? 0.01 : -0.01,
     rz: num(0 - h.angle) || 0,
-    sx: h.flip ? -1 : 1,
+    sx: (h.flip ? -1 : 1) * (h.scale || 1),
+    sy: h.scale || 1,
     active: h.hidden ? 0 : 1
   };
 }
@@ -397,11 +402,27 @@ export function pivotNorm(pivot) {
 /** weapon grip (pixels, top-left origin) → Unity custom pivot (normalized, bottom-left origin) */
 export const gripPivot = (grip, w, h) => ({ x: num(grip.x / w), y: num(1 - grip.y / h) });
 
-export const luaHand = h => `{ x = ${h.x}, y = ${h.y}, angle = ${h.angle}, flip = ${h.flip}, behind = ${h.behind}${h.hidden ? ", hidden = true" : ""} }`;
+export const luaHand = h => `{ x = ${h.x}, y = ${h.y}, angle = ${h.angle}, flip = ${h.flip}, behind = ${h.behind}${h.hidden ? ", hidden = true" : ""}${h.scale && h.scale !== 1 ? `, scale = ${h.scale}` : ""} }`;
+/** a Roblox player whose weapons may be drawn bigger or smaller (hand.scale): only exports that have such hands get it */
+export const robloxScaled = lua => {
+  const pairs = [["\tweapon.Size = UDim2.fromOffset(w * sx, h * sy)\n", "\tlocal k = hand.scale or 1 -- the weapon's size (武器大小), around the grip\n\tweapon.Size = UDim2.fromOffset(w * sx * k, h * sy * k)\n"],
+    ["\tlocal dx, dy = (gx - w / 2) * sx, (gy - h / 2) * sy\n", "\tlocal dx, dy = (gx - w / 2) * sx * k, (gy - h / 2) * sy * k\n"]];
+  return lua.includes(pairs[0][0]) ? patchText(lua, pairs) : lua;
+};
 const gdNum = v => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
 /** Godot 4: the script of the "Hand" Node2D under an AnimatedSprite2D; byAnim: [[animation name, hands]] */
 export function godotHandScript(title, byAnim) {
+  // (a weapon drawn bigger or smaller somewhere: every entry gets hidden and its size at the end; else the script is as it always was)
+  if (byAnim.some(([, hands]) => hands.some(h => h.scale && h.scale !== 1))) return godotScaled(godotPlain(title, byAnim.map(([n, hands]) => [n, hands.map(h => ({ ...h, scaled: true }))])));
+  return godotPlain(title, byAnim);
+}
+const godotScaled = text => patchText(text, [
+  ["# animation → one entry per frame: [x, y, angle, flip, behind] (+ true at the end: hidden, no weapon on this frame)\n", "# animation → one entry per frame: [x, y, angle, flip, behind, hidden, scale] (hidden: no weapon on this frame;\n#   scale: the weapon drawn that many times bigger around the grip)\n"],
+  ["\tscale = Vector2(-1.0 if flip else 1.0, 1.0)\n", "\tvar k: float = h[6] if h.size() > 6 else 1.0\n\tscale = Vector2(-k if flip else k, k)\n"],
+  ["##   scale.x           = -1 when the weapon is drawn mirrored\n", "##   scale             = the weapon's size, scale.x negative when the weapon is drawn mirrored\n"]
+]);
+function godotPlain(title, byAnim) {
   return `extends Node2D
 ## Hand point (挂点) of ${title} — generated by PixelPipeline.
 ## Scene: AnimatedSprite2D → Hand (this Node2D) → the weapon (a Sprite2D whose origin is the grip and whose own
@@ -417,7 +438,7 @@ export function godotHandScript(title, byAnim) {
 # animation → one entry per frame: [x, y, angle, flip, behind] (+ true at the end: hidden, no weapon on this frame)
 #   x, y: frame pixels from the frame's top-left corner, y down
 const HANDS := {
-${byAnim.map(([name, hands]) => `\t${JSON.stringify(name)}: [${hands.map(h => `[${gdNum(h.x)}, ${gdNum(h.y)}, ${gdNum(h.angle)}, ${h.flip}, ${h.behind}${h.hidden ? ", true" : ""}]`).join(", ")}],`).join("\n")}
+${byAnim.map(([name, hands]) => `\t${JSON.stringify(name)}: [${hands.map(h => `[${gdNum(h.x)}, ${gdNum(h.y)}, ${gdNum(h.angle)}, ${h.flip}, ${h.behind}${h.scaled ? `, ${Boolean(h.hidden)}, ${gdNum(h.scale || 1)}` : h.hidden ? ", true" : ""}]`).join(", ")}],`).join("\n")}
 }
 
 
@@ -773,6 +794,7 @@ function exportGeneric(ctx, o) {
         animations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames.length, ...(ctx.hasLayers && a.layers ? { layers: true } : {}), ...(fx?.fxOf(a) ? { fx: fx.fxOf(a) } : {}) })),
         ...(fx ? { effects: fx.effects, fxSpace: FX_SPACE } : {}),
         ...(ctx.hasHands ? { handSpace: HAND_SPACE } : {}),
+        ...(ctx.hasScale ? { scaleSpace: SCALE_SPACE } : {}),
         ...(ctx.hasLayers ? { layers: { back: layerFiles.back, front: layerFiles.front, order: ["back", "weapon", "front"], layerSpace: LAYER_SPACE } } : {}),
         ...(ctx.grip ? { grip: ctx.grip, aim: ctx.aim, gripSpace: GRIP_SPACE } : {})
       }
@@ -1079,6 +1101,8 @@ export const UNITY_LAYER_README = (anims, others, prefab) => [
 ];
 
 /** ppu; hidden: some frames have no weapon */
+/** README line for exports whose weapon is drawn bigger or smaller */
+export const SIZE_README = "  武器大小：这个人物的武器不是原图大小，每帧挂点里带着 scale（Unity 是 Hand 的缩放，Godot 是 Hand 的 scale，Roblox 是 hand.scale），武器按握点放大缩小，不用自己改。0.5、2、3 倍像素是整的，别的倍数像素会糙。";
 export const UNITY_HAND_README = (ppu, hidden = false) => [
   `挂武器（挂点）：动画里带了每一帧手的位置。`,
   `  1. 在播放动画的物体（SpriteRenderer + Animator）下面建一个空的子物体，名字必须叫 Hand。`,
@@ -1188,7 +1212,7 @@ function exportUnity(ctx, o) {
         `  武器图本来${aimWords(ctx.aim)}，旋转 Z 填 ${ctx.aim} 它才朝 Hand 指的方向；Hand 左右翻转的帧它会跟着一起翻。`,
         `  更省事：直接把 ${id}.prefab 拖到 Hand 下面，里面就是这张图，位置 0、旋转 Z = ${ctx.aim} 已经填好。`
       ] : []),
-      ...(withHands ? ["", ...UNITY_HAND_README(ppu, anyHidden)] : []),
+      ...(withHands ? ["", ...UNITY_HAND_README(ppu, anyHidden), ...(ctx.hasScale ? [SIZE_README] : [])] : []),
       ...(layer.back ? ["", `分层的图：${id}_back.png（身后层）、${id}_front.png（前手层），切法和 ${id}.png 一样；${id}.png 还是完整的一张（不带武器时直接用）。`,
         ...UNITY_LAYER_README(ctx.layerNames.join("、"), ctx.plainNames.join("、"), `${id}_body.prefab`)] : []),
       ...(fx ? unityFxReadme(ctx.fx, `${id}_body.prefab`, fx.cls) : [])
@@ -1297,6 +1321,7 @@ ${fxFile ? GODOT_FX_BACK : ""}${handScript ? `\n[node name="Hand" type="Node2D" 
         `挂武器（挂点）：${lid}.tscn 里 AnimatedSprite2D 下面已经有一个 Hand 节点（Node2D，脚本 ${handScript}，里面是每段动画每一帧手的位置）。`,
         `  把武器场景（武器自己导出的 .tscn，原点是握点）拖到 Hand 下面，位置 0。`,
         `  Hand 每帧跟着当前动画、当前帧改位置、角度（rotation_degrees）、左右翻转（scale.x = -1）；武器该在身体后面时打开 show_behind_parent。`,
+        ...(ctx.hasScale ? [SIZE_README] : []),
         `  没有挂点的动画（${anims.filter(a => !a.hands).map(a => a.id).join("、") || "无"}）会把 Hand 藏起来${handAnims.some(a => a.hands.some(h => h.hidden)) ? "，不拿武器的帧（比如死亡）也会" : ""}。自己做的 AnimatedSprite2D 也能用：加一个子节点 Hand 挂上 ${handScript}，动画名要和 ${lid}_frames.tres 里的一样。`
       ] : []),
       ...(ctx.hasLayers && ctx.frameCount > 1 ? [
@@ -1564,7 +1589,7 @@ return {
 ${hands ? `-- hand = the hand point (挂点) of the frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
 -- (0 = the weapon points right); flip = weapon drawn mirrored; behind = weapon drawn behind the body;
 -- hidden = true: no weapon on this frame
-` : ""}${layered ? `-- front = { sheet, x, y }: skeleton animations are split in two layers — the frame itself is the body behind the
+${ctx.hasScale ? "-- scale = the weapon drawn that many times bigger around the grip (only where it isn't 1)\n" : ""}` : ""}${layered ? `-- front = { sheet, x, y }: skeleton animations are split in two layers — the frame itself is the body behind the
 -- weapon, front is the near arm / hand drawn over the weapon (PixelSprite draws body → weapon → front)
 ` : ""}return {
 	frameSize = { ${cw}, ${ch} },
@@ -1584,7 +1609,8 @@ ${fx ? fx.table : ""}}
   files.push({ path: `${dir}/${base}_frames.lua`, kind: "text", text: lua });
   // the layers player is the biggest one (also weapons): it plays every export, so one copy can serve all characters
   const player = hands || layered || fx ? ROBLOX_SPRITE_PLAYER_HANDS : ROBLOX_SPRITE_PLAYER, shown = layered || fx ? spriteWithLayers(player) : player;
-  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: fx ? withRobloxFx(shown, "PixelSprite", "data.frameSize[1], data.frameSize[2]") : shown });
+  const sized = ctx.hasScale ? robloxScaled(shown) : shown;
+  files.push({ path: `${dir}/PixelSprite.lua`, kind: "text", text: fx ? withRobloxFx(sized, "PixelSprite", "data.frameSize[1], data.frameSize[2]") : sized });
   files.push({
     path: `${dir}/README.txt`, kind: "text", text: [
       `${ctx.name} → Roblox`,
@@ -1599,6 +1625,7 @@ ${fx ? fx.table : ""}}
         `4. 挂武器（挂点）：local h = PixelSprite.play(...)，再 h:Attach(武器的 ImageLabel, require(武器_weapon))。`,
         `   武器_weapon.lua 和 武器_flip.png 来自武器自己的导出（Roblox）。武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；`,
         `   该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张图。h:Detach() 取下。`,
+        ...(ctx.hasScale ? [SIZE_README] : []),
         `   身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。带挂点的动画：${anims.filter(a => a.hands).map(a => a.id).join("、")}；其他动画里武器会藏起来${anims.some(a => a.hands?.some(h => h.hidden)) ? "，不拿武器的帧（比如死亡）也会" : ""}。`
       ] : []),
       ...(layered ? [
@@ -1626,7 +1653,7 @@ export function buildSpriteExport({ name, exportName, animations, pivot = "cente
   const g = cleanGrip(grip), [gox, goy] = offsetOf(anims0[0].frames[0]);
   const ctx = {
     name: name || base, base, id, cw, ch, anims, pivot, frameCount: anims.reduce((s, a) => s + a.frames.length, 0),
-    hasHands: anims.some(a => a.hands), grip: g && { x: num(g.x + gox), y: num(g.y + goy) }, aim: g ? cleanAim(aim) : null
+    hasHands: anims.some(a => a.hands), hasScale: anyScale(anims), grip: g && { x: num(g.x + gox), y: num(g.y + goy) }, aim: g ? cleanAim(aim) : null
   };
   // skeleton layers (only for animations: a single picture has nothing to play in sync)
   ctx.hasLayers = ctx.frameCount > 1 && anims.some(a => a.layers);

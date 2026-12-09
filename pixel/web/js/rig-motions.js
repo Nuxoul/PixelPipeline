@@ -64,7 +64,7 @@ export function createMotions(R) {
     return c ? { id: m.id, fps: c.fps, loop: c.loop, hit: c.hit, frames: JSON.parse(JSON.stringify(c.frames)) } : motionFrames(rig, m, opts);
   }
   /** what the frames of a motion depend on */
-  const ofNow = () => `${S.id}|${S.doc.body}|${S.rigRev}|${S.doc.weapon || ""}`;
+  const ofNow = () => `${S.id}|${S.doc.body}|${S.rigRev}|${S.doc.weapon || ""}|${S.doc.weaponScale ?? 1}`;
   const nameOf = key => scripts.get(key)?.name || "";
   const kindOfMotion = key => OLD[key] || scripts.get(key)?.kind || "";
 

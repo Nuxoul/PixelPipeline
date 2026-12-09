@@ -18,7 +18,7 @@
  */
 import {
   unityTextureMeta, hash128, asciiId, safeFileName, cleanExportHands, cleanGrip, gripPivot, unityHandLocal, addUnityHandCurves,
-  UNITY_HAND_README, godotHandScript, mirrorRgba, luaHand, patchText, ROBLOX_PLACE_WEAPON, HAND_SPACE, GRIP_SPACE,
+  UNITY_HAND_README, godotHandScript, mirrorRgba, luaHand, patchText, ROBLOX_PLACE_WEAPON, HAND_SPACE, GRIP_SPACE, SCALE_SPACE, SIZE_README, anyScale, robloxScaled,
   cleanAim, unityWeaponPrefab, aimWords,
   cleanLayers, layerWarnings, pivotNorm, LAYER_SPACE, addUnityFrontLayer, unityLayerPrefab, UNITY_LAYER_README, godotFrontScript, withFrontLayer
 } from "./sprite-export.js";
@@ -414,7 +414,7 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
   const backOf = new Map(sprites.filter(s => s.layer === "back").map(s => [s.of, s])), fronts = sprites.filter(s => s.layer === "front");
   const layeredRoblox = hasLayers ? sprites.filter(s => s.layer !== "back").map(s => (backOf.has(s.name) ? { ...s, rgba: backOf.get(s.name).rgba } : s)) : sprites;
   const spritesRoblox = flips.length ? [...layeredRoblox, ...flips] : layeredRoblox;
-  const hasHands = sprites.some(s => s.hand);
+  const hasHands = sprites.some(s => s.hand), hasScale = anyScale(anims);
   const anyHidden = anims.some(a => a.hands?.some(h => h.hidden));
   // effects fired by the animations: the characters that have some, with or without layers, get a ready body
   const fxAll = anims.some(a => a.fx) ? prepareFx(anims.map(a => ({ ...a, id: a.name, fps: Math.max(0.001, +a.fps || 1), count: a.frames.length })), effects) : null, fx = fxAll?.effects.length ? fxAll : null;
@@ -471,6 +471,7 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
             pixelAnimations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames, ...(a.hands ? { hands: a.hands } : {}), ...(a.layers ? { layers: a.layers } : {}), ...(fxOf(a) ? { fx: fxOf(a) } : {}) })),
             ...(gen ? { effects: gen.effects, fxSpace: FX_SPACE } : {}),
             ...(hasHands ? { handSpace: HAND_SPACE } : {}),
+            ...(hasScale ? { scaleSpace: SCALE_SPACE } : {}),
             ...(hasLayers ? { layerOrder: ["back", "weapon", "front"], layerSpace: LAYER_SPACE } : {}),
             ...(weapons.length ? { pixelGrips: Object.fromEntries(weapons.map(w => [w.name, w.grip])), pixelAims: Object.fromEntries(weapons.map(w => [w.name, w.aim])), gripSpace: GRIP_SPACE } : {})
           }
@@ -544,7 +545,7 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
           ...weapons.map(w => `  ${w.name}：旋转 Z = ${w.aim}（图本来${aimWords(w.aim)}，这样转过来才朝 Hand 指的方向）`),
           `更省事：weapons/ 里每把武器有一个 .prefab，直接拖到 Hand 下面，位置 0、旋转 Z 已经填好。`
         ] : []),
-        ...(handAnims.length ? [`\n带挂点的动画：${handAnims.map(a => a.name).join("、")}。`, ...UNITY_HAND_README(ppu, anyHidden)] : []),
+        ...(handAnims.length ? [`\n带挂点的动画：${handAnims.map(a => a.name).join("、")}。`, ...UNITY_HAND_README(ppu, anyHidden), ...(hasScale ? [SIZE_README] : [])] : []),
         ...(hasLayers ? [`\n大图里带 _back 的小图是身后层，_front 是前手层，不带的还是完整的一张（不带武器时直接用）。`, ...UNITY_LAYER_README(namesOf(layerAnims), namesOf(plainAnims), bodies.map(b => `bodies/${b.base}.prefab`).join("、"))] : [])
       ];
       files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Unity\n\n把 ${id} 文件夹整个拖进 Assets（.meta 一起）。${sprites.length} 张小图拼在 ${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")} 里，已经切好：贴图设成 Sprite（多张）、Point 过滤、不压缩，Pixels Per Unit = ${ppu}；轴心按素材库里每个素材设的（脚底或中心）。点开大图左边的小三角就能看到每张小图，直接拖进场景。${anims.length ? `\n每段动画一个 .anim（${anims.length} 个），拖到带 SpriteRenderer 的物体上，或放进 Animator Controller。` : ""}${extra.join("\n")}${ufx ? `\n${unityFxReadme(fx, [...bodies, ...fxBodies].filter(b => fxOwners.has(b.anims[0].owner)).map(b => `bodies/${b.base}.prefab`).join("、"), ufx.cls).join("\n")}` : ""}` });
@@ -637,7 +638,7 @@ ${fxOwners.has(first.owner) ? godotFxNode("5_fx") : ""}`
           ...weapons.filter(w => w.aim).map(w => `  ${w.name} 的图本来${aimWords(w.aim)}，场景里已经设了 rotation_degrees = ${-w.aim}，这样它才朝 Hand 指的方向（别改它，Hand 自己会转）。`)] : []),
         ...(handScript ? [`\n挂武器（挂点）：给播放 ${id}_animations.tres 的 AnimatedSprite2D 加一个子节点 Node2D，名字叫 Hand，挂上 ${handScript}（里面是每段动画每一帧手的位置），再把武器场景放到 Hand 下面。`,
           `Hand 每帧跟着当前动画、当前帧改位置（会照顾 centered / offset / flip_h）、角度（rotation_degrees）、左右翻转（scale.x = -1）；武器该在身体后面时打开 show_behind_parent。`,
-          `带挂点的动画：${handAnims.map(a => a.name).join("、")}；其他动画里 Hand 会藏起来${anyHidden ? "，不拿武器的帧（比如死亡）也会" : ""}。`] : []),
+          `带挂点的动画：${handAnims.map(a => a.name).join("、")}；其他动画里 Hand 会藏起来${anyHidden ? "，不拿武器的帧（比如死亡）也会" : ""}。`, ...(hasScale ? [SIZE_README] : [])] : []),
         ...(hasLayers ? [`\n骨骼动画分了两层（${namesOf(layerAnims)}）：武器要夹在身体和前面那只手中间。${bodies.map(b => `bodies/${b.base}.tscn`).join("、")} 是搭好的人物，直接用，武器场景放到它的 Hand 下面：`,
           `  身体（AnimatedSprite2D，${bodies.map(b => `${b.base}_back.tres`).join("、")}）放身后层；排在 Hand 后面的 Front 放前手层（${bodies.map(b => `${b.base}_front.tres`).join("、")} + ${id}_front.gd），每帧跟身体放同一段动画、同一帧，画在武器上面。`,
           `  武器该在身体后面的帧身后层是空的，整个身体都在 Front 里。${plainAnims.length ? `没分层的动画（${namesOf(plainAnims)}）会把 Front 藏起来。` : ""}${id}_animations.tres 里还是完整的一张（不带武器时用）。`] : [])
@@ -655,7 +656,7 @@ ${fxOwners.has(first.owner) ? godotFxNode("5_fx") : ""}`
 ${hasHands ? `-- hands = the hand point (挂点) of every frame: frame pixels from its top-left corner, y down; angle in degrees clockwise
 -- (0 = the weapon points right); flip = weapon drawn mirrored; behind = weapon drawn behind the body;
 -- hidden = true: no weapon on this frame
-` : ""}${hasLayers ? `-- fronts: skeleton animations are split in two layers — the sprite with the frame's name is the body behind the weapon,
+${hasScale ? "-- scale = the weapon drawn that many times bigger around the grip (only where it isn't 1)\n" : ""}` : ""}${hasLayers ? `-- fronts: skeleton animations are split in two layers — the sprite with the frame's name is the body behind the weapon,
 -- fronts[name] is the near arm / hand drawn over the weapon (PixelAtlas draws body → weapon → front by itself)
 ` : ""}return {
 	pages = {
@@ -680,8 +681,8 @@ ${fronts.map(s => `		["${s.of}"] = "${s.name}",`).join("\n")}
 ${rfx ? rfx.table : ""}}
 `;
       files.push({ path: `${dir}/${id}_atlas.lua`, kind: "text", text: lua });
-      files.push({ path: `${dir}/PixelAtlas.lua`, kind: "text", text: rfx ? withRobloxFx(ROBLOX_ATLAS_LUA_LAYERS, "PixelAtlas", "data.sprites[frames[1]][4], data.sprites[frames[1]][5]") : hasLayers ? ROBLOX_ATLAS_LUA_LAYERS : withHands ? ROBLOX_ATLAS_LUA_HANDS : ROBLOX_ATLAS_LUA });
-      const extra = withHands ? `\n4. 挂武器（挂点）：local h = PixelAtlas.play(身体的 ImageLabel, data, "动画名")，再 h:Attach(武器的 ImageLabel, ${weapons.length ? `PixelAtlas.weapon(data, "${weapons[0].name}")` : "require(武器_weapon)"})。\n   武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张（${weapons.length ? `合批里的 ${weapons.map(w => w.flip).join("、")}` : "武器自己导出的 _flip.png"}）。h:Detach() 取下。${anyHidden ? "不拿武器的帧（比如死亡）武器会藏起来。" : ""}身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。` : "";
+      files.push({ path: `${dir}/PixelAtlas.lua`, kind: "text", text: (hasScale ? robloxScaled : t => t)(rfx ? withRobloxFx(ROBLOX_ATLAS_LUA_LAYERS, "PixelAtlas", "data.sprites[frames[1]][4], data.sprites[frames[1]][5]") : hasLayers ? ROBLOX_ATLAS_LUA_LAYERS : withHands ? ROBLOX_ATLAS_LUA_HANDS : ROBLOX_ATLAS_LUA) });
+      const extra = withHands ? `\n4. 挂武器（挂点）：local h = PixelAtlas.play(身体的 ImageLabel, data, "动画名")，再 h:Attach(武器的 ImageLabel, ${weapons.length ? `PixelAtlas.weapon(data, "${weapons[0].name}")` : "require(武器_weapon)"})。\n   武器会被放到身体旁边（同一个 Parent），每帧按手的位置、角度摆好；该在身体后面的帧 ZIndex 比身体小 1，前面的帧大 1；手朝反方向（flip）的帧换成镜像那张（${weapons.length ? `合批里的 ${weapons.map(w => w.flip).join("、")}` : "武器自己导出的 _flip.png"}）。h:Detach() 取下。${anyHidden ? "不拿武器的帧（比如死亡）武器会藏起来。" : ""}身体的 Rotation 保持 0，也别放进 UIListLayout / UIGridLayout。${hasScale ? `\n${SIZE_README}` : ""}` : "";
       const extraLayers = hasLayers ? `\n5. 骨骼动画分了两层（${namesOf(layerAnims)}）：身体的 ImageLabel 显示身后层，PixelAtlas 在它旁边（同一个 Parent）自动建一个 <身体名字>_Front 显示前手层，ZIndex 比身体大 2（武器是 ±1），所以是 身体 → 武器 → 前手；位置、大小、Visible、颜色一直跟着身体，身体删掉它也删掉，换成没分层的动画或小图时它会藏起来。\n   别在身体里面放 UIAspectRatioConstraint / UIScale（前手层学不到），放在外面那层 Frame 上；几个人物会叠在一起时，每个人物放进自己的 Frame。几份合批共用一个 PixelAtlas 时用这一份。` : "";
       files.push({ path: `${dir}/README.txt`, kind: "text", text: `${name} → Roblox\n\n${list.length} 张小图拼成 ${pages.length} 张大图：${pages.map(p => `${p.file}（${p.w}x${p.h}）`).join("、")}。\n1. 上传大图，按顺序把编号填进 ${id}_atlas.lua 的 pages。\n2. ${id}_atlas.lua 和 PixelAtlas.lua 建成 ModuleScript。\n3. PixelAtlas.show(ImageLabel, require(${id}_atlas), "小图名字")；动画用 PixelAtlas.play(...)。会自动设 ResampleMode = Pixelated。${extra}${extraLayers}${rfx ? `\n${robloxFxReadme(fx, { base: id, sheets: rfx.sheets, player: "PixelAtlas", data: `${id}_atlas.lua` }).join("\n")}` : ""}` });
       summary.targets.push({ target: "roblox", pages: pages.map(p => [p.w, p.h]) });

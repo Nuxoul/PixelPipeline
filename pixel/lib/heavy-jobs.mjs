@@ -16,7 +16,7 @@ import * as F from "../shared/fx.js";
 import { kindOf, guessKind } from "../shared/bodies.js";
 import { motionFrames, checkMotion } from "../shared/motion.js";
 import { contentBounds, crop, pixelize } from "../shared/pixelize.js";
-import { weaponMatrix, handToFrame } from "../shared/hands.js";
+import { weaponMatrix, handToFrame, cleanScale } from "../shared/hands.js";
 import { buildSpriteExport } from "../shared/sprite-export.js";
 import { buildAtlasExport } from "../shared/atlas.js";
 
@@ -95,7 +95,9 @@ function samePicture(prev, st, png) {
 
 /** poses drawn the way they are baked, with the weapon: { frames: [rgba], w, h, cx, base } */
 export function drawPoses({ rig, weapon, aim }, list) {
-  const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0, cv = R.canvasForAnimation(rig, list, 1 + reach);
+  // (bigger or moved away from the hand: the canvas grows with it; as before when it is neither)
+  const far = list.reduce((m, p) => Math.max(m, Math.abs(+p.weaponAt?.x || 0), Math.abs(+p.weaponAt?.y || 0)), 0);
+  const reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h) * cleanScale(rig.weaponScale ?? 1) + far) : 0, cv = R.canvasForAnimation(rig, list, 1 + reach);
   if (cv.w * list.length > MAX_STRIP || cv.h > MAX_FRAME_H) throw fail(400, "这个动作的画面太大了");
   return {
     w: cv.w, h: cv.h, cx: cv.cx, base: cv.base, frames: list.map(pose => {

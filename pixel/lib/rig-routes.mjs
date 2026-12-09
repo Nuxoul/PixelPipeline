@@ -3,8 +3,9 @@
  *   GET  /api/rig/<id>          { ok, rig: null | {...rig.json, parts: [{..., url}]}, stand, actions, weapons,
  *                               slice: null | { joints, labels: base64 of w · h bytes, w, h, v: which automatic cut (slice.js CUT_VERSION),
  *                               own: did he paint on it (null = not known: saved before this was written down) } }
- *   PUT  /api/rig/<id>          body { rig: {..., parts: [{..., png?}]}, anims?, weapon? } → saves (a part's PNG is only
- *                               rewritten when `png` is given) → same shape as GET
+ *   PUT  /api/rig/<id>          body { rig: {..., parts: [{..., png?}]}, anims?, weapon?, weaponScale? } → saves (a part's PNG is only
+ *                               rewritten when `png` is given) → same shape as GET. weaponScale: the weapon's size, every action (rig.json:
+ *                               weaponScale, not there = 1); poses may move it (weaponAt) and mirror it (weaponFlip) per frame
  *   POST /api/rig/<id>/slice    body { joints?, labels?: [numbers] | base64, body? } → the rig cut from the standing picture
  *                               (what is missing is guessed), no request; anims, weapon kept → { ...GET, report }.
  *                               Joints and labels are in the standing picture cropped to its content (loadStand).
@@ -55,7 +56,7 @@ import { withWeapon, isThing } from "../shared/held.js";
 import * as P from "../shared/parts.js";
 import { kindOf, isKind } from "../shared/bodies.js";
 import * as C from "../shared/character.js";
-import { defaultGrip, weaponAim, normAngle, mirrorHand, handToFrame, weaponMatrix } from "../shared/hands.js";
+import { defaultGrip, weaponAim, normAngle, mirrorHand, handToFrame, weaponMatrix, cleanScale } from "../shared/hands.js";
 import { cleanFx, moveFx, bakeFx, mirrorFx } from "../shared/fx.js";
 import { clipsFor, dropCopies } from "./fx-routes.mjs";
 import { isMotionKey, readMotion } from "./motion-routes.mjs";
@@ -255,7 +256,7 @@ function rigView(ctx, id) {
 
 const point = (v, d) => ({ x: r3(num(v?.x, -4096, 4096, d.x)), y: r3(num(v?.y, -4096, 4096, d.y)) });
 
-/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, size {}, weaponBehind, look { foot: "side" }, lookOwn (he chose that himself) */
+/** one pose (rig-spec.md): x, y, rot {}, shift {}, bend {}, size {}, weaponBehind, weaponAt { x, y }, weaponFlip, look { foot: "side" }, lookOwn (he chose that himself) */
 export function cleanPose(p) {
   const o = { x: r3(num(p?.x, -4096, 4096, 0)), y: r3(num(p?.y, -4096, 4096, 0)), rot: {} };
   if (p?.rot && typeof p.rot === "object") {
@@ -286,6 +287,9 @@ export function cleanPose(p) {
     if (Object.keys(s).length) o.size = s;
   }
   if (p?.weaponBehind) o.weaponBehind = true;
+  // the weapon moved away from the hand (pixels) / mirrored on this frame; missing = as before
+  if (p?.weaponAt && typeof p.weaponAt === "object") { const w = point(p.weaponAt, { x: 0, y: 0 }); if (w.x || w.y) o.weaponAt = w; }
+  if (p?.weaponFlip === true) o.weaponFlip = true;
   if (p?.look && typeof p.look === "object") { const e = Object.entries(p.look).filter(([k, v]) => HAS_SIDE.test(k) && v === "side"); if (e.length) o.look = Object.fromEntries(e); }
   if (p?.lookOwn === true) o.lookOwn = true;
   // (made by a template of version 7 or later: its outline is closed where it moved, renderPose)
@@ -397,10 +401,12 @@ function saveRigFromBody(ctx, dir, b, old) {
   const grip = g && typeof g === "object" && PART_ID.test(g.part || "") && Number.isFinite(+g.x) && Number.isFinite(+g.y) ? { part: g.part, x: r3(+g.x), y: r3(+g.y) } : null;
   const { anims, lost } = fitFx(b.anims !== undefined ? cleanAnims(b.anims) : src && src.anims !== undefined ? cleanAnims(src.anims) : old?.anims || {}, parts, kind);
   const weapon = b.weapon !== undefined ? weaponIdOf(b.weapon) : src && src.weapon !== undefined ? weaponIdOf(src.weapon) : old?.weapon ?? null;
+  // the weapon's size (every action); 1 is not written
+  const size = cleanScale(b.weaponScale !== undefined ? b.weaponScale : src && src.weaponScale !== undefined ? src.weaponScale : old?.weaponScale ?? 1);
   const rig = {
     version: R.RIG_VERSION, view: "right", ...(own ? { body: kind.id } : {}),
     height: Math.round(num(base.height, 0, 4096, 0)), weaponZ: Number.isFinite(+base.weaponZ) ? +base.weaponZ : R.DEFAULT_WEAPON_Z,
-    grip, parts, anims, weapon,
+    grip, parts, anims, weapon, ...(size !== 1 ? { weaponScale: size } : {}),
     sheet: old?.sheet || null, slice: old?.slice || null,
     updatedAt: new Date().toISOString()
   };
@@ -481,7 +487,7 @@ function replaceRig(dir, next, old, { sheet = null, slice = null, report = null 
   const rig = {
     version: R.RIG_VERSION, view: "right", ...(kind.id === "human" ? {} : { body: kind.id }), height: next.height, weaponZ: next.weaponZ ?? R.DEFAULT_WEAPON_Z,
     grip: next.grip || null, parts,
-    anims, weapon: other || !kind.hands ? null : old?.weapon ?? null,
+    anims, weapon: other || !kind.hands ? null : old?.weapon ?? null, ...(!other && kind.hands && old?.weaponScale && cleanScale(old.weaponScale) !== 1 ? { weaponScale: cleanScale(old.weaponScale) } : {}),
     sheet, slice: slice && { joints: slice.joints, labels: LABELS_PNG, v: slice.v, own: slice.own, ...(slice.pics > 1 ? { pics: slice.pics } : {}) },
     updatedAt: new Date().toISOString()
   };
@@ -754,7 +760,7 @@ function bakeAll(ctx, id, dir, b, ready, { anims, actions, fired }, effects, wor
 /** is this cell what the skeleton gives now: its pictures with both layers, the hands, the effects, the speed */
 function sameCell(dir, was, cell, pics) {
   if (was?.mode !== "rig" || Boolean(was.noHands) !== Boolean(cell.noHands) || ["file", "frameW", "frameH", "count", "cx", "base", "fps", "loop"].some(k => was[k] !== cell[k])) return false;
-  const str = v => JSON.stringify(v ?? null), hands = l => str(l?.map(h => [round2(h.dx), round2(h.dy), normAngle(h.angle), Boolean(h.flip), Boolean(h.behind)]));
+  const str = v => JSON.stringify(v ?? null), hands = l => str(l?.map(h => [round2(h.dx), round2(h.dy), normAngle(h.angle), Boolean(h.flip), Boolean(h.behind), ...(cleanScale(h.scale ?? 1) !== 1 ? [cleanScale(h.scale)] : [])]));
   if (hands(was.hands) !== hands(cell.hands) || str(was.fx?.length ? was.fx : null) !== str(cell.fx) || (cell.layers && str(was.layers) !== str(cell.layers))) return false;
   return pics.every(([f, buf]) => { try { return fs.readFileSync(path.join(dir, f)).equals(buf); } catch { return false; } });
 }

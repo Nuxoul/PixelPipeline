@@ -410,3 +410,7 @@ body:has(.rig-editor) #toasts { right: calc(var(--rig-toast-x, 0px) + 10px); bot
 .rig-foot canvas { image-rendering: pixelated; box-sizing: content-box; padding: 3px; background: #8b93a5; border: 1px solid var(--border); border-radius: 4px; }
 .rig-foot-none { display: grid; place-items: center; width: 76px; height: 44px; border: 1px dashed var(--border); border-radius: 4px; color: var(--text-3, var(--muted)); font-size: 12px; }
 .rig-foot .btn { padding: 0 7px; }
+
+/* 武器大小: the size it has now among the usual ones; a size that makes the pixels rough */
+.rig-btns .btn.on { color: var(--accent-strong); background: var(--accent-soft); }
+[data-field="weapon-scale-note"].warn { color: var(--warn); }

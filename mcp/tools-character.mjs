@@ -39,7 +39,7 @@ function made(r) {
 }
 
 const CHANGES = `"changes" is a list, done one after the other (frame numbers as they are at that moment):
-{ "do": "pose", "frame": 3 or [3, 4] or "all", "turn": { "arm_front_upper": -20 }, "move": [x, y] (the whole figure), "shift": { "head": [0, -1] } (one part), "weapon_behind": true } adds to what is there; with "set": true these are the new values
+{ "do": "pose", "frame": 3 or [3, 4] or "all", "turn": { "arm_front_upper": -20 }, "move": [x, y] (the whole figure), "shift": { "head": [0, -1] } (one part), "weapon_behind": true, "weapon_offset": [x, y] (the weapon moved away from the hand, pixels), "weapon_flip": true (the weapon mirrored) } adds to what is there; with "set": true these are the new values. "turn": { "weapon": 30 } turns the weapon at the wrist. The weapon's size: weapon { "action": "size" }
 { "do": "feet", "frame": 3 or [3, 4] or "all", "feet": "auto" (standing: as drawn, moving: forward) | "as_drawn" | "forward" }
 { "do": "insert", "frame": 2 } a new frame halfway between 2 and 3 · { "do": "copy", "frame": 2, "to": 5 } (with "over": true in the place of 5) · { "do": "delete", "frame": 4 } · { "do": "move", "frame": 4, "to": 1 } · { "do": "mirror_order" } backwards`;
 

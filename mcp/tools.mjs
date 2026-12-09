@@ -111,7 +111,7 @@ const OWN = [
     name: "get_character", annotations: READ, description: "One character in detail: body, proportions, weapon, parts, every action with its motion, frames and effects.", inputSchema: obj({ character: WHO }, ["character"]),
     async run(s, a, signal) {
       const c = s.saw(await s.pixel(`/api/mcp/character?${q({ who: a.character })}`, { signal }));
-      return `"${c.name}" (id ${c.id}), body: ${c.body} (${c.body_name}), weapon in the hand: ${c.weapon ? `"${c.weapon}"` : "none"}\n${c.about.map(l => `- ${l}`).join("\n")}\nActions:\n${c.actions.map(actionLine).join("\n")}\nPlaces an effect can come from ("at"): ${c.effect_places.map(p => `${p.at} (${p.name})`).join(", ")}`;
+      return `"${c.name}" (id ${c.id}), body: ${c.body} (${c.body_name}), weapon in the hand: ${c.weapon ? `"${c.weapon}"${c.weapon_scale && c.weapon_scale !== 1 ? `, drawn ${c.weapon_scale} times as big` : ""}` : "none"}\n${c.about.map(l => `- ${l}`).join("\n")}\nActions:\n${c.actions.map(actionLine).join("\n")}\nPlaces an effect can come from ("at"): ${c.effect_places.map(p => `${p.at} (${p.name})`).join(", ")}`;
     }
   },
   {

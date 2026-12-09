@@ -24,9 +24,9 @@ const newCanvas = (w, h) => (typeof OffscreenCanvas === "undefined" ? Object.ass
 export function makeCard(fig, job) {
   const { rig, weapon } = fig, snap = { snap: true, aim: weapon?.aim ?? -45 }, rest = R.restInfo(rig);
   const a = framesFor(rig, job, { weapon: fig.held || undefined }), n = a.frames.length;
-  const at = hand => ({ x: rest.ax + 0.5 + hand.dx, y: rest.by + 1 + hand.dy, angle: hand.angle, flip: false });
+  const at = hand => ({ x: rest.ax + 0.5 + hand.dx, y: rest.by + 1 + hand.dy, angle: hand.angle, flip: Boolean(hand.flip), ...HD.scaleField(hand.scale) });
   // room for everything first; the weapon may reach far out
-  const cv = R.canvasForAnimation(rig, a.frames, 1), hands = a.frames.map(p => (weapon ? R.handFor(rig, p, snap) : null)), reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h)) : 0;
+  const cv = R.canvasForAnimation(rig, a.frames, 1), hands = a.frames.map(p => (weapon ? R.handFor(rig, p, snap) : null)), reach = weapon ? Math.ceil(Math.hypot(weapon.w, weapon.h) * HD.cleanScale(rig.weaponScale ?? 1) + a.frames.reduce((m, p) => Math.max(m, Math.abs(+p.weaponAt?.x || 0), Math.abs(+p.weaponAt?.y || 0)), 0)) : 0;
   const X0 = cv.x0 - reach, Y0 = cv.y0 - reach, W = cv.w + reach * 2, H = Math.max(cv.h, rest.by + 2 - cv.y0) + reach * 2, frame = { x0: X0, y0: Y0, w: W, h: H, ax: rest.ax - X0, by: rest.by - Y0 }, ground = rest.by + 1 - Y0;
   /** left, top, right, bottom of what is drawn */
   const bounds = (px, w = W, hh = H) => { const b = [w, hh, 0, 0]; for (let y = 0, k = 3; y < hh; y++) for (let x = 0; x < w; x++, k += 4) if (px[k] >= 128) { if (x < b[0]) b[0] = x; if (x >= b[2]) b[2] = x + 1; if (y < b[1]) b[1] = y; if (y >= b[3]) b[3] = y + 1; } return b[2] ? b : [0, 0, w, hh]; };

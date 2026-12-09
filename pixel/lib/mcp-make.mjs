@@ -248,7 +248,7 @@ const deg = v => Math.round(10 * v) / 10, MAX_FRAMES = 60;
 /** halfway between two poses, every angle the short way round */
 function between(a, b) {
   const mid = (p, q) => (p + q) / 2, turn = (p, q) => p + (((q - p) % 360 + 540) % 360 - 180) / 2, keys = (x, y) => [...new Set([...Object.keys(x || {}), ...Object.keys(y || {})])], z = { x: 0, y: 0 };
-  return cleanPose({ x: Math.round(mid(a.x || 0, b.x || 0)), y: Math.round(mid(a.y || 0, b.y || 0)), rot: Object.fromEntries(keys(a.rot, b.rot).map(k => [k, turn(a.rot?.[k] || 0, b.rot?.[k] || 0)])), shift: Object.fromEntries(keys(a.shift, b.shift).map(k => [k, { x: mid((a.shift?.[k] || z).x, (b.shift?.[k] || z).x), y: mid((a.shift?.[k] || z).y, (b.shift?.[k] || z).y) }])), bend: a.bend, size: a.size, weaponBehind: a.weaponBehind, look: a.look, lookOwn: a.lookOwn });
+  return cleanPose({ x: Math.round(mid(a.x || 0, b.x || 0)), y: Math.round(mid(a.y || 0, b.y || 0)), rot: Object.fromEntries(keys(a.rot, b.rot).map(k => [k, turn(a.rot?.[k] || 0, b.rot?.[k] || 0)])), shift: Object.fromEntries(keys(a.shift, b.shift).map(k => [k, { x: mid((a.shift?.[k] || z).x, (b.shift?.[k] || z).x), y: mid((a.shift?.[k] || z).y, (b.shift?.[k] || z).y) }])), bend: a.bend, size: a.size, weaponBehind: a.weaponBehind, weaponAt: a.weaponAt, weaponFlip: a.weaponFlip, look: a.look, lookOwn: a.lookOwn });
 }
 /** which kind of motion an action is, for the feet (shared/feet.js) */
 const feetAct = (ctx, kind, x, t) => (["walk", "idle", "swing", "death"].includes(t) ? t : (t && isMotionKey(t) && readMotion(ctx.DATA_DIR, t, kind.id)?.kind) || x.template || "other");
@@ -263,12 +263,16 @@ function change(list, c, rig, kind, how) {
         const p = list[nth(n)].pose, pair = (v, k) => { if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite)) throw fail(400, `${k} 要是 [x, y]，单位是像素，y 往下是正`); return v; };
         if (c.move !== undefined) { const [x, y] = pair(c.move, "move"); p.x = (add ? p.x || 0 : 0) + x; p.y = (add ? p.y || 0 : 0) + y; }
         for (const [key, of] of [["turn", "rot"], ["shift", "shift"]]) for (const [part, v] of Object.entries(c[key] && typeof c[key] === "object" ? c[key] : {})) {
-          const id = rig.parts.find(q => q.id === part || kind.info.get(q.id)?.name === part)?.id;
+          // (the weapon in the hand turns at the wrist)
+          const id = of === "rot" && rig.grip && ["weapon", "武器", "手腕"].includes(part) ? "weapon" : rig.parts.find(q => q.id === part || kind.info.get(q.id)?.name === part)?.id;
           if (!id) throw fail(400, `没有部件「${part.slice(0, 40)}」。有：${names()}`);
           p[of] ||= {};
           if (of === "rot") { if (!Number.isFinite(v)) throw fail(400, `turn.${part} 要是度数`); p.rot[id] = (add ? p.rot[id] || 0 : 0) + v; } else { const [x, y] = pair(v, `shift.${part}`), was = add && p.shift[id] ? p.shift[id] : { x: 0, y: 0 }; p.shift[id] = { x: was.x + x, y: was.y + y }; }
         }
         if (typeof c.weapon_behind === "boolean") { if (c.weapon_behind) p.weaponBehind = true; else delete p.weaponBehind; }
+        // the weapon moved away from the hand (whole pixels), mirrored on this frame
+        if (c.weapon_offset !== undefined) { const [x, y] = pair(c.weapon_offset, "weapon_offset"), was = add ? p.weaponAt || { x: 0, y: 0 } : { x: 0, y: 0 }, at = { x: Math.round(was.x + x), y: Math.round(was.y + y) }; if (at.x || at.y) p.weaponAt = at; else delete p.weaponAt; }
+        if (typeof c.weapon_flip === "boolean") { if (c.weapon_flip) p.weaponFlip = true; else delete p.weaponFlip; }
       }
       break;
     }
@@ -289,7 +293,7 @@ function change(list, c, rig, kind, how) {
   }
   if (list.length > MAX_FRAMES) throw fail(400, `最多 ${MAX_FRAMES} 帧`);
 }
-const poseText = p => ({ ...(p.x || p.y ? { move: [deg(p.x || 0), deg(p.y || 0)] } : {}), turn: Object.fromEntries(Object.entries(p.rot || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => [k, Math.round(v)])), ...(p.shift && Object.keys(p.shift).length ? { shift: Object.fromEntries(Object.entries(p.shift).map(([k, v]) => [k, [deg(v.x), deg(v.y)]])) } : {}), ...(p.weaponBehind ? { weapon_behind: true } : {}), ...(p.look && Object.keys(p.look).length ? { feet: "forward" } : {}) });
+const poseText = p => ({ ...(p.x || p.y ? { move: [deg(p.x || 0), deg(p.y || 0)] } : {}), turn: Object.fromEntries(Object.entries(p.rot || {}).filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => [k, Math.round(v)])), ...(p.shift && Object.keys(p.shift).length ? { shift: Object.fromEntries(Object.entries(p.shift).map(([k, v]) => [k, [deg(v.x), deg(v.y)]])) } : {}), ...(p.weaponBehind ? { weapon_behind: true } : {}), ...(p.weaponAt && (p.weaponAt.x || p.weaponAt.y) ? { weapon_offset: [p.weaponAt.x, p.weaponAt.y] } : {}), ...(p.weaponFlip ? { weapon_flip: true } : {}), ...(p.look && Object.keys(p.look).length ? { feet: "forward" } : {}) });
 
 // ─── routes ────────────────────────────────────────────────────────────────────
 

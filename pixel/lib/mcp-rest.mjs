@@ -7,6 +7,7 @@
  *   POST asset      { who, name?, tags?, pivot?, version? }     POST remove { who } → into data/mcp/trash      POST restore { id }
  *   GET  weapons                   with who holds them          POST weapon { who, grip?: [x, y] | null, aim?: degrees | null } → with a picture
  *   POST hold       { who, weapon | null, base? }               POST weapon_on { who, action, show: "hide" | "hold" | "swing" }
+ *   POST weapon_size { who, scale, base? }                      how big the weapon in his hand is drawn (every action; 1 = as drawn)
  *   POST export     { who, engine | engines, name?, scale?, … } POST atlas { assets, name?, … } → with a picture of the first page
  *   GET  styles                    styles and kinds of pictures POST style { id?, name, prefix, … } | { id, remove: true }      POST kind likewise
  *   POST effect_moved { from, to, vfx }                         an effect has another name: the keyframes of all characters go along
@@ -15,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fail, one, find, actionOf, undoable } from "./mcp-routes.mjs";
 import * as C from "../shared/character.js";
-import { defaultGrip, weaponAim, normAngle } from "../shared/hands.js";
+import { defaultGrip, weaponAim, normAngle, cleanScale, CLEAN_SCALES } from "../shared/hands.js";
 import { kindOf } from "../shared/bodies.js";
 import { SPRITE_TARGETS } from "../shared/sprite-export.js";
 import { ATLAS_TARGETS } from "../shared/atlas.js";
@@ -194,6 +195,17 @@ export const POST = {
     const text = w ? `给「${a.name}」拿上了「${one(w.name)}」` : `「${a.name}」空手了`, { n } = await undoable(ctx, [file], { id: a.id, name: a.name, what: "weapon", text }, () => { writeJson(file, { ...rig, weapon: w?.id || null, updatedAt: new Date().toISOString() }); });
     tell(a, "weapon", text, n, { ctx });
     return { id: a.id, name: a.name, text, undo: n, rev: revOf(dir), drawn_in: nearThing(rig) ? "near" : (rig.parts || []).some(p => isThing(p.id)) ? "far" : null };
+  },
+
+  async weapon_size(ctx, b) {
+    const a = find(ctx.store, b.who), dir = ctx.store.assetDir(a.id), file = path.join(dir, "char", "rig", "rig.json"), rig = readJson(file, null);
+    if (!rig) throw fail(400, `「${a.name}」还没有骨骼，先分部件（cut_skeleton）`);
+    sameAsSeen(a.id, dir, b.base);
+    if (!kindOf(rig).hands) throw fail(400, `「${a.name}」的体型没有手，拿不了武器`);
+    const k = cleanScale(num(b.scale, 0.1, 10, "scale")), { weaponScale: _, ...rest } = rig;
+    const text = `「${a.name}」的武器${k === 1 ? "回到原图大小" : `改成 ${k} 倍大${CLEAN_SCALES.includes(k) ? "" : "（像素会糙）"}`}`, { n } = await undoable(ctx, [file], { id: a.id, name: a.name, what: "weapon", text }, () => { writeJson(file, { ...rest, ...(k !== 1 ? { weaponScale: k } : {}), updatedAt: new Date().toISOString() }); });
+    tell(a, "weapon", text, n, { ctx });
+    return { id: a.id, name: a.name, text, undo: n, rev: revOf(dir), scale: k, clean: CLEAN_SCALES.includes(k), weapon: rig.weapon || null };
   },
 
   async weapon_on(ctx, b) {

@@ -19,6 +19,7 @@
   height: 54,                // 站立时的高度（艺术像素），动画模板按它定步子大小
   parts: [Part, ...],        // 画的顺序看 z
   weaponZ: 8.5,              // 武器画在 z 小于它的部件之上、大于它的部件之下
+  weaponScale: 0.5,          // 可选：手里武器画多大（这个人物每个动作都一样），没写 = 1 = 原图大小。0.5、1、2、3 像素是整的，别的倍数像素会糙
   grip: { part: "arm_front_lower", x, y }   // 手握的点（在这个部件自己的像素里）
 }
 ```
@@ -109,6 +110,8 @@
   //     shut 1 = 画成一条线（闭眼）、2 = 不画。外形变了重新描边，没有新颜色（体型-接口约定.md 第 5 节）；人的模板不用它
   //   look: { foot_front: "side" }：这一帧这只脚用朝前的那张（part.side）。没写 = 原来的；没有那张也画原来的。lookOwn: true = 他自己选的
   //   weaponBehind: true：这一帧武器压在整个身体下面（挥砍蓄力时剑举在头后面）
+  //   weaponAt: { x: 6, y: -4 }：这一帧武器离开手几像素（握点跟着挪，往右、往下是正）。没写 = 在手上
+  //   weaponFlip: true：这一帧武器绕握点左右翻过来（这时 rot.weapon 加大，武器往反方向转）
 }
 ```
 
@@ -204,7 +207,8 @@
   （ax = 站立时躯干关节的列，by = 站立时脚底那一行）；`back` = z < weaponZ 的部件，`front` = z > weaponZ 的部件
   （正好等于 weaponZ 的算 front）。`pose.weaponBehind` 的帧：back 是空的，所有部件都在 front，`hand.behind = true`
   ——照「back → 武器 → front」画，武器就压在整个身体下面；只看 `behind` 的画法（先画武器再画 all）也对。
-- `hand`：`hands.js` 的挂点 `{ dx, dy, angle, flip: false, behind: false }`：握点的位置，`angle` = 前臂的方向
+- `hand`：`hands.js` 的挂点 `{ dx, dy, angle, flip, behind, scale? }`：握点的位置（加上 `pose.weaponAt`），`angle` = 前臂的方向
+  （`pose.weaponFlip` 的帧：`flip: true`、`angle` 取反，和朝左的帧一样），`scale` = `rig.weaponScale`（是 1 就没有这个字段，挂点和以前一字不差）
   （站着时从前臂关节指向握点的方向 + 前臂转的角度 + `rot.weapon`；武器顺着手），游戏里：先画 back，再画武器，再画 front。
   rig 没有 `grip` 或握点所在的部件不在时为 null。`handFor(rig, pose, opts)` 只算挂点、不画。
 - 可选吸附：`snap`（度数，`true` = 12）和 `aim`（武器图的 aim）：武器要转的角度离 45° 的倍数在 snap 以内，

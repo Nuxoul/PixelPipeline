@@ -27,7 +27,7 @@
  * Angles: degrees, clockwise on screen. World space = the standing picture: the root's joint at the root's `at`
  * (or, without one, the root drawn at its own pixel coordinates).
  */
-import { normAngle, weaponAim, defaultGrip } from "./hands.js";
+import { normAngle, weaponAim, defaultGrip, scaleField } from "./hands.js";
 import { weaponSort } from "./arms.js";
 
 export const RIG_VERSION = 1;
@@ -336,6 +336,19 @@ export function drawSprite(dst, dw, dh, src, sw, sh, m) {
     for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
       const qx = a * (x + 0.5) + c * (y + 0.5) + e, qy = b * (x + 0.5) + d * (y + 0.5) + f;
       put(Math.floor(clean(qx) + 1e-7), Math.floor(clean(qy) + 1e-7), keys[y * sw + x]);
+    }
+    return;
+  }
+  // a whole number of times bigger, turned by a multiple of 90° (武器大小 2, 3): every pixel becomes an exact square
+  const k = Math.round(Math.hypot(a, b)), is = (v, n) => Math.abs(Math.abs(v) - n) < 1e-9;
+  if (k >= 2 && is(Math.hypot(a, b), k) && ((zero(b) && zero(c) && is(a, k) && is(d, k)) || (zero(a) && zero(d) && is(b, k) && is(c, k)))) {
+    const keys = keysCached(src, sw, sh);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+      const v = keys[y * sw + x];
+      if (v) for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) {
+        const px = x + (i + 0.5) / k, py = y + (j + 0.5) / k;
+        put(Math.floor(clean(a * px + c * py + e) + 1e-7), Math.floor(clean(b * px + d * py + f) + 1e-7), v);
+      }
     }
     return;
   }
@@ -766,6 +779,8 @@ function gripRestDir(rig) {
  * { dx, dy, angle, flip: false, behind } (null when the rig has no grip part).
  * pose.weaponBehind: the weapon goes under the whole body on this frame — back is empty, every part is in front,
  * hand.behind = true (drawing back → weapon → front still works).
+ * pose.weaponAt { x, y }: the weapon moved that many pixels from the hand on this frame (the grip lands there);
+ * pose.weaponFlip: the weapon mirrored left–right on this frame (around its grip). rig.weaponScale: its size, every frame.
  * opts.snap (degrees, true = 12) with opts.aim (the weapon picture's aim): when the weapon's turn is that close
  * to a multiple of 45°, the hand angle snaps onto it (sharper weapon pixels); the arm itself doesn't move.
  */
@@ -858,9 +873,11 @@ function handOf(rig, pose, map, rest, opts = {}) {
     const aim = num(opts.aim), t = wrapDeg(angle - aim), k = Math.round(t / 45) * 45;
     if (Math.abs(t - k) <= snap) angle = normAngle(aim + k);
   }
+  // (moved, mirrored on this frame; its size for the whole figure. Without them the hand is exactly as before)
+  const at = pose && pose.weaponAt, flip = Boolean(pose && pose.weaponFlip);
   return {
-    dx: round2(gx - (rest.ax + 0.5)), dy: round2(gy - (rest.by + 1)),
-    angle, flip: false, behind: Boolean(pose && pose.weaponBehind)
+    dx: round2(gx + num(at && at.x) - (rest.ax + 0.5)), dy: round2(gy + num(at && at.y) - (rest.by + 1)),
+    angle: flip ? normAngle(-angle) : angle, flip, behind: Boolean(pose && pose.weaponBehind), ...scaleField(rig.weaponScale)
   };
 }
 

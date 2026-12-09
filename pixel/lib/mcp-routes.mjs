@@ -26,7 +26,7 @@ import * as R from "../shared/rig.js";
 import { KINDS, kindOf, isKind } from "../shared/bodies.js";
 import * as F from "../shared/fx.js";
 import * as C from "../shared/character.js";
-import { handToFrame } from "../shared/hands.js";
+import { handToFrame, cleanScale } from "../shared/hands.js";
 import { SPRITE_TARGETS } from "../shared/sprite-export.js";
 import { actionsFor, figureOf, posesFor, posesAhead, pure, editedByHand, changeAction, revOf, bakeActions, bakeAhead, bakedState } from "./rig-routes.mjs";
 import { isMotionKey, readMotion, listMotions, saveMotion, motionJob } from "./motion-routes.mjs";
@@ -273,7 +273,7 @@ export const GET = {
   async character(ctx, q) {
     const a = find(ctx.store, q.get("who")), ready = await figureOf(ctx, a.id), { rig, kind, weapon } = ready, job = motionJob(ctx.DATA_DIR, ready, { text: "x", kind: "other" });
     return {
-      id: a.id, name: a.name, rev: revOf(ctx.store.assetDir(a.id)), body: kind.id, body_name: kind.name, height: rig.height, weapon: weapon ? one(weapon.name) : null, about: job.facts.lines,
+      id: a.id, name: a.name, rev: revOf(ctx.store.assetDir(a.id)), body: kind.id, body_name: kind.name, height: rig.height, weapon: weapon ? one(weapon.name) : null, weapon_scale: cleanScale(ready.rigJson?.weaponScale ?? 1), about: job.facts.lines,
       parts: rig.parts.map(p => ({ id: p.id, name: kind.info.get(p.id)?.name || p.id })), effect_places: F.fxPlaces(rig), actions: each(actionsOf(ctx, a.id), x => actionView(ctx, ready, x))
     };
   },

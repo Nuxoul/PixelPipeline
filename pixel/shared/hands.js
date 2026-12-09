@@ -12,9 +12,11 @@
  *             pointing right).
  *     flip    draw the weapon mirrored left–right (frames made by mirroring, i.e. facing left)
  *     behind  draw the weapon behind the body (e.g. walking away from the camera)
+ *     scale   only when not 1: the weapon picture drawn that many times bigger (the character's 武器大小).
+ *             0.5 / 1 / 2 / 3 keep it pixel art, other values make its pixels uneven
  *
  * In exported animations (asset.animations[i].hands[k], one per frame), frame pixel coordinates:
- *   { x, y, angle, flip, behind }   x, y from the top-left corner of the frame, y down.
+ *   { x, y, angle, flip, behind, scale? }   x, y from the top-left corner of the frame, y down.
  *
  * Weapon assets: grip { x, y } — the point the hand holds, in the weapon picture's pixel coordinates;
  * aim — the direction the weapon points in its own picture (degrees, clockwise, y down: 0 = right, −45 = up-right,
@@ -22,8 +24,8 @@
  * angle − aim (angle + aim when flipped). A turn of a whole multiple of 90° keeps the pixels sharp.
  *
  * Drawing a weapon on a frame (2D, y down):
- *   translate(x, y) · rotate(angle − (flip ? −aim : aim)) · scale(flip ? -1 : 1, 1) · translate(-grip.x, -grip.y)
- * In an engine: a node `Hand` (position, rotation = angle, scale.x = flip ? −1 : 1) with the weapon as its child,
+ *   translate(x, y) · rotate(angle − (flip ? −aim : aim)) · scale((flip ? -1 : 1) · s, s) · translate(-grip.x, -grip.y)   (s = scale, 1 when missing)
+ * In an engine: a node `Hand` (position, rotation = angle, scale = ((flip ? −1 : 1) · s, s)) with the weapon as its child,
  * the child turned by −aim (constant) and its origin at the grip.
  */
 
@@ -40,6 +42,13 @@ export const HAND_DEFAULTS = {
 const MIRRORED = { left: "right", down_left: "down_right", up_left: "up_right" };
 
 const round2 = v => Math.round(v * 100) / 100;
+
+/** the weapon's size (×): 0.1 … 10, two decimals; anything else = 1 */
+export const cleanScale = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(10, Math.max(0.1, round2(n))) : 1; };
+/** { scale } only when it isn't 1: hands without it stay exactly as they were */
+export const scaleField = v => { const k = cleanScale(v ?? 1); return k === 1 ? {} : { scale: k }; };
+/** sizes that keep the pixels whole */
+export const CLEAN_SCALES = [0.5, 1, 2, 3];
 
 /**
  * A first guess for the hand: the body's outermost point on the weapon side, in the hand band (30–50 % of the
@@ -91,7 +100,7 @@ export function armAngle(hand, d, standH) {
 
 /** The hand of a mirrored frame (matches mirrorFrame in character.js). */
 export function mirrorHand(h) {
-  return { dx: round2(-h.dx), dy: h.dy, angle: normAngle(-h.angle), flip: !h.flip, behind: Boolean(h.behind) };
+  return { dx: round2(-h.dx), dy: h.dy, angle: normAngle(-h.angle), flip: !h.flip, behind: Boolean(h.behind), ...scaleField(h.scale) };
 }
 
 export function normAngle(a) {
@@ -102,7 +111,7 @@ export function normAngle(a) {
 
 /** Work → export: frame pixel coordinates on a shared canvas from canvasFor() ({ cx, base }). */
 export function handToFrame(h, cv) {
-  return { x: round2(cv.cx + 0.5 + h.dx), y: round2(cv.base + 1 + h.dy), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind) };
+  return { x: round2(cv.cx + 0.5 + h.dx), y: round2(cv.base + 1 + h.dy), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind), ...scaleField(h.scale) };
 }
 
 /** Export / click on the canvas → work. */
@@ -114,7 +123,7 @@ export function frameToHand(p, cv, keep = {}) {
 export function cleanHand(h) {
   if (!h || typeof h !== "object") return null;
   const n = v => (Number.isFinite(+v) ? +v : 0);
-  return { dx: round2(n(h.dx)), dy: round2(n(h.dy)), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind) };
+  return { dx: round2(n(h.dx)), dy: round2(n(h.dy)), angle: normAngle(h.angle), flip: Boolean(h.flip), behind: Boolean(h.behind), ...scaleField(h.scale) };
 }
 
 /** Where the hand holds a weapon picture when nothing is set: a fifth from the left, middle height. */
@@ -147,9 +156,10 @@ export const weaponTurn = (hand, aim = 0) => normAngle((hand.angle || 0) - (hand
  * the hand and it points along hand.angle. x' = a·x + c·y + e, y' = b·x + d·y + f.
  */
 export function weaponMatrix(hand, grip, aim = 0) {
-  const r = weaponTurn(hand, aim) * Math.PI / 180, cos = Math.cos(r), sin = Math.sin(r), s = hand.flip ? -1 : 1;
-  // T(x,y) · R · S(s,1) · T(-gx,-gy)
-  const a = cos * s, b = sin * s, c = -sin, d = cos;
+  const r = weaponTurn(hand, aim) * Math.PI / 180, k = cleanScale(hand.scale ?? 1), cos = Math.cos(r), sin = Math.sin(r), s = hand.flip ? -1 : 1;
+  // T(x,y) · R · S(s·k, k) · T(-gx,-gy)
+  let a = cos * s, b = sin * s, c = -sin, d = cos;
+  if (k !== 1) { a *= k; b *= k; c *= k; d *= k; }
   const e = hand.x - (a * grip.x + c * grip.y), f = hand.y - (b * grip.x + d * grip.y);
   return [a, b, c, d, e, f];
 }

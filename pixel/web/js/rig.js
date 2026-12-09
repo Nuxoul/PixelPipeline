@@ -38,6 +38,7 @@ import { createSave } from "./rig-save.js";
 import { createOwn } from "./rig-own.js";
 import { createActs } from "./rig-acts.js";
 import { createFrames } from "./rig-frames.js";
+import { createWeapon } from "./rig-weapon.js";
 
 const VIEW_LS = "pp.rig.view", WEAPON_LS = "pp.character.weapon";
 /** below this a cut sheet doesn't look like the character any more (the server refuses such a sheet) */
@@ -537,7 +538,7 @@ async function loadDoc() {
       ? { slice: { joints: clone(s.data.slice.joints), labels: packLabels(labels), pics: s.data.slice.pics || 1 }, z: Object.fromEntries(rig.parts.map(p => [p.id, p.z])) }
       : { parts: rig.parts.map(p => ({ id: p.id, parent: p.parent || null, pivot: p.pivot, at: p.at || p.pivot, z: p.z })), grip: rig.grip || null }),
     weaponZ: rig.weaponZ ?? R.DEFAULT_WEAPON_Z,
-    weapon: s.data.weapons.some(w => w.id === rig.weapon) ? rig.weapon : null, anims: {}, ...(sides ? { sides } : {})
+    weapon: s.data.weapons.some(w => w.id === rig.weapon) ? rig.weapon : null, weaponScale: HD.cleanScale(rig.weaponScale ?? 1), anims: {}, ...(sides ? { sides } : {})
   };
   // a fresh skeleton starts with the weapon previewed on the character page
   const known = localStorage.getItem(WEAPON_LS);
@@ -619,7 +620,7 @@ function samePoses(a, b) {
   const map = (u = {}, v = {}, f) => [...new Set([...Object.keys(u), ...Object.keys(v)])].every(k => f(u[k], v[k]));
   return a.length === b.length && a.every((p, i) => {
     const q = b[i];
-    return near(p.x, q.x) && near(p.y, q.y) && Boolean(p.weaponBehind) === Boolean(q.weaponBehind) && Boolean(p.lookOwn) === Boolean(q.lookOwn) && map(p.look || {}, q.look || {}, (u, v) => (u || "") === (v || "")) &&
+    return near(p.x, q.x) && near(p.y, q.y) && Boolean(p.weaponBehind) === Boolean(q.weaponBehind) && Boolean(p.weaponFlip) === Boolean(q.weaponFlip) && near(p.weaponAt?.x, q.weaponAt?.x) && near(p.weaponAt?.y, q.weaponAt?.y) && Boolean(p.lookOwn) === Boolean(q.lookOwn) && map(p.look || {}, q.look || {}, (u, v) => (u || "") === (v || "")) &&
       map(p.rot, q.rot, near) && map(p.shift || {}, q.shift || {}, (u, v) => near(u?.x, v?.x) && near(u?.y, v?.y)) &&
       map(p.bend || {}, q.bend || {}, (u, v) => near(u?.x, v?.x) && near(u?.fold, v?.fold)) &&
       map(p.size || {}, q.size || {}, (u, v) => SIZE_KEYS.every(k => near(u?.[k], v?.[k])));
@@ -785,13 +786,20 @@ function rigNow() {
   return S.rig;
 }
 /** the figure as it is shown and baked: with a weapon of the library the one drawn in that hand is put away (shared/held.js). 调关节: all parts, as they were cut */
-function rigOut() {
+function bodyOut() {
   const all = rigNow(), w = S.mode === "joints" ? null : weaponNow();
   if (!w || !nearThing(all)) return all;
   if (S.out?.of !== all) { const rig = withWeapon(all, w); S.out = { of: all, rig, rest: R.restInfo(rig) }; }
   return S.out.rig;
 }
-const restNow = () => (rigOut() === S.rig ? S.rest : S.out.rest);
+/** … with the weapon's size (武器大小) when it isn't 1: shared/rig.js handOf puts it on every hand */
+function rigOut() {
+  const rig = bodyOut(), k = S.mode === "joints" ? 1 : HD.cleanScale(S.doc.weaponScale ?? 1);
+  if (k === 1) return rig;
+  if (S.sized?.of !== rig || S.sized.k !== k) S.sized = { of: rig, k, rig: { ...rig, weaponScale: k } };
+  return S.sized.rig;
+}
+const restNow = () => (bodyOut() === S.rig ? S.rest : S.out.rest);
 
 async function loadWeapon(id) {
   const s = S;
@@ -945,7 +953,7 @@ async function save({ quiet = false } = {}) {
       s.savedSlice = cutKey;
       s.rev = c.rev ?? s.rev;
     }
-    const r = await post(`/api/rig/${s.id}`, { rig, anims, weapon: d.weapon, base: s.rev }, "PUT");
+    const r = await post(`/api/rig/${s.id}`, { rig, anims, weapon: d.weapon, weaponScale: HD.cleanScale(d.weaponScale ?? 1), base: s.rev }, "PUT");
     if (r.changed) { refused = r; return false; }
     if (!r.ok) throw new Error(r.error);
     s.rev = r.rev;
@@ -989,12 +997,12 @@ async function takeDisk(data, { keep = [], onlyClean = false } = {}) {
     await show();
     return true;
   }
-  const weapon = s.data.weapons.some(w => w.id === data.rig.weapon) ? data.rig.weapon : null, was = JSON.parse(s.saved), mine = Object.fromEntries(keep.map(k => [k, s.doc.anims[k]]));
+  const weapon = s.data.weapons.some(w => w.id === data.rig.weapon) ? data.rig.weapon : null, size = HD.cleanScale(data.rig.weaponScale ?? 1), was = JSON.parse(s.saved), mine = Object.fromEntries(keep.map(k => [k, s.doc.anims[k]]));
   setPlaying(false);
   s.data = { ...s.data, rig: data.rig, slice: data.slice ?? s.data.slice, rev: data.rev };
   s.rev = data.rev;
-  edit(d => { d.anims = { ...theirs, ...mine }; if (d.weapon === was.weapon || !keep.length) d.weapon = weapon; if (!keep.length) for (const k of ["slice", "z", "parts", "grip", "weaponZ", "sides"]) if (k in was) d[k] = was[k]; else if (k === "sides") delete d.sides; });
-  s.saved = JSON.stringify({ ...s.doc, ...Object.fromEntries(["slice", "z", "parts", "grip", "weaponZ"].filter(k => k in was).map(k => [k, was[k]])), ...(was.sides ? { sides: was.sides } : { sides: undefined }), weapon, anims: theirs });
+  edit(d => { d.anims = { ...theirs, ...mine }; if (d.weapon === was.weapon || !keep.length) d.weapon = weapon; if ((d.weaponScale ?? 1) === (was.weaponScale ?? 1) || !keep.length) d.weaponScale = size; if (!keep.length) for (const k of ["slice", "z", "parts", "grip", "weaponZ", "sides"]) if (k in was) d[k] = was[k]; else if (k === "sides") delete d.sides; });
+  s.saved = JSON.stringify({ ...s.doc, ...Object.fromEntries(["slice", "z", "parts", "grip", "weaponZ"].filter(k => k in was).map(k => [k, was[k]])), ...(was.sides ? { sides: was.sides } : { sides: undefined }), weapon, weaponScale: size, anims: theirs });
   fitIfAuto();
   changed();
   return true;
@@ -1045,7 +1053,7 @@ function sameBaked(c, im, an, poses) {
 
 // ─── pictures of poses ─────────────────────────────────────────────────────────
 
-const handAt = (hand, rest) => ({ x: rest.ax + 0.5 + hand.dx, y: rest.by + 1 + hand.dy, angle: hand.angle, flip: false });
+const handAt = (hand, rest) => ({ x: rest.ax + 0.5 + hand.dx, y: rest.by + 1 + hand.dy, angle: hand.angle, flip: Boolean(hand.flip), ...HD.scaleField(hand.scale) });
 
 /** the world box of some poses, weapon included: { x0, y0, x1, y1 } */
 function boxOf(poses, weapon) {
@@ -1070,7 +1078,7 @@ function boxOf(poses, weapon) {
  */
 function picture(pose, { layer = "all", weapon = true, hidden = null } = {}) {
   const rig = rigOut(), rest = restNow(), w = weapon && layer === "all" ? weaponNow() : null;
-  const key = `${S.rigRev}|${rig === S.rig ? "" : "out"}|${w ? w.id : ""}|${S.doc.weapon}|${layer}|${hidden ? [...hidden].join() : ""}|${JSON.stringify(pose)}`;
+  const key = `${S.rigRev}|${rig === S.rig ? "" : "out"}|${w ? w.id : ""}|${S.doc.weapon}|${rig.weaponScale || 1}|${layer}|${hidden ? [...hidden].join() : ""}|${JSON.stringify(pose)}`;
   const have = S.pictures.get(key);
   if (have) return have;
   const b = boxOf([pose], Boolean(w)), W = b.x1 - b.x0, H = b.y1 - b.y0;
@@ -1538,8 +1546,8 @@ function moveZ(dir) {
 // ─── right panel ───────────────────────────────────────────────────────────────
 
 /** a number box with a label; get() → value, set(v) is one undo step */
-function numberRow(label, get, set, { min, max, range = false, title = "", field = "", unit = "" } = {}) {
-  const inp = h("input", { class: "inp", type: "number", step: 1, min: range ? null : min, max: range ? null : max, "data-field": field, onkeydown: enterBlurs, onchange: () => { const v = +inp.value; if (inp.value !== "" && Number.isFinite(v)) edit(() => set(range ? v : clamp(v, min, max))); sync(); } });
+function numberRow(label, get, set, { min, max, range = false, title = "", field = "", unit = "", step = 1 } = {}) {
+  const inp = h("input", { class: "inp", type: "number", step, min: range ? null : min, max: range ? null : max, "data-field": field, onkeydown: enterBlurs, onchange: () => { const v = +inp.value; if (inp.value !== "" && Number.isFinite(v)) edit(() => set(range ? v : clamp(v, min, max))); sync(); } });
   const bar = range ? h("input", { type: "range", min, max, step: 1, "data-range": field, oninput: () => liveEdit(() => set(+bar.value)), onchange: endLive }) : null;
   const sync = () => {
     const v = round(get(), 10);
@@ -1609,11 +1617,12 @@ function posePanel() {
   });
   const weapon = gripNow() ? group("武器",
     sel,
-    S.doc.weapon ? numberRow("手腕", () => getRot("weapon"), v => setRot("weapon", v), { min: -180, max: 180, range: true, field: "wrist", unit: "°", title: "0 = 剑顺着前臂" }) : null,
+    S.doc.weapon ? numberRow("手腕", () => getRot("weapon"), v => setRot("weapon", v), { min: -180, max: 180, range: true, field: "wrist", unit: "°", title: "0 = 剑顺着前臂（左右翻过来的帧往反方向转）" }) : null,
+    ...(S.doc.weapon ? WPN.panel() : []),
     h("div", { class: "row center nowrap rig-btns" },
       h("label", { class: "check small", title: "这一帧把剑画在整个身体后面（比如举到头后面蓄力）" }, behind, "剑在身后"), h("span", { class: "grow" }),
       S.doc.weapon ? actBtn("straighten", "摆正", "把剑转到最近的清楚角度", straighten, "ghost") : null,
-      isWeapon ? actBtn("reset-part", "归零", "手腕归零，剑顺着前臂", resetPart, "ghost") : null),
+      isWeapon ? actBtn("reset-part", "归零", "这一帧手腕归零、回到手上、不翻：剑顺着前臂", resetPart, "ghost") : null),
     turn) : null;
   return [isWeapon ? weapon : partBox, body, isWeapon ? null : weapon, FT.box(),
     h("div", { class: "rig-group" }, h("div", {}, actBtn("reset-frame", "整帧摆回站立的样子", "这一帧所有部件都回到站着的样子", resetFrame)))];
@@ -2083,7 +2092,8 @@ function setSize(id, k, v) {
 }
 const resetPart = () => edit(() => {
   setRot(S.sel, 0);
-  if (S.sel !== "weapon") { setShift(S.sel, "x", 0); setShift(S.sel, "y", 0); setBend(S.sel, "x", 0); setBend(S.sel, "fold", 0); if (poseNow().size?.[S.sel]) for (const k of SIZE_KEYS.slice().reverse()) setSize(S.sel, k, 0); }
+  if (S.sel === "weapon") { WPN.setAt(0, 0); WPN.setFlip(false); }
+  else { setShift(S.sel, "x", 0); setShift(S.sel, "y", 0); setBend(S.sel, "x", 0); setBend(S.sel, "fold", 0); if (poseNow().size?.[S.sel]) for (const k of SIZE_KEYS.slice().reverse()) setSize(S.sel, k, 0); }
 });
 const resetFrame = () => edit(() => { ownFrames()[S.frame] = standPose(); });
 const groundFrame = () => edit(() => { const f = ownFrames(); f[S.frame] = R.groundPose(rigOut(), f[S.frame]); });
@@ -2091,8 +2101,9 @@ const groundAll = () => edit(() => { const f = ownFrames(); f.forEach((p, i) => 
 function straighten() {
   const w = weaponNow(), hand = w && R.handFor(rigNow(), poseNow());
   if (!hand) return;
-  const t = wrap(hand.angle - w.aim), to = Math.round(t / 90) * 90;
-  edit(() => setRot("weapon", (poseNow().rot?.weapon || 0) + wrap(to - t)));
+  // (mirrored, the picture turns the other way when the wrist turns)
+  const t = HD.weaponTurn(hand, w.aim), to = Math.round(t / 90) * 90;
+  edit(() => setRot("weapon", (poseNow().rot?.weapon || 0) + wrap(to - t) * (hand.flip ? -1 : 1)));
 }
 
 /** move a joint (or the grip) by whole pixels; the part's picture stays where it stands */
@@ -2344,7 +2355,8 @@ function handles(pose) {
     const far = 14 * dpr() / S.view.z;   // the knob sits a little outside the part
     if (S.sel === "weapon") {
       const w = weaponNow();
-      if (w && out.grip && showWeapon()) out.knob = knobAt(out.grip, out.grip.angle, w.reach + far);
+      // (where it points: mirrored it points the other way; as far out as it is big, clear of the frame's corners)
+      if (w && out.grip && showWeapon()) out.knob = knobAt(out.grip, out.grip.flip ? 180 + out.grip.angle : out.grip.angle, w.reach * (out.grip.scale || 1) + far * 2);
     } else {
       const j = out.joints.find(k => k.id === S.sel), q = pl.map.get(S.sel);
       // a soft body has its knob over the middle of its top: up and down = higher and flatter, sideways = leaning
@@ -2420,18 +2432,20 @@ function draw() {
   groundLine(g, gy, k);   // over the character, so sunk feet show
 
   if (!S.playing) { if (joints || !S.fxSel) drawOverlay(g, hh, pic, k); else if (fx) FXT.drawOverlay(g, k); }
+  if (!joints) WPN.drawOverlay(g, k); else delete cv.dataset.weaponGrips;
   if (!joints) {
     U.ground.className = `rig-ground${low > 0 ? " bad" : low < 0 ? " air" : ""}`;
     U.ground.textContent = (low > 0 ? `陷进地里 ${low} 像素` : low < 0 ? `离地 ${-low} 像素` : "正好踩在地上") + (pic.bladeLow > 0 ? ` · 武器戳进地里 ${pic.bladeLow} 像素` : "");
   } else U.ground.textContent = "";
   const hv = S.hover;
   U.hint.textContent = S.playing ? "正在播放，点画面或按空格停下来"
+    : !joints && hv?.kind !== "fx" && WPN.hint(hv) ? WPN.hint(hv)
     : !joints && FXT.hint(hv) ? FXT.hint(hv)
     : hv?.kind === "root" ? "拖这个方块：挪整个身体"
     : hv && !joints && hv.kind !== "joint" && K().drag[hv.id] === "size" ? `拖${hv.kind === "knob" ? "这个圆圈" : partName(hv.id)}：往上拉高、往下压扁，往两边就歪过去`
     : hv?.kind === "knob" ? `拖这个圆圈：转${partName(S.sel)}`
     : hv?.kind === "joint" || hv?.kind === "grip" ? `${hv.kind === "grip" ? "握点" : `${partName(hv.id)} · ${jointName(hv.id)}`}：拖动改位置`
-    : hv?.kind === "part" ? (joints ? `${partName(hv.id)}：点一下选中` : `${partName(hv.id)}：拖动来转（按住 Shift 每次 15°）`)
+    : hv?.kind === "part" ? (joints ? `${partName(hv.id)}：点一下选中` : hv.id === "weapon" ? "武器：拖动挪开手的位置，选中后拖四个角放大缩小、拖圆圈转" : `${partName(hv.id)}：拖动来转（按住 Shift 每次 15°）`)
     : joints ? "拖圆点改关节 · 方向键挪 1 像素 · 拖空白处挪画面 · 滚轮缩放" : K().drag[K().root] === "size" ? "拖身体压扁、拉高 · 拖底下的方块挪整个身体 · 拖空白处挪画面 · 滚轮缩放 · ← → 换帧" : "拖部件转动 · 拖腰上的方块挪整个人 · 拖空白处挪画面 · 滚轮缩放 · ← → 换帧";
   // screen positions for the browser test (page coordinates are these + the canvas corner)
   const css = p => { const q = toScreen(p.x, p.y); return [round(q.x / k, 10), round(q.y / k, 10)]; };
@@ -2517,7 +2531,7 @@ function drawOverlay(g, hh, pic, k) {
       g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.strokeStyle = COLORS.sel; g.lineWidth = k; g.stroke();
       g.setLineDash([]);
       dot(hh.knob, 6.5, hv?.kind === "knob" || S.drag?.kind === "rotate" || S.drag?.kind === "size" ? COLORS.sel : "#1b202b", COLORS.sel, 2);
-      if (S.drag?.kind === "rotate" && dragging) label(hh.knob, `${round(getRot(sel))}°`);
+      if (S.drag?.kind === "rotate" && dragging) label(hh.knob, sel === "weapon" ? `手腕 ${round(getRot(sel))}°` : `${round(getRot(sel))}°`);
       if (S.drag?.kind === "size" && dragging) { const s = getSize(sel), n = v => (v > 0 ? `+${v}` : String(v)); label(hh.knob, `高 ${n(s.h)}　宽 ${n(s.w)}　歪 ${n(s.lean)}`); }
     }
     // the root: a square that moves the whole body
@@ -2548,6 +2562,8 @@ function hit(p) {
     const best = pts.find(q => q.id === S.sel) || pts.sort((a, b) => a.d - b.d)[0];
     if (best) return best;
   } else if (!S.fxSel) {
+    const corner = WPN.hit(p);
+    if (corner && !(hh.knob && dist(hh.knob) < corner.d)) return corner;
     if (hh.knob && dist(hh.knob) <= 10) return { kind: "knob", id: S.sel };
     const root = hh.joints.find(j => j.id === rootId());
     if (root && dist(root) <= 9) return { kind: "root", id: rootId() };
@@ -2566,6 +2582,7 @@ function hit(p) {
     }
     if (onBlade) return { kind: "part", id: "weapon" };
   }
+  if (S.mode === "pose" && WPN.inside(p)) return { kind: "part", id: "weapon" };
   return fx ? FXT.hit(p, true) : null;
 }
 
@@ -2586,6 +2603,8 @@ function onDown(e) {
   const t = hit(p), w = toWorld(p);
   if (!t) { pan(); return; }
   if (t.kind === "fx") FXT.down(t, w, p);
+  else if (t.kind === "wsize") WPN.down(t, w, p);
+  else if (t.kind === "part" && t.id === "weapon" && S.mode === "pose") { select("weapon"); WPN.down(t, w, p); }
   else if (t.kind === "root") S.drag = { kind: "root", w, x: poseNow().x || 0, y: poseNow().y || 0 };
   else if (t.kind === "joint" || t.kind === "grip") { select(t.id); S.drag = { kind: "point", id: t.id, w, dx: 0, dy: 0 }; }
   else {
@@ -2593,7 +2612,7 @@ function onDown(e) {
     if (S.mode !== "pose") { S.drag = { kind: "none" }; return; }
     if (K().drag[S.sel] === "size") { const s = getSize(S.sel); S.drag = { kind: "size", w, h: s.h, lean: s.lean, px: p }; requestDraw(); return; }
     const hh = handles(poseNow()), c = S.sel === "weapon" ? hh.grip : hh.joints.find(j => j.id === S.sel);
-    S.drag = { kind: "rotate", c: { x: c.x, y: c.y }, last: null, sum: 0, start: getRot(S.sel), px: p };
+    S.drag = { kind: "rotate", c: { x: c.x, y: c.y }, last: null, sum: 0, start: getRot(S.sel), px: p, sign: S.sel === "weapon" && poseNow().weaponFlip ? -1 : 1 };
     turnTo(w);
   }
   requestDraw();
@@ -2615,13 +2634,14 @@ function onMove(e) {
   if (!d) {
     const t = S.playing ? null : hit(p), same = t?.kind === S.hover?.kind && t?.id === S.hover?.id && t?.grip === S.hover?.grip;
     S.hover = t;
-    U.canvas.style.cursor = S.playing ? "pointer" : !t ? "grab" : t.cursor ? t.cursor : t.kind === "root" || t.kind === "joint" || t.kind === "grip" || t.kind === "fx" ? "move" : "pointer";
+    U.canvas.style.cursor = S.playing ? "pointer" : !t ? "grab" : t.cursor ? t.cursor : t.kind === "root" || t.kind === "joint" || t.kind === "grip" || t.kind === "fx" || (t.kind === "part" && t.id === "weapon" && S.mode === "pose") ? "move" : "pointer";
     if (!same) requestDraw();
     return;
   }
   if (d.kind === "pan") { S.view.ox = Math.round(d.ox + p.x - d.p.x); S.view.oy = Math.round(d.oy + p.y - d.p.y); S.view.auto = false; requestDraw(); return; }
   const w = toWorld(p);
   if (d.kind === "fx") FXT.drag(w, p, e.shiftKey);
+  else if (d.kind === "wmove" || d.kind === "wsize") WPN.drag(w, p, e.shiftKey);
   else if (d.kind === "root") {
     const x = d.x + Math.round(w.x - d.w.x), y = d.y + Math.round(w.y - d.w.y);
     if (x === (poseNow().x || 0) && y === (poseNow().y || 0)) return;
@@ -2643,7 +2663,7 @@ function onMove(e) {
     if (!d.moved && Math.hypot(p.x - d.px.x, p.y - d.px.y) < 3 * dpr()) return;   // a click is not a turn
     if (!turnTo(w)) return;
     d.moved = true;
-    let v = d.start + d.sum;
+    let v = d.start + d.sum * d.sign;
     v = wrap(e.shiftKey ? Math.round(v / 15) * 15 : Math.round(v));
     if (v !== getRot(S.sel)) liveEdit(() => setRot(S.sel, v)); else requestDraw();
   }
@@ -2690,7 +2710,7 @@ function onKey(e) {
   }
   const mv = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
   if (S.mode === "slice" && sliceKeyDown(e, k, mv)) return;
-  if (FXT.key(e, k, mv) || FR.key(e, k)) return;
+  if (FXT.key(e, k, mv) || WPN.key(e, k, mv) || FR.key(e, k)) return;
   if (mv && e.target.type !== "range") {
     if (S.mode === "joints") { e.preventDefault(); edit(() => setPoint(S.sel, mirrored() ? -mv[0] : mv[0], mv[1])); }
     else if (mv[0]) { e.preventDefault(); selectFrame((S.frame + mv[0] + frameCount()) % frameCount()); }
@@ -2706,6 +2726,12 @@ const FXT = createFx({
   edit, liveEdit, endLive, cancelLive, changed, syncPanel, requestDraw, fitIfAuto, dirty, save: () => SAVE.flush(), saveOpts,
   setMode, setPlaying, selectFrame, markFrame, copied: w => { newest = w; }, copiedLast: () => newest,
   dpr, toScreen, toWorld, mirrored, tag, numberRow, segmented, group, fold
+});
+
+/** the weapon's frame on the canvas (rig-weapon.js) */
+const WPN = createWeapon({
+  state: () => S, showWeapon, poseNow, ownPose, weaponNow, handFor: R.handFor, rigOut, snapOpts, handAt, restNow, toScreen, toWorld, dpr, mirrored,
+  canvas: () => U.canvas, edit, liveEdit, requestDraw, tag, color: COLORS.sel, actBtn, numberRow, syncs: () => U.syncs
 });
 
 /** the window 换一个动作… and the scripts behind it (rig-motions.js) */
