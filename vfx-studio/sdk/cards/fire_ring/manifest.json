@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "fire_ring",
+  "name": "烈焰扩散地环",
+  "triggers": [
+    "火环",
+    "炎环",
+    "火焰冲击波",
+    "fire_ring"
+  ],
+  "tags": [
+    "消散",
+    "火焰",
+    "环形",
+    "地面",
+    "AOE",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "fire",
+  "subCategory": "地面火环",
+  "paletteId": "elem_fire",
+  "summary": "脚下爆出炽白起闪，随即沿地面透视椭圆急速外扩烈焰火环，前锋腾跃舔舐火舌、后方留存焦灼暗痕与升腾浓烟。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "scorch_ring",
+      "name": "地面焦灼火环波前",
+      "material": "fire",
+      "timing": "0-22"
+    },
+    {
+      "role": "ring_flames",
+      "name": "波前跃动火舌与残烟",
+      "material": "fire",
+      "timing": "2-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

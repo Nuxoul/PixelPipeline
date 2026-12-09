@@ -1,0 +1,58 @@
+{
+  "format": "vfx-card/1",
+  "id": "piercing_beam",
+  "name": "贯星聚能冲击光束",
+  "triggers": [
+    "光束",
+    "射线",
+    "激光",
+    "贯星",
+    "piercing_beam",
+    "laser"
+  ],
+  "tags": [
+    "过程",
+    "科幻",
+    "光束",
+    "激光",
+    "能量炮",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "water_nature_scifi",
+  "subCategory": "聚能激光",
+  "paletteId": "elem_ice",
+  "summary": "左侧炮口极速凝缩爆闪，向右贯射含马赫激波菱结与高速推进光环的炽白激光炮，末端炸溅密集电光粒子并细丝收束。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "muzzle_charge",
+      "name": "炮口聚能竖环与反冲闪光",
+      "material": "arcane",
+      "timing": "0-18"
+    },
+    {
+      "role": "laser_shaft",
+      "name": "炽白激波菱结贯星主光束",
+      "material": "lightning",
+      "timing": "2-21"
+    },
+    {
+      "role": "beam_splash",
+      "name": "末端过载星爆与反溅粒子",
+      "material": "lightning",
+      "timing": "3-22"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

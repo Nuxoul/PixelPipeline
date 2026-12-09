@@ -15,6 +15,8 @@ import {
 import { addElementImpactHits, addEnvelopeFollowedBed, getElementKit } from "./element_kits.js";
 import { TRAIT_AUDIO_FX } from "./trait_fx.js";
 import { traitParams } from "../core/pipeline.js";
+import { applyFdnReverb4x4, applyTapeSaturation, renderPhysicalRecipe, resolvePhysicalRecipe } from "./recipe-forge.js";
+import { auditRenderedAudio } from "./sfx-critic.js";
 
 const TWO_PI = Math.PI * 2;
 
@@ -209,7 +211,9 @@ export function buildDryStem(render, project, registry) {
     const srcAsset = isBody
       ? registry.get("body", layer.bodyId)
       : registry.get("texture", layer.textureId);
-    const mat = MATERIALS[srcAsset?.audio?.material] || MATERIALS.steel;
+    const effectiveMatKey = layer.audioRecipe?.material || srcAsset?.audio?.material || "steel";
+    const mat = MATERIALS[effectiveMatKey] || MATERIALS.steel;
+    const physRecipe = resolvePhysicalRecipe(layer.audioRecipe, effectiveMatKey, layer.elementId, layer.role);
     list.sort((a, c) => a.frame - c.frame);
 
     // Unified telemetry energy curve for BOTH curve & body layers!
@@ -288,27 +292,55 @@ export function buildDryStem(render, project, registry) {
       }
 
       const pan = lerp(a.pan, c.pan, fr);
-      const v = sig * env * mat.gain;
+      // Keep continuous air bed silky & clean (0.36x) so layered physical transients stay punchy & unmuddied
+      const v = sig * env * mat.gain * 0.36;
       b.L[i] += v * Math.cos(((pan + 1) * Math.PI) / 4) * 1.41;
       b.R[i] += v * Math.sin(((pan + 1) * Math.PI) / 4) * 1.41;
     }
 
-    // Fire ALL distinct impact peaks (debounced 110ms) with material-authentic synthesis!
+    // Collect distinct visual impact peaks; if a layer stays below 0.65, fall back to its strongest frame
+    const peaks = [];
     let lastImpactT = -1;
     for (const pt of list) {
-      if ((pt.impact || 0) < 0.72) continue;
+      if ((pt.impact || 0) < 0.65) continue;
       const tp = (pt.frame + 0.12) / fps;
       if (tp - lastImpactT < 0.11) continue;
       lastImpactT = tp;
+      peaks.push({ pt, tp });
+    }
+    if (!peaks.length && list.length) {
+      let bestPt = list[0];
+      let bestScore = -1;
+      for (const pt of list) {
+        const sc = (pt.impact || 0) * 1.5 + (pt.energy || 0) + (pt.length || 0) * 0.01;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestPt = pt;
+        }
+      }
+      peaks.push({ pt: bestPt, tp: (bestPt.frame + 0.12) / fps });
+    }
+
+    for (const { pt, tp } of peaks) {
       const peakW = layer.geometry?.width?.peak || pt.maxWidth || 16;
-      const strength = clamp((0.52 + peakW / 42) * clamp(pt.impact, 0.7, 1.0), 0.45, 1.0);
+      const strength = clamp((0.68 + peakW / 48) * clamp(pt.impact || 0.85, 0.72, 1.0), 0.62, 1.08);
       const pan = clamp(((pt.headX ?? render.width * 0.5) / render.width) * 2 - 1, -0.82, 0.82);
-      fireMaterialImpact(b.L, b.R, mat, tp, strength, (layer.seed || 7) + pt.frame * 29, pan, durationSec);
+      renderPhysicalRecipe(b.L, b.R, physRecipe, {
+        tPeak: tp,
+        pan,
+        energyGain: strength,
+        seed: (layer.seed || 7) + pt.frame * 29,
+        sr: SR,
+        applyReverb: false
+      });
       impacts.push({ t: tp, strength });
     }
   }
 
-  addEarlySpace(b.L, b.R, 0.11);
+  // Clean DC highpass + 4x4 Hadamard spatial reverb + warm analog tape glue
+  biquadStereo(b.L, b.R, "highpass", 34, 0.707, 0, SR);
+  applyFdnReverb4x4(b.L, b.R, 0.24, 0.44, 5200, SR);
+  applyTapeSaturation(b.L, b.R, 1.28);
   masterLimit(b.L, b.R, 0.92);
   const peakSec = impacts.length ? impacts.reduce((m, x) => (x.strength > m.strength ? x : m)).t : clipDur * 0.5;
   return { ...b, impacts, peakSec, env: extractEnvelope(b.L, b.R, SR, 441) };
@@ -322,7 +354,7 @@ export function composeAudio(dry, wired, elementIds) {
   const coreL = new Float32Array(midL), coreR = new Float32Array(midR);
 
   if (elementIds.length) {
-    const blend = clamp(0.42 / Math.sqrt(elementIds.length), 0.20, 0.44);
+    const blend = clamp(0.22 / Math.sqrt(elementIds.length), 0.12, 0.24);
     const tL = new Float32Array(n), tR = new Float32Array(n);
     for (const id of elementIds) {
       const kit = getElementKit(id);
@@ -459,6 +491,12 @@ export function bakeClipAudio(render, project, registry) {
     }
   }
 
+  const sfxCheck = auditRenderedAudio(wet.L, wet.R, {
+    sr: SR,
+    telemetry: render.telemetry || [],
+    fps: project.fps || 24
+  });
+
   return {
     durationSec: dry.durationSec,
     impacts: dry.impacts,
@@ -466,6 +504,7 @@ export function bakeClipAudio(render, project, registry) {
     wetL: wet.L, wetR: wet.R,
     dryPeaks: buildWavePeaks(dry.L, dry.R, 160),
     wetPeaks: buildWavePeaks(wet.L, wet.R, 160),
+    sfxCheck,
     bakeMs: performance.now() - t0
   };
 }

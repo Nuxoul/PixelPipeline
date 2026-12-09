@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "healing_ring",
+  "name": "翡翠治愈波纹",
+  "triggers": [
+    "治愈波纹",
+    "治愈",
+    "回血",
+    "治疗光环",
+    "healing_ring",
+    "heal"
+  ],
+  "tags": [
+    "消散",
+    "圣光",
+    "治愈",
+    "波纹",
+    "增益",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "holy",
+  "subCategory": "范围治愈",
+  "paletteId": "jade",
+  "summary": "复刻 patch-gg/pixelfx 范围治疗波：翡翠光种落入地面荡开柔和治愈光环，所过之处冒出清脆像素十字 `+` 与闪烁光粒缓缓升腾。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "heal_wave",
+      "name": "落种与翡翠透视治愈波",
+      "material": "wind",
+      "timing": "0-24"
+    },
+    {
+      "role": "plus_motes",
+      "name": "萌生升腾像素十字与光粒",
+      "material": "arcane",
+      "timing": "5-26"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

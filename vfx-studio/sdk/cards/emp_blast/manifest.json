@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "emp_blast",
+  "name": "电磁脉冲扫描穹爆",
+  "triggers": [
+    "电磁脉冲",
+    "EMP",
+    "故障爆",
+    "emp_blast",
+    "emp"
+  ],
+  "tags": [
+    "消散",
+    "科幻",
+    "电弧",
+    "扫描线",
+    "故障",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "water_nature_scifi",
+  "subCategory": "科幻脉冲",
+  "paletteId": "azure",
+  "summary": "复刻 patch-gg/pixelfx 科幻 EMP 爆裂：微型核心闪烁蓄电后白闪膨胀出滚动扫描线穹顶，带横向故障撕裂、表层爬行电弧与短路掉落死像素。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "emp_dome",
+      "name": "滚动扫描线故障撕裂穹顶",
+      "material": "arcane",
+      "timing": "5-24"
+    },
+    {
+      "role": "emp_arcs",
+      "name": "引爆辐射电弧与死像素崩落",
+      "material": "lightning",
+      "timing": "0-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

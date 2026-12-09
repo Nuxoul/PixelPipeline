@@ -17,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRegistry } from "../assets/registry.js";
 import { PIXEL_NODE_TYPES } from "../core/categories.js";
-import { validateVfxFile, VFX_FILE_FORMAT } from "../core/vfx-file.js";
+import { validateVfxFile, compileVfxFile, VFX_FILE_FORMAT } from "../core/vfx-file.js";
 import { renderClip } from "../core/pipeline.js";
 import { bakeClipAudio, MATERIALS } from "../audio/clip-audio.js";
 import { TRAIT_AUDIO_FX } from "../audio/trait_fx.js";
@@ -233,7 +233,7 @@ function mergeSoundDefinition(root, ns, name, durationSec) {
 // @section mc:convert-one | 单个 .vfx.json → 贴图 + 粒子 + 音效 + 清单
 function convertVfxToMc({ srcFile, root, opts, reg }) {
   const raw = JSON.parse(fs.readFileSync(srcFile, "utf8"));
-  const proj = raw.format === VFX_FILE_FORMAT ? compileVfxFileForCli(raw, reg) : raw;
+  const proj = raw.format === VFX_FILE_FORMAT ? compileVfxFile(raw, reg) : raw;
   const r2 = createRegistry(proj.customPalettes || []);
   const res = renderClip(proj, r2);
 
@@ -313,107 +313,7 @@ function convertVfxToMc({ srcFile, root, opts, reg }) {
   };
 }
 
-function compileVfxFileForCli(fileObj, registry) {
-  const graph = fileObj.graph || { nodes: [], wires: [] };
-  const byId = new Map(graph.nodes.map(n => [n.id, n]));
-  const layers = [];
-  const fps = fileObj.playback?.fps || 24;
-  let frameCount = fileObj.playback?.frames || 20;
-
-  const LAYER_TYPES = new Set(["custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter"]);
-  for (const n of graph.nodes) {
-    if (n.bypass) continue;
-    if (!LAYER_TYPES.has(n.type)) continue;
-    const incoming = graph.wires.filter(w => w.to === n.id);
-    let textureId = (n.type === "ribbon" || n.type === "curve") ? "crescent_blade" : null;
-    let paletteId = null, elementId = null, elementPaletteId = null;
-    const resolveElPal = eid => {
-      const pw = graph.wires.find(x => x.to === eid && x.port === "palette");
-      const pn = pw ? byId.get(pw.from) : null;
-      return (pn && !pn.bypass && pn.type === "palette") ? (pn.data?.assetId || null) : null;
-    };
-    const traits = [];
-    for (const w of incoming) {
-      const src = byId.get(w.from);
-      if (!src || src.bypass) continue;
-      if (w.port === "texture" && src.type === "texture") textureId = src.data?.assetId || textureId;
-      else if (w.port === "palette" && src.type === "palette") paletteId = src.data?.assetId || null;
-      else if (w.port === "element" && src.type === "element") {
-        elementId = src.data?.assetId || null;
-        elementPaletteId = resolveElPal(src.id);
-      } else if (w.port === "trait" && src.type === "trait") {
-        const ew = graph.wires.find(x => x.to === src.id && x.port === "element");
-        const en = ew ? byId.get(ew.from) : null;
-        const validEl = en && !en.bypass && en.type === "element";
-        traits.push({
-          instanceId: src.id,
-          traitId: src.data?.assetId,
-          elementId: validEl ? en.data?.assetId : null,
-          paletteId: validEl ? resolveElPal(en.id) : null,
-          params: { ...(src.data?.params || {}) }
-        });
-      }
-    }
-    if (n.type === "custom_shape") {
-      const d = n.data || {};
-      const curves = d.curves || [];
-      for (const c of curves) frameCount = Math.max(frameCount, (c.frameEnd ?? 12) + 3);
-      layers.push({
-        id: n.id, kind: "custom_shape", name: d.name || "自定义形态", hidden: false,
-        seed: d.seed || 501, paletteId, elementId, elementPaletteId,
-        curves, traits
-      });
-    } else if (n.type === "ribbon" || n.type === "curve") {
-      const d = n.data || {};
-      frameCount = Math.max(frameCount, (d.frameEnd ?? 15) + 3);
-      layers.push({
-        id: n.id, kind: "ribbon", name: d.name || "条带容器", hidden: false,
-        seed: d.seed || 101, textureId, paletteId, elementId, elementPaletteId,
-        frameStart: d.frameStart ?? 5, frameEnd: d.frameEnd ?? 15, peakFrame: d.peakFrame ?? 10,
-        zSplit: d.zSplit || { enabled: false, at: 0.42, backFirst: true },
-        geometry: d.geometry, traits
-      });
-    } else if (n.type === "projectile") {
-      const d = n.data || {};
-      frameCount = Math.max(frameCount, (d.frameEnd ?? 15) + 4);
-      layers.push({
-        id: n.id, kind: "projectile", name: d.name || "弹道飞行", hidden: false,
-        seed: d.seed || 203, textureId, paletteId, elementId, elementPaletteId,
-        projectile: d, motion: d.motion || null, frameStart: d.frameStart ?? 1, frameEnd: d.frameEnd ?? 15, traits
-      });
-    } else if (n.type === "beam") {
-      const d = n.data || {};
-      const tot = (d.chargeFrames ?? 4) + (d.holdFrames ?? 8) + (d.fadeFrames ?? 5);
-      frameCount = Math.max(frameCount, (d.frameStart ?? 1) + tot + 2);
-      layers.push({
-        id: n.id, kind: "beam", name: d.name || "激光射线", hidden: false,
-        seed: d.seed || 307, textureId, paletteId, elementId, elementPaletteId,
-        beam: d, frameStart: d.frameStart ?? 1,
-        chargeFrames: d.chargeFrames ?? 4, holdFrames: d.holdFrames ?? 8, fadeFrames: d.fadeFrames ?? 5,
-        traits
-      });
-    } else if (n.type === "emitter") {
-      const d = n.data || {};
-      layers.push({
-        id: n.id, kind: "emitter", name: d.name || "循环状态", hidden: false,
-        seed: d.seed || 409, paletteId, elementId, elementPaletteId,
-        emitter: d, motion: d.motion || null, traits
-      });
-    } else {
-      const bodyId = n.data?.assetId || "hit_burst";
-      const def = registry.get("body", bodyId);
-      const fStart = n.data?.frameStart ?? 0;
-      frameCount = Math.max(frameCount, fStart + Math.max(12, Math.round((def?.durationSec || 0.8) * fps)));
-      layers.push({
-        id: n.id, kind: "body", name: def?.name || bodyId, hidden: false,
-        seed: n.data?.seed || 109, bodyId, paletteId, elementId, elementPaletteId,
-        frameStart: fStart, offsetX: n.data?.offsetX ?? 0, offsetY: n.data?.offsetY ?? 0,
-        scale: n.data?.scale ?? 1, motion: n.data?.motion || null, traits
-      });
-    }
-  }
-  return { id: fileObj.id, name: fileObj.name, stage: { width: 128, height: 128 }, clip: { frameCount: Math.min(96, frameCount), fps }, layers };
-}
+const compileVfxFileForCli = compileVfxFile;
 
 function collectVfxFiles(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -460,9 +360,18 @@ if (cmd === "doctor" || cmd === "setup") {
     const h = hex.replace("#", "");
     return 0.2126 * parseInt(h.slice(0, 2), 16) + 0.7152 * parseInt(h.slice(2, 4), 16) + 0.0722 * parseInt(h.slice(4, 6), 16);
   };
+  for (const pal of reg.list("palette")) {
+    const colors = pal.colors || pal.palette;
+    if (Array.isArray(colors) && colors.length) {
+      const ls = colors.map(lum);
+      for (let i = 1; i < ls.length; i++) if (ls[i] < ls[i - 1] - 2) issues.push(`Palette ${pal.id} ramp not monotonic at index ${i}`);
+    }
+  }
   for (const el of reg.list("element")) {
-    const ls = el.palette.map(lum);
-    for (let i = 1; i < ls.length; i++) if (ls[i] < ls[i - 1] - 2) issues.push(`Element ${el.id} ramp not monotonic at index ${i}`);
+    if (Array.isArray(el.palette) && el.palette.length) {
+      const ls = el.palette.map(lum);
+      for (let i = 1; i < ls.length; i++) if (ls[i] < ls[i - 1] - 2) issues.push(`Element ${el.id} ramp not monotonic at index ${i}`);
+    }
     const kit = getElementKit(el.audioKit || el.id);
     if (!kit || typeof kit.colorAudio !== "function" || !kit.loopL?.length || !kit.hits?.length) {
       issues.push(`Element ${el.id} missing complete acoustic kit in sdk/audio/element_kits.js`);
@@ -520,7 +429,7 @@ if (cmd === "doctor" || cmd === "setup") {
   const raw = JSON.parse(fs.readFileSync(arg1, "utf8"));
   fs.mkdirSync(arg2, { recursive: true });
 
-  const proj = raw.format === VFX_FILE_FORMAT ? compileVfxFileForCli(raw, reg) : raw;
+  const proj = raw.format === VFX_FILE_FORMAT ? compileVfxFile(raw, reg) : raw;
   const r = createRegistry(proj.customPalettes || []);
   const res = renderClip(proj, r);
   const audio = bakeClipAudio(res, proj, r);

@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "shockwave",
+  "name": "震地双浪冲击波",
+  "triggers": [
+    "气浪",
+    "冲击波",
+    "震波",
+    "shockwave",
+    "地波",
+    "ground_slam"
+  ],
+  "tags": [
+    "消散",
+    "冲击波",
+    "气浪",
+    "地面",
+    "震地",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "地面冲击波",
+  "paletteId": "jade",
+  "summary": "复刻 patch-gg/pixelfx 震地冲击：地面闪裂、前后双层透视压扁气浪波纹外扩断裂，掀飞贴地尘波与弹跳碎石。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "ground_waves",
+      "name": "双层透视气浪波纹",
+      "material": "impact",
+      "timing": "0-20"
+    },
+    {
+      "role": "dust_rubble",
+      "name": "贴地滚尘浪与弹跳岩屑",
+      "material": "wind",
+      "timing": "1-22"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

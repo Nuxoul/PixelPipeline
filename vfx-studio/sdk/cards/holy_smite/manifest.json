@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "holy_smite",
+  "name": "圣裁天锤光罚",
+  "triggers": [
+    "圣裁天罚",
+    "圣裁",
+    "天罚光柱",
+    "holy_smite",
+    "smite"
+  ],
+  "tags": [
+    "过程",
+    "圣光",
+    "天降",
+    "重击",
+    "惩罚",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "holy",
+  "subCategory": "圣光天罚",
+  "paletteId": "elem_holy",
+  "summary": "地面先闪出锁定星芒印记，随即重锤般凝实炽白的圣光柱轰然砸落：白闪震波、飞溅碎石与滚烫发光地裂。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "smite_mark",
+      "name": "地面圣印锁定与发光地裂",
+      "material": "arcane",
+      "timing": "0-24"
+    },
+    {
+      "role": "smite_hammer",
+      "name": "圣裁炽白光柱与十字圣徽",
+      "material": "impact",
+      "timing": "5-21"
+    },
+    {
+      "role": "smite_debris",
+      "name": "震地气浪与飞溅石屑金芒",
+      "material": "impact",
+      "timing": "6-25"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

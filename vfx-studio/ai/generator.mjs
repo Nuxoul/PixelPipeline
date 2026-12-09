@@ -12,6 +12,14 @@ import { spawn, execFileSync } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { indexModuleSections, formatOutline, extractFocusedContext, parseAndApplyPatches } from "./code-indexer.mjs";
+import { defaultCardStore } from "./card-store.mjs";
+import { buildContractPlannerSystemPrefix, compileGenerationContext, resolveFidelityProfile } from "./context-engine.mjs";
+import {
+  buildCompositeContractPromptSchema,
+  buildSinglePartContract,
+  parseOrBuildBlueprint,
+  splitBodySourceIntoParts
+} from "./part-splitter.mjs";
 
 const IS_WIN = process.platform === "win32";
 const AI_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +32,7 @@ const CONFIG_PATH = path.join(PROJECTS_DIR, ".ai-config.json");
 const SDK_CORE_DIR = path.join(STUDIO_DIR, "sdk", "core");
 const SUBSKILLS_DIR = path.resolve(STUDIO_DIR, "../.agents/skills/craft-pixel-vfx-composable/subskills");
 
-const ALLOWED_IMPORTS = new Set(["math.js", "bezier.js", "timeline.js", "ribbon.js", "index-surface.js"]);
+const ALLOWED_IMPORTS = new Set(["math.js", "bezier.js", "timeline.js", "ribbon.js", "index-surface.js", "pixelfx-kit.js"]);
 
 const FORBIDDEN_PATTERNS = [
   [/\beval\s*\(/, "eval() is forbidden"],
@@ -258,6 +266,22 @@ export function staticSafetyCheck(code) {
   return { ok: issues.length === 0, issues };
 }
 
+/**
+ * Classify whether a Stage 1 error is a fatal channel/auth/offline error that MUST fail fast
+ * instead of silently falling through to Stage 2 where all concurrent part calls will stall again.
+ */
+export function isFatalChannelError(err) {
+  if (!err) return false;
+  if (err.nonRetryable) return true;
+  if (err.code === "STREAM_IDLE_TIMEOUT") return false;
+  const msg = String(err.message || err || "");
+  if (/响应超时|空闲超时|调用超时/.test(msg)) return false;
+  return (
+    /鉴权失败|余额不足|不存在|参数被拒绝|未配置.*API Key|HTTP\s*(?:401|402|403|404)/i.test(msg) ||
+    /ENOTFOUND|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|fetch failed|网络\/流式连接中断|启动\s+\w+\s+失败|退出码\s+\d+|确认服务具备网络权限/i.test(msg)
+  );
+}
+
 function makeCancelledError() {
   const err = new Error("已取消生成");
   err.code = "CANCELLED";
@@ -301,11 +325,11 @@ function linkAbortController(parentSignal, timeoutMs) {
   };
 }
 
-export function runSandboxTest(code, kind, timeoutMs = 2500, customAudio = false, signal = null) {
+export function runSandboxTest(code, kind, timeoutMs = 2500, customAudio = false, signal = null, contractCheck = null) {
   if (signal?.aborted) return Promise.resolve({ ok: false, cancelled: true, error: "已取消生成" });
   return new Promise(resolve => {
     const worker = new Worker(path.join(AI_DIR, "sandbox-worker.mjs"), {
-      workerData: { code, kind, sdkCoreDir: SDK_CORE_DIR, customAudio }
+      workerData: { code, kind, sdkCoreDir: SDK_CORE_DIR, customAudio, contractCheck }
     });
     let settled = false;
     const finish = result => {
@@ -392,7 +416,15 @@ function formatSketchBlueprint(sketchContext) {
   return lines.join("\n");
 }
 
-function buildPromptForTarget(targetKind, userPrompt, uniqueId, { mode = "fast", existingCode = "", customAudio = false, sketchContext = null } = {}) {
+function buildPromptForTarget(
+  targetKind,
+  userPrompt,
+  uniqueId,
+  { mode = "fast", existingCode = "", customAudio = false, sketchContext = null, suppressGenericRef = false, stageSize = null } = {}
+) {
+  const stageW = Math.max(32, Math.min(512, Math.round(Number(stageSize?.width) || 128)));
+  const stageH = Math.max(32, Math.min(512, Math.round(Number(stageSize?.height) || 128)));
+  const isCustomStage = stageW !== 128 || stageH !== 128;
   if (targetKind === "palette") {
     return {
       isJson: true,
@@ -448,8 +480,8 @@ Rules:
     };
   }
 
-  const INDEX_SURFACE_API = `IndexSurface API (128x128 white-box grid, lv 0=empty, 1=dark rim/core, 2..4=body volume, 5=bright, 6=hot white core):
-- surf.w, surf.h (both 128)
+  const INDEX_SURFACE_API = `IndexSurface API (${stageW}x${stageH} white-box grid, lv 0=empty, 1=dark rim/core, 2..4=body volume, 5=bright, 6=hot white core):
+- surf.w (${stageW}), surf.h (${stageH})${isCustomStage ? ` — CUSTOM NON-128 CANVAS! Use full 0..${stageW} x 0..${stageH} coordinates and export \`stageWidth: ${stageW}, stageHeight: ${stageH}\` on default object!` : ""}
 - surf.put(x, y, lv, fx=0, fy=0): max-blend pixel write (only overwrites if lv is higher)
 - surf.putBehind(x, y, lv): write only into empty pixels (behind existing foreground)
 - surf.disk(cx, cy, r, lv, fx=0, fy=0): filled pixel disk
@@ -545,11 +577,10 @@ export default {
   }
 };`;
 
-  const GOLDEN_ELEMENT_REF = `// GOLDEN REFERENCE (cohesive distance-field advected FBM flowing pixel mantle using surf.edgeDist + putBehind so blade core stays crisp):
+  const GOLDEN_ELEMENT_REF = `// GOLDEN REFERENCE (colorless white-box level 1..6 distance-field advected FBM flowing pixel mantle using surf.edgeDist + putBehind — NO palette array):
 import { fbm2 } from "/sdk/core/math.js";
 export default {
   id: "ref_fire", type: "element", name: "流火", audioKit: "fire",
-  palette: ["#1e0502", "#5c1104", "#a82406", "#e8500a", "#ff9214", "#ffd94a", "#fffce0"],
   motion: { rise: -1.1, jitter: 1.2, breakup: 0.38, hollowCore: false },
   decorate(surf, pts, ctx) {
     const W = surf.w, H = surf.h, t = ctx.frame * 0.24, seed = (ctx.seed || 101) * 0.17;
@@ -646,12 +677,11 @@ export default {
   type: "element",
   name: "中文名(1-3字)",
   audioKit: "fire", // fire | ice | thunder | venom | void | holy
-  description: "一句话物理微粒描述",
-  palette: ["#100818", "#2a1640", "#4f2c78", "#834db8", "#b980e8", "#e3c4ff", "#ffffff"],
+  description: "一句话无色物理微粒描述",
   motion: { rise: -0.8, jitter: 1.4, breakup: 0.4, hollowCore: false },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
-    // Use surf.edgeDist, surf.flowX/Y, surf.putBehind / surf.put, ctx.rng (never Math.random)
+    // Colorless white-box levels 1..6 ONLY (no palette/RGB): use surf.edgeDist, surf.flowX/Y, surf.putBehind / surf.put, ctx.rng (never Math.random)
   }
 };`
     }
@@ -669,7 +699,7 @@ export default {
 - Maximize dark-vs-bright contrast: pair lv=1..2 dark cavities/cores against lv=5..6 blazing leading edges, and ALWAYS finish with surf.addDarkRim(2).`
     : `\nHIGH-CRAFT VISUAL DIRECTIVE:
 - Sculpt unmistakable, recognizable hero anatomy whenever the prompt names a concrete subject (e.g., for a sword/greatsword: tapered double-edged blade + central lv=6 fuller ridge + lv=2 bevel shadow + winged crossguard + hilt + pommel gem + sweeping motion trail + ground impact burst; for a dragon/claw/meteor/array: full sculpted silhouette, NEVER reduce concrete objects to generic circles or thin arcs).
-- Write straightforward, bug-free shading callbacks (NEVER write tricky eroder wrappers that return 0 during active strike phases). Ensure peak frames fill a bold 40-70% of the 128x128 stage with strong lv=1..2 vs lv=5..6 contrast.`;
+- Write straightforward, bug-free shading callbacks (NEVER write tricky eroder wrappers that return 0 during active strike phases). Ensure peak frames fill a bold 40-70% of the ${stageW}x${stageH} stage with strong lv=1..2 vs lv=5..6 contrast.`;
 
   const sketchBlueprint = formatSketchBlueprint(sketchContext);
   const sketchAudioHint = (customAudio && sketchContext?.curves?.length)
@@ -695,6 +725,7 @@ CUSTOM DSP CONTRACT — You MUST add an \`audioFx(L, R, ctx)\` method to the exp
       ? `请严格按照以下多曲线分镜蓝图与每条曲线的意图备注，设计并实现高质感像素特效主体（id="${uniqueId}"）：\n\n${sketchBlueprint}\n\n补充说明：${userPrompt}`
       : `请设计并实现以下高质感像素特效资产：${userPrompt}`;
 
+  const refBlock = !suppressGenericRef && spec.reference ? `\n---\n${spec.reference}\n---` : "";
   return {
     isJson: false,
     system: `You are an elite pixel-art game VFX engineer (Dead Cells / Hyper Light Drifter / Blasphemous caliber) writing a single zero-dependency ES Module plugin for VFX Studio.
@@ -702,11 +733,10 @@ Follow the Sub-Skill specification below strictly:
 ---
 ${subskillDoc}
 ---
-${INDEX_SURFACE_API}
-${spec.reference ? `\n---\n${spec.reference}\n---` : ""}${deepAddon}${audioAddon}
+${INDEX_SURFACE_API}${refBlock}${deepAddon}${audioAddon}
 STRICT RULES:
 1. Output ONLY raw JavaScript code inside a single \`\`\`js ... \`\`\` block. No explanation text.
-2. Only import from "/sdk/core/math.js", "/sdk/core/bezier.js", or "/sdk/core/timeline.js".
+2. Only import from "/sdk/core/math.js", "/sdk/core/bezier.js", "/sdk/core/timeline.js", or "/sdk/core/pixelfx-kit.js".
 3. NEVER use Math.random(), eval(), Function(), fetch(), window, document, or process. Use ctx.rng or mulberry32().
 4. Write ONLY white-box semantic levels 1..6 (never hardcode RGB colors).
 5. VISUAL QUALITY BAR: NEVER draw flat 1px stick lines or crude ovals! Use surf.poly(), surf.quadRibbon(), surf.ring(), and surf.glint() for dense, gap-free silhouettes, multi-phase timing, FBM organic breakup, and ALWAYS call surf.addDarkRim(2) AT THE VERY END of draw().
@@ -1063,6 +1093,7 @@ async function singleOpenAiChatTurn(
     mode = "fast",
     maxTokensOverride = null,
     timeoutMs = 150000,
+    idleTimeoutMs = null,
     maxNetTries = 3,
     onProgress,
     signal = null,
@@ -1070,7 +1101,8 @@ async function singleOpenAiChatTurn(
     thinkingOverride = null,
     allowThinkingHandoff = true,
     maxThinkingChars = null,
-    maxThinkingMs = null
+    maxThinkingMs = null,
+    temperature = null
   } = {}
 ) {
   throwIfAborted(signal);
@@ -1114,7 +1146,7 @@ async function singleOpenAiChatTurn(
       messages: [{ role: "system", content: system }, ...messages]
     };
     if (tokenLimit && tokenField) payload[tokenField] = tokenLimit;
-    if (includeTemp) payload.temperature = 0.4;
+    if (includeTemp) payload.temperature = Number.isFinite(Number(temperature)) ? Number(temperature) : 0.4;
     if (thinkingOpt) payload.thinking = thinkingOpt;
     if (enableThinkingOpt !== null) payload.enable_thinking = enableThinkingOpt;
     if (reasoningEffortOpt) payload.reasoning_effort = reasoningEffortOpt;
@@ -1217,7 +1249,7 @@ async function singleOpenAiChatTurn(
       }
 
       return await readOpenAiStreamOrJson(res, {
-        idleTimeoutMs: Math.min(90000, timeoutMs),
+        idleTimeoutMs: idleTimeoutMs ? Math.min(idleTimeoutMs, timeoutMs) : Math.min(90000, timeoutMs),
         controller: linked.controller,
         userSignal: signal,
         handoffSignal,
@@ -1261,13 +1293,17 @@ export async function callOpenAiCompatible(
   {
     mode = "fast",
     maxTokensOverride = null,
+    timeoutMs = 150000,
+    idleTimeoutMs = null,
+    maxNetTries = 3,
     allowContinue = true,
     onProgress,
     signal = null,
     handoffSignal = null,
     forceDisableThinking: initialDisableThinking = false,
     maxThinkingChars = null,
-    maxThinkingMs = null
+    maxThinkingMs = null,
+    temperature = null
   } = {}
 ) {
   const workingMsgs = [...messages];
@@ -1284,13 +1320,17 @@ export async function callOpenAiCompatible(
     const turn = await singleOpenAiChatTurn(cfg, system, workingMsgs, {
       mode: forceDisableThinking ? "fast" : mode,
       maxTokensOverride,
+      timeoutMs,
+      idleTimeoutMs,
+      maxNetTries,
       onProgress,
       signal,
       handoffSignal: handedOff ? null : handoffSignal,
       thinkingOverride: forceDisableThinking ? "disabled" : null,
       allowThinkingHandoff: !handedOff,
       maxThinkingChars,
-      maxThinkingMs
+      maxThinkingMs,
+      temperature
     });
     reasoningLen += turn.reasoningLen || 0;
     finishReason = turn.finishReason;
@@ -1634,6 +1674,7 @@ async function singleAnthropicTurn(
     mode = "fast",
     maxTokensOverride = null,
     timeoutMs = 150000,
+    idleTimeoutMs = null,
     maxNetTries = 3,
     onProgress,
     signal = null,
@@ -1641,7 +1682,8 @@ async function singleAnthropicTurn(
     thinkingOverride = null,
     allowThinkingHandoff = true,
     maxThinkingChars = null,
-    maxThinkingMs = null
+    maxThinkingMs = null,
+    temperature = null
   } = {}
 ) {
   throwIfAborted(signal);
@@ -1697,7 +1739,7 @@ async function singleAnthropicTurn(
       ...(system ? { system } : {}),
       messages: cleanMsgs
     };
-    if (includeTemp) payload.temperature = 0.4;
+    if (includeTemp) payload.temperature = Number.isFinite(Number(temperature)) ? Number(temperature) : 0.4;
     if (thinkingOpt) payload.thinking = thinkingOpt;
 
     const headers = {
@@ -1803,7 +1845,7 @@ async function singleAnthropicTurn(
       }
 
       return await readAnthropicStreamOrJson(res, {
-        idleTimeoutMs: Math.min(90000, timeoutMs),
+        idleTimeoutMs: idleTimeoutMs ? Math.min(idleTimeoutMs, timeoutMs) : Math.min(90000, timeoutMs),
         controller: linked.controller,
         userSignal: signal,
         handoffSignal,
@@ -1847,13 +1889,17 @@ export async function callAnthropicCompatible(
   {
     mode = "fast",
     maxTokensOverride = null,
+    timeoutMs = 150000,
+    idleTimeoutMs = null,
+    maxNetTries = 3,
     allowContinue = true,
     onProgress,
     signal = null,
     handoffSignal = null,
     forceDisableThinking: initialDisableThinking = false,
     maxThinkingChars = null,
-    maxThinkingMs = null
+    maxThinkingMs = null,
+    temperature = null
   } = {}
 ) {
   const workingMsgs = [...messages];
@@ -1870,13 +1916,17 @@ export async function callAnthropicCompatible(
     const turn = await singleAnthropicTurn(cfg, system, workingMsgs, {
       mode: forceDisableThinking ? "fast" : mode,
       maxTokensOverride,
+      timeoutMs,
+      idleTimeoutMs,
+      maxNetTries,
       onProgress,
       signal,
       handoffSignal: handedOff ? null : handoffSignal,
       thinkingOverride: forceDisableThinking ? "disabled" : null,
       allowThinkingHandoff: !handedOff,
       maxThinkingChars,
-      maxThinkingMs
+      maxThinkingMs,
+      temperature
     });
     reasoningLen += turn.reasoningLen || 0;
     stopReason = turn.stopReason;
@@ -2227,7 +2277,11 @@ function spawnSingleCliTurn(
       settled = true;
       cleanup();
       killChild();
-      const message = `本机 ${cli} CLI 调用超时 (${Math.round(timeoutMs / 1000)}s)`;
+      const zeroOutputHint =
+        cli === "claude" && !content.trim() && !thinkingText.trim()
+          ? "（当前走了 claude CLI 回退通道且无字节回传，请确认服务具备外网权限及 ~/.claude/settings.json 可读，或切换为 OpenAI / Anthropic 兼容 API）"
+          : "";
+      const message = `本机 ${cli} CLI 调用超时 (${Math.round(timeoutMs / 1000)}s)${zeroOutputHint}`;
       const codexStreamFailed = cli === "codex" && /stream disconnected|sampling_error=request timed out/i.test(stderr);
       const hint = codexHttpProvider
         ? "Codex 响应流已断开或正在重连。请检查当前 provider 的 HTTP/SSE 连接。"
@@ -2365,14 +2419,19 @@ async function callLocalCli(
   messages,
   {
     mode = "fast",
+    maxTokensOverride = null,
     timeoutMs = 150000,
+    idleTimeoutMs = null,
+    maxNetTries = 3,
+    allowContinue = true,
     onProgress,
     signal = null,
     handoffSignal = null,
     forceDisableThinking = false,
     isProbe = false,
     maxThinkingChars = null,
-    maxThinkingMs = null
+    maxThinkingMs = null,
+    temperature = null
   } = {}
 ) {
   throwIfAborted(signal);
@@ -2383,28 +2442,36 @@ async function callLocalCli(
     if (direct?.kind === "anthropic") {
       return await callAnthropicCompatible(direct, system, messages, {
         mode,
-        maxTokensOverride: isProbe ? 64 : null,
-        allowContinue: !isProbe,
+        maxTokensOverride: isProbe ? 64 : maxTokensOverride,
+        timeoutMs,
+        idleTimeoutMs,
+        maxNetTries,
+        allowContinue: isProbe ? false : allowContinue,
         onProgress,
         signal,
         handoffSignal,
         forceDisableThinking,
         maxThinkingChars,
-        maxThinkingMs
+        maxThinkingMs,
+        temperature
       });
     }
     if (direct?.kind === "openai") {
       try {
         return await callOpenAiCompatible(direct, system, messages, {
           mode,
-          maxTokensOverride: isProbe ? 64 : null,
-          allowContinue: !isProbe,
+          maxTokensOverride: isProbe ? 64 : maxTokensOverride,
+          timeoutMs,
+          idleTimeoutMs,
+          maxNetTries,
+          allowContinue: isProbe ? false : allowContinue,
           onProgress,
           signal,
           handoffSignal,
           forceDisableThinking,
           maxThinkingChars,
-          maxThinkingMs
+          maxThinkingMs,
+          temperature
         });
       } catch (err) {
         if (err?.code === "CANCELLED" || signal?.aborted) throw err;
@@ -2412,9 +2479,15 @@ async function callLocalCli(
         if (mode === "deep" && /额度|为空|截断/.test(err.message)) {
           return callOpenAiCompatible({ ...direct, model: "deepseek-chat" }, system, messages, {
             mode,
+            maxTokensOverride: isProbe ? 64 : maxTokensOverride,
+            timeoutMs,
+            idleTimeoutMs,
+            maxNetTries,
+            allowContinue: isProbe ? false : allowContinue,
             onProgress,
             signal,
-            forceDisableThinking: true
+            forceDisableThinking: true,
+            temperature
           });
         }
         throw err;
@@ -2436,7 +2509,8 @@ async function callLocalCli(
       forceLowEffort: forceDisableThinking,
       useStreamJson,
       maxThinkingChars,
-      maxThinkingMs
+      maxThinkingMs,
+      temperature
     });
   } catch (err) {
     // Graceful fallback if an older claude CLI version lacks --include-partial-messages / stream-json
@@ -2725,6 +2799,8 @@ async function runSurgicalEdit({
   mode = "fast",
   customAudio = false,
   sketchContext = null,
+  parentContract = null,
+  editRole = null,
   resumeThinking = "",
   resumeCode = "",
   onProgress = null,
@@ -2796,15 +2872,32 @@ Math: clamp, lerp, smoothstep(t or a,b,x), easeOutCubic, easeInOutCubic, fbm2, h
 - No raw white-noise hiss (use smoothed pink/brown noise or modal sine clusters), align bursts to ctx.impacts/ctx.peakSec, deterministic ctx.rng(), peak ~0.3..0.85, zero NaN.`
     : "";
 
-  const deepNote = mode === "deep"
-    ? "\nDEEP MODE: Think concisely (<800 words) to design crisp, dramatic pixel silhouettes using surf.poly/quadRibbon/ring/glint before outputting patches."
+  const editCtx = compileGenerationContext({
+    prompt,
+    targetKind: kind,
+    budget: 1500,
+    parentContract,
+    editAsset: { kind, id: uniqueId, role: editRole },
+    cardStore: defaultCardStore
+  });
+  if (editCtx.matchedCards.length) {
+    const labels = editCtx.matchedCards.map(c => `@${c.name}[${c.level}]`).join("、");
+    emit({ stage: "context", text: `局部修改已挂载参考卡：${labels}` });
+  }
+  const matchedContractPart = parentContract && editRole
+    ? (parentContract.parts || []).find(p => p.role === editRole) || null
+    : null;
+
+  const isDeepEdit = mode === "deep";
+  const deepNote = isDeepEdit
+    ? "\nDEEP MODE: 先在 <thinking>...</thinking> 标签内简要分析修改思路（100-220字，确保与周围部件时空对齐、使用 surf.poly/quadRibbon/ring/glint），再在标签外输出 <<<SEARCH ... === ... >>> 补丁块。"
     : "";
 
   const system = `You are an elite pixel-art game VFX engineer performing a SURGICAL EDIT on an existing ES Module plugin (id="${uniqueId}", kind="${kind}").
 ${compactApi}${audioNote}${deepNote}
 
 OUTPUT FORMAT (CRITICAL):
-- Output ONLY one or more SEARCH/REPLACE patch blocks in this exact format (NO full-file rewrite, NO explanation text):
+- Output ONLY one or more SEARCH/REPLACE patch blocks in this exact format (NO full-file rewrite, NO explanation text outside optional <thinking> in deep mode):
 <<<SEARCH
 exact lines from the existing file to replace
 ===
@@ -2816,7 +2909,12 @@ replacement lines
 - Keep id strictly equal to "${uniqueId}". Only import from "/sdk/core/{math,bezier,timeline,ribbon,index-surface}.js".`;
 
   const sketchRef = formatSketchBlueprint(sketchContext);
-  const baseEditContent = `以下是已精准定位的相关代码片段（总计 ${lineCount} 行，无关段落已折叠保留原样）：\n\`\`\`js\n${focusedSource}\n\`\`\`\n\n${sketchRef ? `当前画板多曲线参考蓝图：\n${sketchRef}\n\n` : ""}用户修改意见：${prompt}\n请输出精准的 <<<SEARCH ... === ... >>> 补丁块完成修改。`;
+  const baseEditContent = [
+    editCtx.contextPrompt,
+    `以下是已精准定位的相关代码片段（总计 ${lineCount} 行，无关段落已折叠保留原样）：\n\`\`\`js\n${focusedSource}\n\`\`\``,
+    sketchRef ? `当前画板多曲线参考蓝图：\n${sketchRef}` : "",
+    `用户修改意见：${prompt}\n请输出精准的 <<<SEARCH ... === ... >>> 补丁块完成修改。`
+  ].filter(Boolean).join("\n\n");
   const messages = [{
     role: "user",
     content: initialThinking ? `${baseEditContent}\n\n${buildThinkingHandoffMessage(initialThinking)}` : baseEditContent
@@ -2831,13 +2929,15 @@ replacement lines
     let raw = "";
     const tLlm = Date.now();
     emit({ stage: "llm_wait", attempt });
+    const disableThink = resolveModeThinkingFlag(mode, { initialThinking, attempt });
+    const editBridge = createDeepThinkingStreamBridge(ev => emit({ ...ev, attempt }), !disableThink);
     try {
       raw = await invokeModel(cfg, system, messages, {
         mode,
-        onProgress: ev => emit({ ...ev, attempt }),
+        onProgress: editBridge,
         signal,
         handoffSignal: initialThinking ? null : handoffSignal,
-        forceDisableThinking: Boolean(initialThinking) || attempt > 1
+        forceDisableThinking: disableThink
       });
       llmMs += Date.now() - tLlm;
     } catch (err) {
@@ -2858,7 +2958,7 @@ replacement lines
       }
       return { ok: false, error: lastError, resumeDraft: buildResumeDraft() };
     }
-    const patchRes = parseAndApplyPatches(existingCode, raw);
+    const patchRes = parseAndApplyPatches(existingCode, String(raw || "").replace(/<thinking>[\s\S]*?<\/thinking>/gi, ""));
     if (!patchRes.ok) {
       lastError = `Patch apply failed: ${patchRes.error}`;
       emit({ stage: "retry", attempt, reason: "补丁定位未命中" });
@@ -2882,7 +2982,21 @@ replacement lines
 
     emit({ stage: "sandbox", attempt });
     const tSb = Date.now();
-    const sandbox = await runSandboxTest(normalized, kind, 2500, customAudio, signal);
+    const sandbox = await runSandboxTest(
+      normalized,
+      kind,
+      2500,
+      customAudio,
+      signal,
+      matchedContractPart
+        ? {
+            peakU: matchedContractPart.peakU,
+            isSubPart: true,
+            role: matchedContractPart.role,
+            spatial: matchedContractPart.spatial || null
+          }
+        : null
+    );
     sandboxMs += Date.now() - tSb;
     if (sandbox.cancelled || signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成", resumeDraft: buildResumeDraft() };
     if (!sandbox.ok) {
@@ -2941,6 +3055,396 @@ replacement lines
 /**
  * Full Text-to-VFX pipeline (create new or AI-edit existing asset) with fast/deep mode & curve blueprints.
  */
+export function createDeepThinkingStreamBridge(emit, isDeepMode) {
+  let inTag = false;
+  let tagEnded = false;
+  let pendingBuf = "";
+  let totalThinkChars = 0;
+
+  return ev => {
+    if (!isDeepMode) {
+      if (ev.thinkingDelta) return;
+      emit(ev);
+      return;
+    }
+
+    if (typeof ev.thinkingDelta === "string" && ev.thinkingDelta.length > 0) {
+      totalThinkChars += ev.thinkingDelta.length;
+      emit({ ...ev, stage: "thinking", chars: ev.chars || totalThinkChars });
+      return;
+    }
+
+    if (typeof ev.codeDelta === "string" && ev.codeDelta.length > 0 && !tagEnded) {
+      pendingBuf += ev.codeDelta;
+      // Parse inline <thinking>...</thinking> for standard chat models (e.g. deepseek-chat / gpt-4o)
+      if (!inTag) {
+        const openIdx = pendingBuf.indexOf("<thinking>");
+        if (openIdx >= 0) {
+          inTag = true;
+          pendingBuf = pendingBuf.slice(openIdx + "<thinking>".length);
+        } else if (pendingBuf.length > 32 && !"<thinking>".startsWith(pendingBuf.trim())) {
+          // Model skipped <thinking> tag -> flush directly as code
+          tagEnded = true;
+          const flush = pendingBuf;
+          pendingBuf = "";
+          emit({ ...ev, codeDelta: flush });
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (inTag) {
+        const closeIdx = pendingBuf.indexOf("</thinking>");
+        if (closeIdx >= 0) {
+          const thinkChunk = pendingBuf.slice(0, closeIdx);
+          const restCode = pendingBuf.slice(closeIdx + "</thinking>".length);
+          pendingBuf = "";
+          inTag = false;
+          tagEnded = true;
+          if (thinkChunk) {
+            totalThinkChars += thinkChunk.length;
+            emit({ ...ev, stage: "thinking", thinkingDelta: thinkChunk, codeDelta: "", chars: totalThinkChars });
+          }
+          if (restCode.trim()) {
+            emit({ ...ev, stage: "streaming", codeDelta: restCode, thinkingDelta: "" });
+          }
+          return;
+        }
+        // Hold last 12 chars in case </thinking> is split across chunks
+        if (pendingBuf.length > 14) {
+          const safeChunk = pendingBuf.slice(0, pendingBuf.length - 12);
+          pendingBuf = pendingBuf.slice(pendingBuf.length - 12);
+          totalThinkChars += safeChunk.length;
+          emit({ ...ev, stage: "thinking", thinkingDelta: safeChunk, codeDelta: "", chars: totalThinkChars });
+        }
+        return;
+      }
+    }
+
+    emit(ev);
+  };
+}
+
+export function resolveModeThinkingFlag(mode = "fast", { initialThinking = "", attempt = 1, forceDisable = false } = {}) {
+  if (mode !== "deep") return true;
+  return Boolean(forceDisable || initialThinking || attempt > 1);
+}
+
+function saveVerifiedGeneratedAsset({
+  resolvedKind,
+  assetId,
+  normalized,
+  meta,
+  prompt,
+  mode,
+  sketchContext = null,
+  prevSourceForBackup = "",
+  isEdit = false,
+  stageSize = null
+}) {
+  const kindDir = path.join(GENERATED_DIR, resolvedKind);
+  fs.mkdirSync(kindDir, { recursive: true });
+  if (isEdit && prevSourceForBackup) {
+    saveBackupSnapshot(resolvedKind, assetId, prevSourceForBackup);
+  }
+  const outPath = path.join(kindDir, `${assetId}.js`);
+  fs.writeFileSync(outPath, normalized, "utf8");
+
+  const manifest = readGeneratedManifest();
+  const prevEntry = manifest.assets.find(a => a.kind === resolvedKind && a.id === assetId);
+  const sketchData = sketchContext?.rawSketch || prevEntry?.sketchData || null;
+  const sw = Math.max(32, Math.min(512, Math.round(Number(stageSize?.width) || Number(prevEntry?.stageWidth) || 128)));
+  const sh = Math.max(32, Math.min(512, Math.round(Number(stageSize?.height) || Number(prevEntry?.stageHeight) || 128)));
+  const entry = {
+    kind: resolvedKind,
+    id: assetId,
+    name: meta?.name || prompt?.slice(0, 24) || assetId,
+    description: meta?.description || (prompt || "").slice(0, 48),
+    prompt,
+    mode,
+    hasBackup: hasBackupSnapshot(resolvedKind, assetId),
+    ...(resolvedKind === "body" && (sw !== 128 || sh !== 128) ? { stageWidth: sw, stageHeight: sh } : {}),
+    ...(sketchData ? { sketchData } : {}),
+    url: `/api/generated/module?kind=${encodeURIComponent(resolvedKind)}&id=${encodeURIComponent(assetId)}&v=${Date.now()}`,
+    createdAt: new Date().toISOString()
+  };
+  manifest.assets = [entry, ...manifest.assets.filter(a => !(a.kind === resolvedKind && a.id === assetId))];
+  writeGeneratedManifest(manifest);
+  return entry;
+}
+
+export async function splitGeneratedBodyAsset({
+  assetId,
+  baseName = "",
+  sourceOverride = "",
+  customAudio = false
+}) {
+  const src = sourceOverride || getGeneratedModuleSource("body", assetId);
+  if (!src) {
+    throw Object.assign(new Error(`找不到待拆分的生成资产源码 (body/${assetId})`), { status: 404 });
+  }
+  const { groupId, parts } = splitBodySourceIntoParts({
+    source: src,
+    baseId: assetId,
+    baseName: baseName || assetId
+  });
+  const savedParts = [];
+  for (const p of parts) {
+    const normalized = normalizeImportsToSdkWeb(p.code);
+    const safety = staticSafetyCheck(normalized);
+    if (!safety.ok) {
+      throw new Error(`拆件 ${p.name} 安全检查失败: ${safety.issues.join("; ")}`);
+    }
+    const sandbox = await runSandboxTest(normalized, "body", 2500, customAudio);
+    if (!sandbox.ok) {
+      throw new Error(`拆件 ${p.name} 沙盒校验失败: ${sandbox.error}`);
+    }
+    const entry = saveVerifiedGeneratedAsset({
+      resolvedKind: "body",
+      assetId: p.id,
+      normalized,
+      meta: { ...sandbox.meta, id: p.id, name: p.name },
+      prompt: `拆分部件: ${p.name}`,
+      mode: "split"
+    });
+    savedParts.push({
+      role: p.role,
+      name: p.name,
+      transform: p.transform,
+      entry,
+      meta: sandbox.meta
+    });
+  }
+  return { ok: true, groupId, parts: savedParts };
+}
+
+function findMissingRequiredHelper(code, boundCardMeta, partInfo) {
+  if (!boundCardMeta?.helpers?.length || !partInfo) return null;
+  const roleKey = `${partInfo.role || ""} ${partInfo.name || ""}`.toLowerCase();
+  for (const h of boundCardMeta.helpers) {
+    const hLow = h.toLowerCase();
+    const relevant =
+      (hLow.includes("sword") && /sword|blade|剑/.test(roleKey) && !/impact|ripple|地环|波纹/.test(roleKey)) ||
+      (hLow.includes("fist") && /fist|punch|拳/.test(roleKey)) ||
+      (hLow.includes("bolt") && /bolt|lightning|arc|雷|电/.test(roleKey) && !/ripple|波纹/.test(roleKey));
+    if (relevant && !new RegExp(`\\b${h}\\b`).test(code)) {
+      return h;
+    }
+  }
+  return null;
+}
+
+async function generatePartCodeWithRetries({
+  cfg,
+  resolvedKind,
+  uniqueId,
+  systemPrompt,
+  userPrompt,
+  prompt,
+  mode,
+  customAudio,
+  sketchContext,
+  initialThinking = "",
+  emit,
+  signal,
+  handoffSignal,
+  partInfo = null,
+  boundCardMeta = null,
+  fidelityProfile = null,
+  stageSize = null
+}) {
+  const messages = [{
+    role: "user",
+    content: initialThinking ? `${userPrompt}\n\n${buildThinkingHandoffMessage(initialThinking)}` : userPrompt
+  }];
+  let lastError = "";
+  let llmMs = 0;
+  let sandboxMs = 0;
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成" };
+    let raw = "";
+    const tLlm = Date.now();
+    let partChars = 0;
+    const emitPartStatus = (status, extra = {}) => {
+      if (!partInfo) return;
+      emit({
+        type: "part_status",
+        stage: `part_${status}`,
+        status,
+        attempt,
+        partId: partInfo.role,
+        partName: partInfo.name,
+        zOrder: partInfo.zOrder,
+        frameStart: partInfo.frameStart,
+        peakFrame: partInfo.peakFrame,
+        frameEnd: partInfo.frameEnd,
+        chars: partChars,
+        ...extra
+      });
+    };
+    emitPartStatus("running");
+    emit({
+      stage: "llm_wait",
+      attempt,
+      partId: partInfo?.role,
+      partName: partInfo?.name,
+      text: partInfo ? `并发生成子部件 [${partInfo.name}] (第 ${attempt} 轮)...` : undefined
+    });
+    try {
+      raw = await invokeModel(cfg, systemPrompt, messages, {
+        mode,
+        maxTokensOverride: mode === "deep" ? 12288 : 6144,
+        temperature: fidelityProfile?.temperature ?? null,
+        onProgress: ev => {
+          if (typeof ev?.codeDelta === "string") partChars += ev.codeDelta.length;
+          else if (typeof ev?.chars === "number") partChars = Math.max(partChars, ev.chars);
+          emitPartStatus("running");
+          emit({ ...ev, attempt, partId: partInfo?.role, partName: partInfo?.name });
+        },
+        signal,
+        handoffSignal: initialThinking ? null : handoffSignal,
+        forceDisableThinking: true
+      });
+      llmMs += Date.now() - tLlm;
+    } catch (err) {
+      llmMs += Date.now() - tLlm;
+      if (err?.code === "CANCELLED" || signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成" };
+      if (err?.nonRetryable) {
+        emitPartStatus("error", { reason: err.message });
+        return { ok: false, error: err.message };
+      }
+      lastError = err?.message || String(err);
+      if (attempt < 3) {
+        emitPartStatus("retry", { reason: lastError });
+        emit({ stage: "retry", attempt, reason: lastError, partId: partInfo?.role, partName: partInfo?.name });
+        continue;
+      }
+      emitPartStatus("error", { reason: lastError });
+      return { ok: false, error: lastError };
+    }
+
+    const extracted = normalizeImportsToSdkWeb(extractCodeBlock(raw));
+    const safety = staticSafetyCheck(extracted);
+    if (!safety.ok) {
+      lastError = `Static safety check failed: ${safety.issues.join("; ")}`;
+      emitPartStatus("retry", { reason: safety.issues[0] || "安全检查未通过" });
+      messages.splice(1);
+      messages.push({ role: "assistant", content: raw });
+      messages.push({ role: "user", content: `${lastError}\nPlease fix and output ONLY the corrected \`\`\`js code block.` });
+      continue;
+    }
+
+    // Reference-card fidelity check governed by slider tier (strict: attempts 1-2, balanced: attempt 1, creative: skipped)
+    const maxHelperGateAttempt = fidelityProfile ? fidelityProfile.enforceHelperGate : 1;
+    if (attempt <= maxHelperGateAttempt && resolvedKind === "body" && boundCardMeta) {
+      const missingHelper = findMissingRequiredHelper(extracted, boundCardMeta, partInfo);
+      if (missingHelper) {
+        lastError = `REFERENCE_DRIFT: 当前部件已绑定参考卡「${boundCardMeta.name}」（相关性 ${fidelityProfile?.value ?? 70}%），但未复用其核心绘制函数 \`${missingHelper}\`。请直接移植或导入并调用 \`${missingHelper}\`（保留其精确朝向、比例与结构），结合契约坐标与用户主题完成绘制！`;
+        emitPartStatus("retry", { reason: `对齐参考卡原语 ${missingHelper}` });
+        messages.splice(1);
+        messages.push({ role: "assistant", content: raw });
+        messages.push({ role: "user", content: `${lastError}\n请修正并仅输出完整的 \`\`\`js 代码块。` });
+        continue;
+      }
+    }
+
+    emitPartStatus("sandbox");
+    const tSb = Date.now();
+    const isNonSpanSpatialRetry = Boolean(
+      partInfo?.spatial &&
+      partInfo.spatial.mode !== "span" &&
+      attempt === 3 &&
+      /SPATIAL_MISMATCH\((?:point|plane)\)/i.test(lastError)
+    );
+    const stageW = Math.max(32, Math.min(512, Math.round(Number(stageSize?.width) || 128)));
+    const stageH = Math.max(32, Math.min(512, Math.round(Number(stageSize?.height) || 128)));
+    const contractCheck = partInfo
+      ? {
+          peakU: partInfo.peakU,
+          isSubPart: true,
+          role: partInfo.role,
+          spatial: partInfo.spatial || null,
+          stageWidth: stageW,
+          stageHeight: stageH,
+          relaxSpatialGate: isNonSpanSpatialRetry,
+          relaxCraftGate: attempt === 3
+        }
+      : { stageWidth: stageW, stageHeight: stageH, relaxCraftGate: attempt === 3 };
+    // On final retry of a sub-part, if previous attempt failed on custom audioFx, relax to visual + physical recipe so the hero silhouette is never dropped!
+    const effectivePartAudio = Boolean(customAudio && !(partInfo && attempt === 3 && /audioFx|silence|audio/i.test(lastError)));
+    const sandbox = await runSandboxTest(extracted, resolvedKind, 2500, effectivePartAudio, signal, contractCheck);
+    sandboxMs += Date.now() - tSb;
+    if (sandbox.cancelled || signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成" };
+    if (!sandbox.ok) {
+      lastError = `Sandbox render test failed: ${sandbox.error}`;
+      emitPartStatus("retry", { reason: sandbox.error });
+      messages.splice(1);
+      messages.push({ role: "assistant", content: raw });
+      messages.push({ role: "user", content: `${lastError}\nPlease fix the bug and output ONLY the corrected \`\`\`js code block.` });
+      continue;
+    }
+
+    const assetId = partInfo ? uniqueId : (sandbox.meta.id || uniqueId);
+    const entry = saveVerifiedGeneratedAsset({
+      resolvedKind,
+      assetId,
+      normalized: extracted,
+      meta: sandbox.meta,
+      prompt,
+      mode,
+      sketchContext,
+      stageSize: { width: stageW, height: stageH }
+    });
+
+    // Derive final child transform: strictly identity (zero squash) with real pixel centroid as pivotX/Y;
+    // only on final-attempt fallback for a non-span part with residual drift, apply pure translation snap.
+    let resolvedTransform = partInfo?.defaultTransform
+      ? { ...partInfo.defaultTransform }
+      : { x: 0, y: 0, scaleX: 1, scaleY: 1, rotationDeg: 0, pivotX: 64, pivotY: 64, flipX: false, flipY: false };
+    const measuredCentroid = sandbox.meta?.spatialMetrics?.centroid;
+    if (Array.isArray(measuredCentroid) && measuredCentroid.length >= 2) {
+      const mcx = Math.round(measuredCentroid[0]);
+      const mcy = Math.round(measuredCentroid[1]);
+      resolvedTransform.pivotX = mcx;
+      resolvedTransform.pivotY = mcy;
+      if (isNonSpanSpatialRetry && Array.isArray(partInfo?.spatial?.center)) {
+        const [tcx, tcy] = partInfo.spatial.center;
+        const dx = Math.round(tcx - mcx);
+        const dy = Math.round(tcy - mcy);
+        if (Math.hypot(dx, dy) > 12) {
+          resolvedTransform.x = Math.max(-44, Math.min(44, dx));
+          resolvedTransform.y = Math.max(-44, Math.min(44, dy));
+        }
+      }
+    }
+
+    emitPartStatus("done");
+    return {
+      ok: true,
+      entry,
+      meta: sandbox.meta,
+      resolvedTransform,
+      attempts: attempt,
+      llmMs,
+      sandboxMs
+    };
+  }
+  if (partInfo) {
+    emit({
+      type: "part_status",
+      stage: "part_error",
+      status: "error",
+      partId: partInfo.role,
+      partName: partInfo.name,
+      zOrder: partInfo.zOrder,
+      reason: lastError || "Sub-part generation failed"
+    });
+  }
+  return { ok: false, error: lastError || "Sub-part generation failed" };
+}
+
 export async function generateVfxAsset({
   targetKind,
   prompt,
@@ -2949,6 +3453,13 @@ export async function generateVfxAsset({
   editAsset = null,
   sketchContext = null,
   regenerateWithSketch = false,
+  multiPart = true,
+  confirmBlueprint = false,
+  approvedBlueprint = null,
+  parentContract = null,
+  explicitCardIds = [],
+  referenceFidelity = 70,
+  stageSize = null,
   resumeThinking = "",
   resumeCode = "",
   configOverride = null,
@@ -2956,6 +3467,18 @@ export async function generateVfxAsset({
   signal = null,
   handoffSignal = null
 }) {
+  const fidelityProfile = resolveFidelityProfile(referenceFidelity);
+  const clampDim = v => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return 128;
+    return Math.max(32, Math.min(512, Math.round(Math.round(n) / 2) * 2));
+  };
+  const resolvedStageSize = {
+    width: clampDim(stageSize?.width || parentContract?.stage?.width || approvedBlueprint?.stage?.width),
+    height: clampDim(stageSize?.height || parentContract?.stage?.height || approvedBlueprint?.stage?.height)
+  };
+  const stageLabel = `${resolvedStageSize.width}x${resolvedStageSize.height}`;
+  const coordSpaceLabel = resolvedStageSize.width === 128 && resolvedStageSize.height === 128 ? "stage_128" : `stage_${stageLabel}`;
   const cfg = { ...readAiConfig(), ...(configOverride || {}) };
   const isEdit = Boolean(editAsset?.kind && editAsset?.id);
   const resolvedKind = isEdit ? editAsset.kind : targetKind;
@@ -3000,6 +3523,8 @@ export async function generateVfxAsset({
         mode,
         customAudio,
         sketchContext,
+        parentContract,
+        editRole: editAsset?.role || null,
         resumeThinking,
         resumeCode,
         onProgress,
@@ -3010,11 +3535,303 @@ export async function generateVfxAsset({
     prevSourceForBackup = existingCode;
   }
 
-  const built = buildPromptForTarget(resolvedKind, prompt, uniqueId, { mode, existingCode: "", customAudio, sketchContext });
+  // Context Compilation (Priompt Token Budget + @card L0/L1/L2 Distillation + KV-Cache Prefix + Fidelity Slider)
+  const compiledCtx = compileGenerationContext({
+    prompt,
+    targetKind: resolvedKind,
+    explicitCardIds,
+    referenceFidelity: fidelityProfile.value,
+    stageSize: resolvedStageSize,
+    editAsset,
+    cardStore: defaultCardStore
+  });
+  if (compiledCtx.matchedCards.length) {
+    const labels = compiledCtx.matchedCards.map(c => `@${c.name}[${c.level}]`).join("、");
+    emit({
+      stage: "context",
+      text: `上下文已对齐 (${compiledCtx.tokenReport.used}/${compiledCtx.tokenReport.budget}t · 相关性 ${fidelityProfile.value}% ${fidelityProfile.labelZh} / temp=${fidelityProfile.temperature})：命中参考卡 ${labels}`
+    });
+  } else {
+    emit({
+      stage: "context",
+      text: `上下文已对齐（相关性 ${fidelityProfile.value}% ${fidelityProfile.labelZh} / temp=${fidelityProfile.temperature}，自由原创模式）`
+    });
+  }
+
+  // Two-Stage Spatiotemporal Contract -> Promise.all Concurrent Multi-Part Composite Body Generation
+  const enableMultiPart =
+    !isEdit &&
+    resolvedKind === "body" &&
+    multiPart !== false &&
+    !sketchContext?.curves?.length;
+
+  if (enableMultiPart) {
+    let blueprint = approvedBlueprint;
+    const isDeep = mode === "deep";
+    if (!blueprint) {
+      emit({
+        stage: isDeep && !initialThinking ? "thinking" : "blueprint",
+        text: initialThinking
+          ? "阶段 1/2：基于已编辑思考方案直接规划时空契约..."
+          : (isDeep ? "[深度] 阶段 1/2：正在结合参考卡进行深度分镜与时空契约思考..." : "[快速] 阶段 1/2：正在极速规划复合主体时空契约...")
+      });
+      let bpRaw = "";
+      if (!handoffSignal?.aborted) {
+        const useDeepTurn = isDeep && !initialThinking;
+        // Lean Stage 1 context: L1 topology/CoT only (zero 1800-char JS drawing source!) + dedicated JSON planner system prompt
+        const bpCtx = compileGenerationContext({
+          prompt,
+          targetKind: resolvedKind,
+          budget: 2000,
+          maxCardLevel: "L1",
+          explicitCardIds,
+          referenceFidelity: fidelityProfile.value,
+          stageSize: resolvedStageSize,
+          editAsset,
+          cardStore: defaultCardStore
+        });
+        const fidelityDirective = fidelityProfile.lockTopology
+          ? `\n【高相关性拓扑锁定（${fidelityProfile.value}% · 严格复刻）】：务必严格沿用参考卡拓扑中的核心部件角色、帧窗比例与空间几何模式，为每个相关部件准确填写对应 sourceCardId，仅按用户新词调整元素/方向！`
+          : fidelityProfile.tier === "creative"
+            ? `\n【高创造性模式（${fidelityProfile.value}% · 自由原创）】：鼓励打破常规模板，自由构想新颖的多层部件拆分、动态视角与节奏曲线！`
+            : "";
+        const bpPrompt = [
+          useDeepTurn
+            ? `请先在 <thinking>...</thinking> 标签内进行简洁、高密度的深度视觉与编排思考（140-260字，规划整体剪影、三拍节奏、共享 ${stageLabel} 舞台坐标 anchors、每个子部件绝对空间 spatial、zOrder 与帧窗），随后在标签外输出紧凑合法 JSON 契约（每条 description/contactNote 控制在 24 字以内，所有部件共享 ${stageLabel} 绝对坐标，严禁依赖外层位移或压扁）：`
+            : `请直接输出共享 ${stageLabel} 舞台坐标系 (coordSpace="${coordSpaceLabel}") 的紧凑合法复合主体时空契约 JSON（不要思考、不要多余解释、每条 description/contactNote 控制在 24 字以内），按 zOrder 从底到顶编排 2-4 个独立部件；必须为每个部件写出绝对舞台空间 spatial (mode: plane|span|point, center, span部件填from/to, bounds, aspectRatio, facingDeg, contactNote)，确保跨距部件端点与命中核心、地面波纹中心在 ${stageLabel} 坐标上精准重合，并仅将 1 个核心部件标记 isPrimaryAudio: true：`,
+          fidelityDirective,
+          buildCompositeContractPromptSchema(resolvedStageSize),
+          `\n${bpCtx.contextPrompt}`,
+          initialThinking ? `\n${buildThinkingHandoffMessage(initialThinking)}` : ""
+        ].filter(Boolean).join("\n");
+        const tBp = Date.now();
+        const bpBridge = createDeepThinkingStreamBridge(
+          ev => emit(ev.stage === "streaming" ? { ...ev, text: `[${isDeep ? "深度" : "快速"}] 阶段 1/2：正在接收时空契约 (${ev.chars || 0} 字符)...` } : ev),
+          useDeepTurn
+        );
+        try {
+          bpRaw = await invokeModel(cfg, buildContractPlannerSystemPrefix(resolvedStageSize), [{ role: "user", content: bpPrompt }], {
+            mode: useDeepTurn ? "deep" : "fast",
+            maxTokensOverride: useDeepTurn ? 6144 : 2400,
+            temperature: fidelityProfile.stage1Temp,
+            timeoutMs: useDeepTurn ? 45000 : 25000,
+            idleTimeoutMs: useDeepTurn ? 25000 : 15000,
+            maxNetTries: 1,
+            allowContinue: false,
+            forceDisableThinking: !useDeepTurn,
+            maxThinkingMs: useDeepTurn ? 18000 : null,
+            signal,
+            handoffSignal: useDeepTurn ? handoffSignal : null,
+            onProgress: bpBridge
+          });
+          llmMs += Date.now() - tBp;
+        } catch (err) {
+          llmMs += Date.now() - tBp;
+          if (err?.code === "CANCELLED" || signal?.aborted) {
+            return { ok: false, cancelled: true, error: "已取消生成", resumeDraft: buildResumeDraft() };
+          }
+          if (isFatalChannelError(err)) {
+            const msg = err?.message || "AI 通道不可用，请检查 AI 配置与网络连接";
+            emit({ stage: "error", text: `阶段 1/2 通道失败：${msg}` });
+            return { ok: false, error: msg, resumeDraft: buildResumeDraft() };
+          }
+          emit({
+            stage: "blueprint_fallback",
+            text: `阶段 1/2 响应较慢 (${String(err?.message || "超时").slice(0, 48)})，已秒级切换启发式时空契约进入并发出码...`
+          });
+        }
+      }
+      const inlineThink = String(bpRaw || "").match(/<thinking>([\s\S]*?)<\/thinking>/i)?.[1]?.trim() || "";
+      if (isDeep && inlineThink && !runTrace.thinkingText.trim()) {
+        runTrace.thinkingText = appendThinkingCap(runTrace.thinkingText, inlineThink, 16000);
+        emit({ stage: "thinking", thinkingDelta: inlineThink, chars: inlineThink.length });
+      }
+      blueprint = parseOrBuildBlueprint({
+        rawText: bpRaw,
+        prompt,
+        matchedCards: compiledCtx.matchedCards,
+        getCardFn: id => defaultCardStore.getCard(id),
+        referenceFidelity: fidelityProfile.value,
+        stageSize: resolvedStageSize
+      });
+    }
+
+    emit({
+      type: "blueprint",
+      stage: "blueprint_ready",
+      text: `时空契约已确立：${blueprint.parts.length} 个部件 [${blueprint.parts.map(p => `Z${p.zOrder}:${p.name}(f${p.frameStart}-${p.frameEnd})`).join(" → ")}]`,
+      blueprint
+    });
+
+    if (confirmBlueprint && !approvedBlueprint) {
+      return {
+        ok: true,
+        blueprintPending: true,
+        blueprint,
+        contract: blueprint,
+        matchedCards: compiledCtx.matchedCards,
+        tokenReport: compiledCtx.tokenReport
+      };
+    }
+
+    const groupId = `grp_${Date.now().toString(36)}`;
+    const frozenDeepNotes = (runTrace.thinkingText || initialThinking || "").trim();
+    // Preserve user's chosen `mode`; suppress unrelated GOLDEN_BODY_REF whenever a sub-part binds a specific `@card`
+    const basePartTargetWithAudio = buildPromptForTarget("body", prompt, uniqueId, { mode, customAudio: true, suppressGenericRef: false, stageSize: resolvedStageSize });
+    const basePartTargetVisualOnly = buildPromptForTarget("body", prompt, uniqueId, { mode, customAudio: false, suppressGenericRef: false, stageSize: resolvedStageSize });
+    const cardBoundTargetWithAudio = buildPromptForTarget("body", prompt, uniqueId, { mode, customAudio: true, suppressGenericRef: true, stageSize: resolvedStageSize });
+    const cardBoundTargetVisualOnly = buildPromptForTarget("body", prompt, uniqueId, { mode, customAudio: false, suppressGenericRef: true, stageSize: resolvedStageSize });
+
+    for (const part of blueprint.parts) {
+      emit({
+        type: "part_status",
+        stage: "part_queued",
+        status: "queued",
+        partId: part.role,
+        partName: part.name,
+        zOrder: part.zOrder,
+        frameStart: part.frameStart,
+        peakFrame: part.peakFrame,
+        frameEnd: part.frameEnd,
+        chars: 0
+      });
+    }
+
+    emit({
+      stage: "parallel_parts",
+      text: `阶段 2/2：${frozenDeepNotes ? "已冻结深度思考结论，" : ""}并发生成 ${blueprint.parts.length} 个契约约束子部件...`
+    });
+
+    const settled = await Promise.all(
+      blueprint.parts.map((part, pIdx) => {
+        const partCustomAudio = Boolean(customAudio && part.isPrimaryAudio);
+        const boundCardId = part.sourceCardId || null;
+        const partCtx = compileGenerationContext({
+          prompt,
+          targetKind: "body",
+          budget: boundCardId ? (fidelityProfile.tier === "strict" ? 8600 : 7600) : 4200,
+          boundCardId,
+          explicitCardIds,
+          referenceFidelity: fidelityProfile.value,
+          stageSize: resolvedStageSize,
+          contract: blueprint,
+          blueprintPart: part,
+          cardStore: defaultCardStore
+        });
+        const hasBoundCard = Boolean(partCtx.boundCardMeta);
+        const chosenTarget = hasBoundCard && fidelityProfile.tier !== "creative"
+          ? (partCustomAudio ? cardBoundTargetWithAudio : cardBoundTargetVisualOnly)
+          : (partCustomAudio ? basePartTargetWithAudio : basePartTargetVisualOnly);
+        const partId = `${uniqueId}_p${pIdx + 1}_${part.role}`;
+        const sysMsg = chosenTarget.system;
+        const fidelityTailNote = hasBoundCard
+          ? (fidelityProfile.tier === "strict"
+              ? `【相关性 ${fidelityProfile.value}%·严格复刻】请高度忠实还原上方绑定参考卡的几何原语、粒子配方与视觉节奏！`
+              : fidelityProfile.tier === "creative"
+                ? `【相关性 ${fidelityProfile.value}%·自由原创】请以参考卡为灵感大胆原创独特造型与动态表现！`
+                : `务必严格继承上方绑定参考卡的几何原语、朝向与像素高对比层次！`)
+          : "";
+        // High-recency ordering: contract & task -> frozen notes -> FULL untruncated bound @card inheritance block -> strict output command
+        const usrMsg = [
+          partCtx.taskHeader || partCtx.contextPrompt,
+          chosenTarget.user,
+          frozenDeepNotes ? `<finalized_design_notes>\n${frozenDeepNotes.slice(0, 2600)}\n</finalized_design_notes>` : "",
+          partCtx.cardKnowledgeBlock ? `\n## 绑定参考卡完整基座与继承规范\n${partCtx.cardKnowledgeBlock}` : "",
+          `严格契约要求：导出 module.id="${partId}"，durationSec=${part.durationSec}，audio.material="${part.audioMaterial}"${partCustomAudio ? "（本部件为主音频核心，须实现高质量 audioFx(L, R, ctx)）" : "（辅助部件无需编写 audioFx，专注极致视觉剪影）"}。${fidelityTailNote}不要再输出思考过程，只输出一个 \`\`\`js ... \`\`\` 代码块。`
+        ].filter(Boolean).join("\n\n");
+
+        return generatePartCodeWithRetries({
+          cfg,
+          resolvedKind: "body",
+          uniqueId: partId,
+          systemPrompt: sysMsg,
+          userPrompt: usrMsg,
+          prompt: `${prompt} [${part.name}]`,
+          mode,
+          customAudio: partCustomAudio,
+          sketchContext: null,
+          initialThinking: "",
+          emit,
+          signal,
+          handoffSignal: null,
+          partInfo: part,
+          boundCardMeta: partCtx.boundCardMeta || null,
+          fidelityProfile,
+          stageSize: resolvedStageSize
+        }).then(r => ({ part, res: r }));
+      })
+    );
+
+    const okParts = [];
+    const failedErrors = [];
+    for (const item of settled) {
+      if (item.res?.ok) {
+        llmMs += item.res.llmMs || 0;
+        sandboxMs += item.res.sandboxMs || 0;
+        okParts.push({
+          role: item.part.role,
+          name: item.part.name,
+          zOrder: item.part.zOrder,
+          zone: item.part.zone,
+          frameStart: item.part.frameStart,
+          peakFrame: item.part.peakFrame,
+          frameEnd: item.part.frameEnd,
+          peakU: item.part.peakU,
+          fitToWindow: true,
+          anchorRef: item.part.anchorRef,
+          spatial: item.part.spatial,
+          localBox: item.part.localBox,
+          transform: item.res.resolvedTransform || item.part.defaultTransform,
+          audioMaterial: item.part.audioMaterial,
+          isPrimaryAudio: item.part.isPrimaryAudio,
+          entry: item.res.entry,
+          meta: item.res.meta
+        });
+      } else if (item.res?.cancelled) {
+        return { ok: false, cancelled: true, error: "已取消生成", resumeDraft: buildResumeDraft() };
+      } else if (item.res?.error) {
+        failedErrors.push(`${item.part.name}: ${item.res.error}`);
+      }
+    }
+
+    if (okParts.length > 0) {
+      okParts.sort((a, b) => (a.zOrder ?? 30) - (b.zOrder ?? 30));
+      return {
+        ok: true,
+        isJson: false,
+        edited: false,
+        mode,
+        referenceFidelity: fidelityProfile.value,
+        fidelityTier: fidelityProfile.tier,
+        targetKind: "body",
+        groupId,
+        blueprint,
+        contract: blueprint,
+        parts: okParts,
+        partialErrors: failedErrors,
+        matchedCards: compiledCtx.matchedCards,
+        tokenReport: compiledCtx.tokenReport,
+        entry: okParts[0].entry,
+        meta: okParts[0].meta,
+        timing: { totalMs: Date.now() - tStart, llmMs, sandboxMs }
+      };
+    }
+    if (failedErrors.length) {
+      emit({ stage: "fallback", text: `多部件并发降级为单体生成：${failedErrors[0]}` });
+    }
+  }
+
+  const built = buildPromptForTarget(resolvedKind, prompt, uniqueId, { mode, existingCode: "", customAudio, sketchContext, stageSize: resolvedStageSize });
+  const isDeepSingle = mode === "deep";
+  const enrichedSystem = built.system;
+  const deepThinkHint = isDeepSingle && !initialThinking && !built.isJson
+    ? "\n\n【深度思考要求】请先在 `<thinking>...</thinking>` 标签内简要梳理造型、像素层次与物理节奏（100-220字），再在标签外输出完整单一的 ```js ... ``` 代码块。"
+    : "";
+  const enrichedUser = `${compiledCtx.contextPrompt}\n\n${built.user}${deepThinkHint}`;
 
   const messages = [{
     role: "user",
-    content: initialThinking ? `${built.user}\n\n${buildThinkingHandoffMessage(initialThinking)}` : built.user
+    content: initialThinking ? `${enrichedUser}\n\n${buildThinkingHandoffMessage(initialThinking)}` : enrichedUser
   }];
   if (initialThinking) {
     emit({ stage: "handoff", chars: initialThinking.length, handoffReason: "resume" });
@@ -3026,13 +3843,16 @@ export async function generateVfxAsset({
     let raw = "";
     const tLlm = Date.now();
     emit({ stage: "llm_wait", attempt });
+    const disableThink = resolveModeThinkingFlag(mode, { initialThinking, attempt });
+    const singleBridge = createDeepThinkingStreamBridge(ev => emit({ ...ev, attempt }), !disableThink);
     try {
-      raw = await invokeModel(cfg, built.system, messages, {
+      raw = await invokeModel(cfg, enrichedSystem, messages, {
         mode,
-        onProgress: ev => emit({ ...ev, attempt }),
+        temperature: fidelityProfile.temperature,
+        onProgress: singleBridge,
         signal,
         handoffSignal: initialThinking ? null : handoffSignal,
-        forceDisableThinking: Boolean(initialThinking) || attempt > 1
+        forceDisableThinking: disableThink
       });
       llmMs += Date.now() - tLlm;
     } catch (err) {
@@ -3104,7 +3924,10 @@ export async function generateVfxAsset({
 
     emit({ stage: "sandbox", attempt });
     const tSb = Date.now();
-    const sandbox = await runSandboxTest(normalized, resolvedKind, 2500, customAudio, signal);
+    const sandbox = await runSandboxTest(normalized, resolvedKind, 2500, customAudio, signal, {
+      stageWidth: resolvedStageSize.width,
+      stageHeight: resolvedStageSize.height
+    });
     sandboxMs += Date.now() - tSb;
     if (sandbox.cancelled || signal?.aborted) return { ok: false, cancelled: true, error: "已取消生成", resumeDraft: buildResumeDraft() };
     if (!sandbox.ok) {
@@ -3116,33 +3939,32 @@ export async function generateVfxAsset({
       continue;
     }
 
-    // Passed all gates -> persist to projects/.generated/<kind>/<id>.js & manifest
-    const kindDir = path.join(GENERATED_DIR, resolvedKind);
-    fs.mkdirSync(kindDir, { recursive: true });
+    // Passed all gates -> persist via shared helper
     const assetId = isEdit ? uniqueId : (sandbox.meta.id || uniqueId);
-    if (isEdit && prevSourceForBackup) {
-      saveBackupSnapshot(resolvedKind, assetId, prevSourceForBackup);
-    }
-    const outPath = path.join(kindDir, `${assetId}.js`);
-    fs.writeFileSync(outPath, normalized, "utf8");
-
-    const manifest = readGeneratedManifest();
-    const prevEntry = manifest.assets.find(a => a.kind === resolvedKind && a.id === assetId);
-    const sketchData = sketchContext?.rawSketch || prevEntry?.sketchData || null;
-    const entry = {
-      kind: resolvedKind,
-      id: assetId,
-      name: sandbox.meta.name,
-      description: sandbox.meta.description || prompt.slice(0, 48),
+    const entry = saveVerifiedGeneratedAsset({
+      resolvedKind,
+      assetId,
+      normalized,
+      meta: sandbox.meta,
       prompt,
       mode,
-      hasBackup: hasBackupSnapshot(resolvedKind, assetId),
-      ...(sketchData ? { sketchData } : {}),
-      url: `/api/generated/module?kind=${encodeURIComponent(resolvedKind)}&id=${encodeURIComponent(assetId)}&v=${Date.now()}`,
-      createdAt: new Date().toISOString()
-    };
-    manifest.assets = [entry, ...manifest.assets.filter(a => !(a.kind === resolvedKind && a.id === assetId))];
-    writeGeneratedManifest(manifest);
+      sketchContext,
+      prevSourceForBackup,
+      isEdit,
+      stageSize: resolvedStageSize
+    });
+
+    const singleContract = resolvedKind === "body" && !isEdit
+      ? buildSinglePartContract({
+          prompt,
+          name: sandbox.meta?.name || entry.name,
+          role: "hero_core",
+          paletteId: sandbox.meta?.defaultPalette || "azure",
+          totalFrames: Math.max(16, Math.round((sandbox.meta?.durationSec || 1.0) * 24)),
+          audioMaterial: "impact",
+          stageSize: resolvedStageSize
+        })
+      : null;
 
     return {
       ok: true,
@@ -3151,6 +3973,44 @@ export async function generateVfxAsset({
       hasBackup: entry.hasBackup,
       mode,
       targetKind: resolvedKind,
+      ...(singleContract
+        ? {
+            groupId: `grp_${Date.now().toString(36)}`,
+            blueprint: singleContract,
+            contract: singleContract,
+            parts: [
+              {
+                role: singleContract.parts[0].role,
+                name: sandbox.meta?.name || entry.name,
+                zOrder: 30,
+                zone: "hero_body",
+                frameStart: singleContract.parts[0].frameStart,
+                peakFrame: singleContract.parts[0].peakFrame,
+                frameEnd: singleContract.parts[0].frameEnd,
+                peakU: singleContract.parts[0].peakU,
+                fitToWindow: true,
+                anchorRef: "center",
+                spatial: singleContract.parts[0].spatial,
+                localBox: singleContract.parts[0].localBox,
+                transform: {
+                  ...singleContract.parts[0].defaultTransform,
+                  ...(Array.isArray(sandbox.meta?.spatialMetrics?.centroid)
+                    ? {
+                        pivotX: Math.round(sandbox.meta.spatialMetrics.centroid[0]),
+                        pivotY: Math.round(sandbox.meta.spatialMetrics.centroid[1])
+                      }
+                    : {})
+                },
+                audioMaterial: "impact",
+                isPrimaryAudio: true,
+                entry,
+                meta: sandbox.meta
+              }
+            ]
+          }
+        : {}),
+      matchedCards: compiledCtx.matchedCards,
+      tokenReport: compiledCtx.tokenReport,
       entry,
       meta: sandbox.meta,
       attempts: attempt,

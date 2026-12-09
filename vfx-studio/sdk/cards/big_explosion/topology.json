@@ -1,0 +1,48 @@
+{
+  "groupRole": "big_explosion",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 3,
+    "dissipateFrame": 29
+  },
+  "parts": [
+    {
+      "role": "blast_dome",
+      "name": "白热穹顶与贴地气裙",
+      "zOrder": 24,
+      "frameStart": 0,
+      "peakFrame": 3,
+      "frameEnd": 16,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "mushroom_cap",
+      "name": "烈焰茎与翻滚蘑菇伞盖",
+      "zOrder": 34,
+      "frameStart": 2,
+      "peakFrame": 9,
+      "frameEnd": 29,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "blast_debris",
+      "name": "飞石燃块与高空火星",
+      "zOrder": 44,
+      "frameStart": 2,
+      "peakFrame": 7,
+      "frameEnd": 28,
+      "audioMaterial": "fire"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      54
+    ],
+    "impactPoint": [
+      64,
+      54
+    ],
+    "groundY": 104
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "heavy_cleave",
+  "name": "烈焰重劈裂地",
+  "triggers": [
+    "重劈",
+    "大剑下劈",
+    "裂地斩",
+    "heavy_cleave",
+    "cleave"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "重击",
+    "劈砍",
+    "裂地",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "重刃下劈",
+  "paletteId": "elem_fire",
+  "summary": "头顶寒芒起手，随后厚重炽热斩弧加速劈落地面：触发白闪、发光地裂、双向滚尘、碎石与升腾火星。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "cleave_arc",
+      "name": "高空重刃炽热斩弧",
+      "material": "steel",
+      "timing": "0-18"
+    },
+    {
+      "role": "ground_crack",
+      "name": "发光地裂与双向尘浪",
+      "material": "impact",
+      "timing": "6-24"
+    },
+    {
+      "role": "cleave_debris",
+      "name": "飞溅碎岩与升腾余烬",
+      "material": "fire",
+      "timing": "7-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

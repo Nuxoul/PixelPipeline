@@ -1,0 +1,28 @@
+appId: com.anormal.vfx.studio
+productName: Anormal VFX Studio
+directories:
+  output: dist-electron
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - "!vfx-studio/projects/**/*"
+extraResources:
+  - from: vfx-studio/sdk
+    to: vfx-studio/sdk
+  - from: vfx-studio/ai
+    to: vfx-studio/ai
+  - from: vfx-studio/host
+    to: vfx-studio/host
+mac:
+  category: public.app-category.graphics-design
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+    - portable
+linux:
+  target:
+    - AppImage

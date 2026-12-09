@@ -3,14 +3,39 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "./out/main/index.mjs",
   "description": "Zero-dependency four-layer white-box pixel VFX engine, procedural DSP audio synthesizer, and VFX Studio",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
     "start": "node vfx-studio/server.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "electron:dev": "electron-vite dev",
+    "electron:build": "electron-vite build",
+    "electron:pack": "electron-vite build && electron-builder --dir",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "doctor": "node vfx-studio/sdk/cli/vfx.mjs doctor",
     "setup": "node vfx-studio/sdk/cli/vfx.mjs doctor --fix",
     "validate": "node vfx-studio/sdk/cli/vfx.mjs validate"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "i18next": "^27.2.11",
+    "lucide-react": "^0.500.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.3",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "zustand": "^5.1.0"
   }
 }

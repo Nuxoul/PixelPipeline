@@ -1,6 +1,7 @@
 /**
- * Elements (Layer 1): 7-step hue-shifted ramp + continuous physical motion parameters +
+ * Elements (Layer 1): Colorless white-box physical motion parameters +
  * crisp pixel micro-physics `decorate()` + immutable audioKit ID.
+ * Color is strictly decoupled into Layer 0 Palettes (`sdk/assets/palettes/index.js`).
  */
 import { fbm2 } from "../../core/math.js";
 
@@ -9,7 +10,6 @@ const pick = (pts, rng) => pts[(rng() * pts.length) | 0];
 export const fire = {
   id: "fire", type: "element", name: "火", audioKit: "fire",
   description: "像素流火 · 顺势平流翻涌的连绵焰浪、负空间火洞与剥离火片",
-  palette: ["#1c0710", "#59131e", "#a8241d", "#e3561e", "#ff9524", "#ffe15e", "#fffbe0"],
   motion: { rise: -1.4, jitter: 2.2, breakup: 0.65, hollowCore: false },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
@@ -95,8 +95,7 @@ export const fire = {
 
 export const ice = {
   id: "ice", type: "element", name: "冰", audioKit: "ice",
-  description: "寒霜色阶 · 凝滞冻结 · 尖锐菱形冰晶棱刺与四芒寒芒",
-  palette: ["#061126", "#102b59", "#1a5596", "#2c93d4", "#68e1ff", "#ccf9ff", "#ffffff"],
+  description: "凝滞冻结 · 尖锐菱形冰晶棱刺与四芒寒芒",
   motion: { rise: 0, jitter: 0, breakup: 0.18, hollowCore: false },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
@@ -136,8 +135,7 @@ export const ice = {
 
 export const thunder = {
   id: "thunder", type: "element", name: "雷", audioKit: "thunder",
-  description: "高压雷紫色阶 · 锯齿瞬闪 · 分叉击穿电弧与电离星火",
-  palette: ["#11072e", "#2b1670", "#4d32cc", "#4c7cf5", "#7be8ff", "#e2fcff", "#fffff0"],
+  description: "锯齿瞬闪 · 分叉击穿电弧与电离星火",
   motion: { rise: 0, jitter: 2.6, breakup: 0.30, hollowCore: false },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
@@ -174,8 +172,7 @@ export const thunder = {
 
 export const venom = {
   id: "venom", type: "element", name: "毒", audioKit: "venom",
-  description: "酸腐毒绿色阶 · 重力粘稠下滴 · 腐蚀气泡与暗边毒珠",
-  palette: ["#130a21", "#1d3823", "#2d6e28", "#5bb828", "#a8ee36", "#e4ff82", "#fbffe0"],
+  description: "重力粘稠下滴 · 腐蚀气泡与暗边毒珠",
   motion: { rise: 1.5, jitter: 0.9, breakup: 0.52, hollowCore: false },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
@@ -201,8 +198,7 @@ export const venom = {
 
 export const voidElement = {
   id: "void", type: "element", name: "虚空", audioKit: "void",
-  description: "深渊暗紫色阶 · 黑曜空洞暗核 · 空间碎裂折射片与引力丝",
-  palette: ["#05010d", "#1d073b", "#4f127a", "#9924a8", "#e64292", "#ff99cc", "#fff0fa"],
+  description: "黑曜空洞暗核 · 空间碎裂折射片与引力丝",
   motion: { rise: -0.25, jitter: 0.5, breakup: 0.36, hollowCore: true },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;
@@ -235,8 +231,7 @@ export const voidElement = {
 
 export const holy = {
   id: "holy", type: "element", name: "圣辉", audioKit: "holy",
-  description: "帝王圣金色阶 · 轻盈上升神辉 · 十字星芒微粒与圣光尘埃",
-  palette: ["#1c1205", "#4a300c", "#8f5f16", "#d49a24", "#ffd24d", "#fff0a6", "#ffffff"],
+  description: "轻盈上升神辉 · 十字星芒微粒与圣光尘埃",
   motion: { rise: -0.85, jitter: 0.2, breakup: 0.24, hollowCore: false },
   decorate(surf, pts, ctx) {
     if (!pts.length) return;

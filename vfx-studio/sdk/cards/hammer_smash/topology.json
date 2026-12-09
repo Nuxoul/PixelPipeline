@@ -1,0 +1,48 @@
+{
+  "groupRole": "hammer_smash",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 6,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "hammer_wedge",
+      "name": "重锤下砸楔形动势",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 5,
+      "frameEnd": 12,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "force_dome",
+      "name": "力场冲击穹顶与地裂",
+      "zOrder": 24,
+      "frameStart": 4,
+      "peakFrame": 7,
+      "frameEnd": 22,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "smash_rubble",
+      "name": "高抛翻滚岩块与滚尘",
+      "zOrder": 45,
+      "frameStart": 5,
+      "peakFrame": 9,
+      "frameEnd": 24,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      66,
+      98
+    ],
+    "impactPoint": [
+      66,
+      98
+    ],
+    "groundY": 98
+  }
+}

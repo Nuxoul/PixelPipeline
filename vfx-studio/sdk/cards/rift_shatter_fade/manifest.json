@@ -1,0 +1,53 @@
+{
+  "format": "vfx-card/1",
+  "id": "rift_shatter_fade",
+  "name": "次元裂隙碎晶愈合",
+  "triggers": [
+    "裂隙",
+    "碎裂消散",
+    "碎晶",
+    "空间裂隙",
+    "玻璃碎",
+    "rift_shatter_fade",
+    "rift"
+  ],
+  "tags": [
+    "消散",
+    "奥术",
+    "裂隙",
+    "碎晶",
+    "空间",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "arcane",
+  "subCategory": "空间裂隙消散",
+  "paletteId": "amethyst",
+  "summary": "斜向撕开的黑曜暗核锯齿空间裂隙迸射 16 枚旋转亮暗碎晶并从两端急速拉链缝合，最终在闭合点炸出一颗清脆星芒彻底消散。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "void_rift",
+      "name": "黑曜暗核锯齿裂隙拉链缝合",
+      "material": "arcane",
+      "timing": "0-21"
+    },
+    {
+      "role": "crystal_shards",
+      "name": "旋转棱面碎晶与闭合星芒",
+      "material": "ice",
+      "timing": "1-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

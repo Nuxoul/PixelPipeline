@@ -1,0 +1,39 @@
+{
+  "groupRole": "healing_ring",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 6,
+    "dissipateFrame": 26
+  },
+  "parts": [
+    {
+      "role": "heal_wave",
+      "name": "落种与翡翠透视治愈波",
+      "zOrder": 18,
+      "frameStart": 0,
+      "peakFrame": 8,
+      "frameEnd": 24,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "plus_motes",
+      "name": "萌生升腾像素十字与光粒",
+      "zOrder": 38,
+      "frameStart": 5,
+      "peakFrame": 14,
+      "frameEnd": 26,
+      "audioMaterial": "arcane"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      88
+    ],
+    "impactPoint": [
+      64,
+      88
+    ],
+    "groundY": 88
+  }
+}

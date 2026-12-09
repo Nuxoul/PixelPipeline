@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "poison_cloud",
+  "name": "剧毒瘴雾蔓延",
+  "triggers": [
+    "毒雾蔓延",
+    "毒雾",
+    "瘴气",
+    "剧毒",
+    "poison_cloud",
+    "poison"
+  ],
+  "tags": [
+    "消散",
+    "自然",
+    "剧毒",
+    "烟雾",
+    "持续",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "water_nature_scifi",
+  "subCategory": "剧毒瘴气",
+  "paletteId": "elem_venom",
+  "summary": "复刻 patch-gg/pixelfx 贴地毒瘴：底部蔓延由内透出酸绿荧光的翻卷毒气浪，顶缘卷舌飘散并不断鼓破剧毒气泡。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "miasma_body",
+      "name": "贴地翻涌剧毒瘴雾层",
+      "material": "wind",
+      "timing": "0-23"
+    },
+    {
+      "role": "toxic_bubbles",
+      "name": "升腾毒气丝带与鼓破毒泡",
+      "material": "wind",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

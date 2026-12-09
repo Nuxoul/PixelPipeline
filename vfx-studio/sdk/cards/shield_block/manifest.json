@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "shield_block",
+  "name": "棱格能量护盾格挡",
+  "triggers": [
+    "护盾格挡",
+    "护盾",
+    "格挡",
+    "能量盾",
+    "shield_block",
+    "shield"
+  ],
+  "tags": [
+    "起势",
+    "防御",
+    "护盾",
+    "格挡",
+    "晶格",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "晶格护盾",
+  "paletteId": "azure",
+  "summary": "能量半穹顶格挡来袭冲击：菱形晶格全亮闪白、波纹沿穹面荡开、火花滑弹飞散，随后按晶格单元逐块熄灭。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "hex_dome",
+      "name": "菱格能量半穹顶与冲击波纹",
+      "material": "ice",
+      "timing": "0-21"
+    },
+    {
+      "role": "deflect_sparks",
+      "name": "受击点星芒与滑弹火星",
+      "material": "steel",
+      "timing": "1-19"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

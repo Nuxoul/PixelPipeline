@@ -1,0 +1,39 @@
+{
+  "groupRole": "zap_hit",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 2,
+    "dissipateFrame": 15
+  },
+  "parts": [
+    {
+      "role": "zap_knot",
+      "name": "过载锯齿电结与电灼纹",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 2,
+      "frameEnd": 13,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "ozone_sparks",
+      "name": "跳闪火星与臭氧青烟",
+      "zOrder": 46,
+      "frameStart": 1,
+      "peakFrame": 4,
+      "frameEnd": 15,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

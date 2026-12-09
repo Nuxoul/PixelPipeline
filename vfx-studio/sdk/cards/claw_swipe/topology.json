@@ -1,0 +1,39 @@
+{
+  "groupRole": "claw_swipe",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 5,
+    "dissipateFrame": 20
+  },
+  "parts": [
+    {
+      "role": "claw_rakes",
+      "name": "三道错峰利爪抓痕",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 5,
+      "frameEnd": 18,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "claw_flecks",
+      "name": "撕裂飞溅火星与滴落碎屑",
+      "zOrder": 44,
+      "frameStart": 2,
+      "peakFrame": 6,
+      "frameEnd": 20,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      68,
+      66
+    ],
+    "impactPoint": [
+      68,
+      66
+    ],
+    "groundY": 96
+  }
+}

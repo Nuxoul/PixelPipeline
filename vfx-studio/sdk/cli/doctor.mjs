@@ -340,6 +340,19 @@ export async function runDoctor(argv = []) {
     );
   }
 
+  // 5b. Earshot Dual-Track Physical Audio Engine
+  const earshotBin = findCommandPath("earshot");
+  if (earshotBin) {
+    add("earshot", "物理音效引擎 (earshot)", "OK", `已内置零依赖 12 轨 Recipe Forge，且检测到外部 CLI: ${earshotBin}`);
+  } else {
+    add(
+      "earshot",
+      "物理音效引擎 (earshot)",
+      "OK",
+      "已内置零依赖 12 轨物理合成 Forge + sfxCheck 质检（无需外部安装即可完整运行；可选装 earshot CLI 启用扩展采样）"
+    );
+  }
+
   // 6. AI Generation Channel (Local CLI + OpenAI-compatible HTTP API)
   if (opts.installCli) {
     const res = tryInstallLocalCli(opts.installCli, { quiet: opts.json });

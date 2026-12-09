@@ -1,0 +1,39 @@
+{
+  "groupRole": "blizzard_vortex",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "snow_funnel",
+      "name": "暴雪螺旋风带与寒光核心",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "orbit_crystals",
+      "name": "公转雪花冰粒与沸腾雪底",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "ice"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      68,
+      58
+    ],
+    "impactPoint": [
+      68,
+      58
+    ],
+    "groundY": 102
+  }
+}

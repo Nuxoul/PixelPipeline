@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "big_explosion",
+  "name": "三拍蘑菇云大爆炸",
+  "triggers": [
+    "大爆炸",
+    "蘑菇云",
+    "核爆",
+    "big_explosion",
+    "nuke"
+  ],
+  "tags": [
+    "消散",
+    "爆炸",
+    "蘑菇云",
+    "火焰",
+    "烟柱",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "巨型核爆",
+  "paletteId": "elem_fire",
+  "summary": "三拍史诗级地面大爆炸：1) 盲目白热半球穹顶 -> 2) 翻滚烈焰火球升腾形成蘑菇云伞盖与细柱 -> 3) 白色气裙扫地与重岩抛落。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "blast_dome",
+      "name": "白热穹顶与贴地气裙",
+      "material": "impact",
+      "timing": "0-16"
+    },
+    {
+      "role": "mushroom_cap",
+      "name": "烈焰茎与翻滚蘑菇伞盖",
+      "material": "fire",
+      "timing": "2-29"
+    },
+    {
+      "role": "blast_debris",
+      "name": "飞石燃块与高空火星",
+      "material": "fire",
+      "timing": "2-28"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

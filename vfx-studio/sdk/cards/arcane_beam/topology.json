@@ -1,0 +1,39 @@
+{
+  "groupRole": "arcane_beam",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 8,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "beam_core",
+      "name": "炽白奥术主光束与脉冲节",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "helical_strands",
+      "name": "双股缠绕螺旋能量丝与尾端火花",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 10,
+      "frameEnd": 23,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      112,
+      64
+    ],
+    "impactPoint": [
+      112,
+      64
+    ],
+    "groundY": 96
+  }
+}

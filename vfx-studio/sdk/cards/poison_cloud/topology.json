@@ -1,0 +1,39 @@
+{
+  "groupRole": "poison_cloud",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "miasma_body",
+      "name": "贴地翻涌剧毒瘴雾层",
+      "zOrder": 24,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "toxic_bubbles",
+      "name": "升腾毒气丝带与鼓破毒泡",
+      "zOrder": 38,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      82
+    ],
+    "impactPoint": [
+      64,
+      82
+    ],
+    "groundY": 96
+  }
+}

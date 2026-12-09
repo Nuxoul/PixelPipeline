@@ -1,0 +1,39 @@
+{
+  "groupRole": "shockwave",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 3,
+    "dissipateFrame": 22
+  },
+  "parts": [
+    {
+      "role": "ground_waves",
+      "name": "双层透视气浪波纹",
+      "zOrder": 14,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 20,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "dust_rubble",
+      "name": "贴地滚尘浪与弹跳岩屑",
+      "zOrder": 36,
+      "frameStart": 1,
+      "peakFrame": 6,
+      "frameEnd": 22,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      92
+    ],
+    "impactPoint": [
+      64,
+      92
+    ],
+    "groundY": 92
+  }
+}

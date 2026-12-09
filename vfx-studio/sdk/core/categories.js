@@ -24,6 +24,7 @@ export const ASSET_ROLE_LABELS = {
   projectile: "弹道飞行",
   beam: "激光射线",
   emitter: "循环状态",
+  composite: "复合部件",
   texture: "预设笔触",
   trait: "动态修饰",
   element: "物理粒子",
@@ -50,14 +51,14 @@ export const PLAYBACK_LABELS = {
 export const PIPELINE_MODES = ["pixel", "mc3d"];
 
 export const PIXEL_NODE_TYPES = new Set([
-  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter",
+  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter", "composite",
   "texture", "trait", "element", "palette", "mc_shader", "mc_postfx"
 ]);
 
 export const MC_NODE_TYPES = new Set(["mc_shader", "mc_postfx"]);
 
 export const LAYER_NODE_TYPES = new Set([
-  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter"
+  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter", "composite"
 ]);
 
 export function getElement(id) {

@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "allowJs": true,
+    "checkJs": false,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "baseUrl": ".",
+    "paths": {
+      "@sdk/*": ["vfx-studio/sdk/*"],
+      "@host/*": ["vfx-studio/host/*"],
+      "@ui/*": ["vfx-studio/ui/src/*"]
+    }
+  },
+  "include": [
+    "vfx-studio/ui/src/**/*",
+    "vfx-studio/host/**/*",
+    "vfx-studio/electron/**/*",
+    "vite.config.ts"
+  ]
+}

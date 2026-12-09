@@ -1,0 +1,39 @@
+{
+  "groupRole": "thunderclap",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 3,
+    "dissipateFrame": 22
+  },
+  "parts": [
+    {
+      "role": "forked_stabs",
+      "name": "六向刺地分叉雷弧与白闪",
+      "zOrder": 36,
+      "frameStart": 0,
+      "peakFrame": 3,
+      "frameEnd": 14,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "thunder_ring",
+      "name": "撕地冲击波与滚尘火星",
+      "zOrder": 20,
+      "frameStart": 1,
+      "peakFrame": 5,
+      "frameEnd": 22,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      72
+    ],
+    "impactPoint": [
+      64,
+      72
+    ],
+    "groundY": 98
+  }
+}

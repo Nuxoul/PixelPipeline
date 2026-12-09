@@ -1,0 +1,48 @@
+{
+  "groupRole": "holy_smite",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 7,
+    "dissipateFrame": 25
+  },
+  "parts": [
+    {
+      "role": "smite_mark",
+      "name": "地面圣印锁定与发光地裂",
+      "zOrder": 16,
+      "frameStart": 0,
+      "peakFrame": 7,
+      "frameEnd": 24,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "smite_hammer",
+      "name": "圣裁炽白光柱与十字圣徽",
+      "zOrder": 34,
+      "frameStart": 5,
+      "peakFrame": 8,
+      "frameEnd": 21,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "smite_debris",
+      "name": "震地气浪与飞溅石屑金芒",
+      "zOrder": 44,
+      "frameStart": 6,
+      "peakFrame": 9,
+      "frameEnd": 25,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      98
+    ],
+    "impactPoint": [
+      64,
+      98
+    ],
+    "groundY": 98
+  }
+}

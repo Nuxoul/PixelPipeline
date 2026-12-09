@@ -164,6 +164,11 @@ function extractPostFxConfig(graph, byId, registry, hasInk) {
   return cfg;
 }
 
+/**
+ * @param {any} fileObj
+ * @param {any} registry
+ * @param {any} [renderRes]
+ */
 export function compileMc3dScene(fileObj, registry, renderRes = null) {
   const graph = fileObj?.graph || { nodes: [], wires: [] };
   const byId = new Map(graph.nodes.map(n => [n.id, n]));
@@ -280,7 +285,7 @@ export function compileMc3dScene(fileObj, registry, renderRes = null) {
         jitter: elemDef.motion?.jitter ?? 0.5,
         breakup: elemDef.motion?.breakup ?? 0.35,
         hollowCore: Boolean(elemDef.motion?.hollowCore),
-        rgb: (elemDef.palette || []).map(x => {
+        rgb: (elemDef.palette || registry.get("palette", `elem_${elemDef.id}`)?.colors || palette?.colors || []).map(x => {
           const h = x.replace("#", "");
           return [parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255];
         })

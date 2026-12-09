@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "spell_charge",
+  "name": "奥术星核聚能",
+  "triggers": [
+    "奥术聚能",
+    "法术蓄力",
+    "聚能球",
+    "spell_charge"
+  ],
+  "tags": [
+    "起势",
+    "奥术",
+    "蓄力",
+    "能量球",
+    "魔法",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "arcane",
+  "subCategory": "奥术聚能",
+  "paletteId": "amethyst",
+  "summary": "奥术流光与星屑螺旋汇入中心，双层光环不断收缩坍缩进膨胀球核，表面噼啪游走秘法电弧随时待发。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "spiral_motes",
+      "name": "螺旋内吸奥术流光与收缩环",
+      "material": "wind",
+      "timing": "0-23"
+    },
+    {
+      "role": "charged_orb",
+      "name": "脉动奥术球核与游走秘法弧",
+      "material": "arcane",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

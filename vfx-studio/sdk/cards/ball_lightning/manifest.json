@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "ball_lightning",
+  "name": "游走球形雷球",
+  "triggers": [
+    "球形闪电",
+    "雷球",
+    "电球",
+    "ball_lightning"
+  ],
+  "tags": [
+    "过程",
+    "雷电",
+    "浮游",
+    "电球",
+    "持续",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "lightning",
+  "subCategory": "浮游雷球",
+  "paletteId": "elem_thunder",
+  "summary": "沿 8 字轨道漂浮的炽亮等离子雷球：表层不断向外甩出游走锯齿电弧与尾迹光屑，低掠时猛然电击地面。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "orb_core",
+      "name": "脉动等离子雷球与外射电弧",
+      "material": "lightning",
+      "timing": "0-23"
+    },
+    {
+      "role": "orb_wake",
+      "name": "游走光屑尾迹与触地放电",
+      "material": "lightning",
+      "timing": "0-23"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -1,0 +1,58 @@
+{
+  "format": "vfx-card/1",
+  "id": "flame_pillar",
+  "name": "炼狱烈焰光柱",
+  "triggers": [
+    "火柱",
+    "烈焰柱",
+    "炎柱",
+    "炼狱火柱",
+    "flame_pillar",
+    "fire_pillar"
+  ],
+  "tags": [
+    "过程",
+    "火焰",
+    "火柱",
+    "爆发",
+    "地裂",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "fire",
+  "subCategory": "喷发火柱",
+  "paletteId": "elem_fire",
+  "summary": "地面先裂出炽热岩缝渗出火舌，随即白热巨型烈焰柱轰然冲天咆哮、甩出焰团与碎岩，最后坍缩成翻滚像素浓烟。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "floor_cracks",
+      "name": "发光地裂与喷发气环",
+      "material": "impact",
+      "timing": "0-24"
+    },
+    {
+      "role": "fire_column",
+      "name": "白热咆哮烈焰柱",
+      "material": "fire",
+      "timing": "4-22"
+    },
+    {
+      "role": "pillar_smoke_debris",
+      "name": "飞溅焰团碎岩与坍缩滚烟",
+      "material": "fire",
+      "timing": "5-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

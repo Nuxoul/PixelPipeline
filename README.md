@@ -1,26 +1,43 @@
+**[English](README_EN.md)** | 简体中文
+
 # Anormal VFX Pix — 白模四层可组合像素特效引擎与 AI 锻造工作室
 
-**零外部依赖、纯 ES Module** 的程序化像素游戏特效（Pixel VFX）与同步程序化音效（DSP SFX）创作系统。  
-采用**「色板 → 元素粒子 → 动态修饰 → 形态对象」**正交四层白模架构，内置可视化节点编排器 **VFX Studio**、多曲线/可旋转椭圆分镜画板、AI 文生特效管道、Agent Skill 以及 **Minecraft（NetEase / 基岩版）2D/3D 导出与 WebGL1 实时预览管线**。
+核心渲染与音效 SDK **零运行时外部依赖、纯 ES Module** 的程序化像素游戏特效（Pixel VFX）与同步程序化音效（DSP SFX）创作系统。  
+采用**「色板 → 元素粒子 → 动态修饰 → 形态对象」**正交四层白模架构，配套 **VFX Studio V2.9** 哑光毛玻璃可视化节点工作台（Web + Electron 桌面端）、**60 套** PixelFX 动态参考卡画廊、自由非正方形画布与专业 PNG 精灵图导出工坊、多曲线/可旋转椭圆分镜画板、时空契约复合 AI 锻造管线，以及 **Minecraft（NetEase / 基岩版）2D/3D 导出与 WebGL1 实时预览管线**。
 
 ---
 
-## 最新更新说明 (What's New)
+## VFX Studio V2.9 界面预览 (UI Showcase)
 
-- **Codex 自定义 Provider HTTP/SSE 流式兼容（PR #2 · Contributed by [@ZYM-GAME](https://github.com/ZYM-GAME)）**：
-  - 在「AI 配置 → 本机 CLI → Codex」中新增可选的 **Codex HTTP/SSE 自定义 provider** 配置项，调用 `codex exec` 时以单次 `-c model_providers.<id>.supports_websockets=false` 覆写为 HTTP/SSE（不修改本机 `~/.codex/config.toml`），解决自定义 WebSocket provider 断流重连导致 35s 连通测试超时的问题，并在超时日志命中流断开时给出针对性排查指引。
-- **打破 AI 生成黑盒（实时详情抽屉、手动出代码、思考草稿接续）**：
-  - 文生特效弹窗与多曲线画板支持随时展开 **「详情 ▾」** 实时查看思考过程、生成代码与阶段日志；思考阶段可随时点击 **「立即出代码」** 跳过剩余思考直出代码；中断或失败后自动保留可微调的思考方案并支持 **「基于已思考继续生成」**；自动识别 `~/.claude/settings.json` 中的第三方 Anthropic 兼容端点走流式直连。
-- **Minecraft 2D/3D 桥接与 5-Pass 深度后处理管线（PR #1 · Contributed by [@Moki-fit](https://github.com/Moki-fit)）**：
-  - 新增 `vfx.mjs mc`（2D 翻转书粒子条带图集 + `particle.json` + WAV + `sound_definitions` 增量合并）与 `vfx.mjs mc3d`（参数化 `poly_mesh` + ES100/ES300 GLSL + 5-Pass 深度后处理 + Python 2.7 ModSDK 运行时 + 静态校验器）。
-  - VFX Studio 右侧舞台默认保持 **2D 像素** 预览，支持一键切换（打开 `mc3d` 模板自动切换）至 **3D MC** WebGL1 实时体素场景，内置 6 种 MC 3D 着色器节点、6 种深度后处理节点与 3 套 MC 3D 模板，并在无 WebGL1 环境下自动回退 2D。
-- **统一 AI 通道配置与流式生成加固**：
-  - 顶部常驻「AI 配置」弹窗，支持 **本机 CLI**（自动扫描 `claude` / `codex` / `gemini`）、**OpenAI 兼容 API** 与 **Anthropic 兼容 Messages API**，内置一键「测试连通性」。
-  - 全面升级为 SSE 流式传输 + 实时阶段进度显示 + 截断自动续写 + **5 帧沙箱视觉质量门禁** + 全链路一键「取消」。
-- **Windows / macOS / Linux 跨平台环境一键适配**：
-  - 新增 `npm run doctor` / `npm run setup` 零依赖环境检测与自动修复 CLI（含 `ffmpeg` 自动安装与路径探测），并新增 4 套 Boss 级旗舰白模主体。
+### 哑光毛玻璃节点工作台（2D 像素模式 · `@参考卡` 与四维相关性滑动条）
 
-完整按时间倒序的缺陷修复与版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+左侧 48px 导航轨直达工作台 / 参考卡画廊 / 设置；画布支持左键框选、悬停 `+` 无阻力连线、复合节点合并/拆分与快捷键 `F` 自动聚焦；右侧纯透明 2D 舞台提供 `32..512` 自由 `W×H` 画布尺寸调节与 `#9EFF00` 实时仿射变换手柄；底部毛玻璃胶囊集成三模式提示框、`@参考卡` 实时高亮及 **「创造性 ↔ 相关性」** 四维联动滑动条：
+
+![VFX Studio V2.9 Workbench](docs/assets/studio_canvas.png)
+
+### 60 套 PixelFX 生命周期 × 题材双轴动态参考卡画廊
+
+参考 MIT 开源项目 `patch-gg/pixelfx` 与 Sprite Fusion 全面锻造 **60 套**高工艺白模动态参考卡，按 **4 大生命周期阶段（起势 / 过程 / 消散 / 完整复合）× 10 大战斗题材** 联动筛选，所有卡片实时循环演示像素动画，支持右侧详情编辑、色板切换、自定义存卡及一键 `@引用到工作台`：
+
+![60-Card Dual-Axis Reference Gallery](docs/assets/reference_gallery.png)
+
+### 专业 PNG 精灵序列图导出工坊（自由分辨率与行列网格）
+
+面向不同游戏引擎对贴图分辨率、帧裁切与排布规格的差异化需求，提供双栏实时预览导出工坊：支持 **不裁边 / 全帧联合自动裁边(+留白) / 手动裁边**、**按单帧 `W×H` / 倍率或按总图尺寸反推**、**单行横排 / 单列竖排 / 自定义行列网格 (`Cols×Rows`)**、帧间距、**2 的幂次贴图对齐 (POT)** 以及 **像素锐利 (Nearest) / 平滑缩放 (Bilinear)**：
+
+![PNG Sprite Sheet Export Studio](docs/assets/sprite_export_studio.png)
+
+### 多曲线 & 可旋转椭圆分镜画板
+
+自由手绘自动平滑拟合（4 档平滑强度）、钢笔贝塞尔、可旋转圆/椭圆范围工具与单曲线独立备注，搭配错峰帧窗轨道，支持 **「AI 沿曲线生成复合主体」** 与 **「预设笔触」** 双模式：
+
+![Multi-Curve Sketch Studio](docs/assets/sketch_studio.png)
+
+### Minecraft 3D 着色器与 5-Pass 深度后处理实时编排
+
+顶部一键在 **2D 像素** 与 **3D MC** 模式间切换（打开 `mc3d` 模板自动切入），内置 6 种 MC 3D 网格着色器节点、6 种深度后处理节点（真·宽核泛光、深度地形打光、峰值冲击帧等）及 WebGL1 体素舞台实时渲染，一键导出网易/基岩版完整 RP + BP 资源包：
+
+![VFX Studio 3D MC Preview](docs/assets/studio_mc3d_preview.png)
 
 ---
 
@@ -44,46 +61,38 @@
 | :---: | :---: | :---: |
 | ![Dimensional Slash](docs/assets/dimensional_slash.gif) | ![Black Hole](docs/assets/black_hole.gif) | ![Xianxia Sword Array](docs/assets/xianxia_sword_array.gif) |
 
-### VFX Studio 可视化工作室
-
-**3D MC 着色器与 5-Pass 深度后处理实时编排**（默认 2D 像素视图，支持一键切换 `3D MC` 实时体素舞台并导出完整 RP + BP）：
-
-![VFX Studio 3D MC Preview](docs/assets/studio_mc3d_preview.png)
-
-**三栏节点编排与 2D 实时舞台预览**（支持纯特效 / 角色锚点预览、白模视图、序列帧与透明高清 MP4/PNG/WAV 一键导出）：
-
-![VFX Studio Canvas](docs/assets/studio_canvas.png)
-
-**多曲线 & 可旋转椭圆范围画板**（自由手绘自动平滑纠偏 + 稀疏锚点微调 + 中心拖拽旋转椭圆范围 + 多轨帧时间轴 + `Ctrl+Z` 撤销 + 文生特效 / 预设笔触双模式拆分）：
-
-![Multi-Curve Sketch Studio](docs/assets/sketch_studio.png)
-
-**右键画布文生特效节点**（按类型自动加载对应子 Skill + 静态安全门禁 + 5 帧沙箱视觉验收 + 零刷新热加载 + 局部精准修改与一键撤销）：
-
-![Text-to-VFX Popover](docs/assets/text_to_vfx.png)
-
 ---
 
 ## 核心特性
 
-1. **正交四层白模渲染管线**
-   - **形态对象 (Shape / Body / Ribbon / Projectile / Beam / Emitter)**：只负责 `128×128` 网格上的 `0..6` 阶白模亮度层级与 2D 速度场，零颜色耦合。
+1. **正交四层白模与混合像素内核（自由 `32..512` `W×H` 画布）**
+   - **形态对象 (Body / Composite / Ribbon / Projectile / Beam / Emitter)**：在可自由调节的 `32..512` 偶数像素 `W×H` 舞台（支持 `128×384` 超长竖幅、`384×128` 超宽横幅、既有 `128×128` 资产自动居中且缩放拖拽绝不裁边）上输出 `0..6` 阶硬像素索引、4×4 Bayer 抖动、暗核覆写与色板驱动半透明柔和烟雾，配合 `pixelfx-kit.js` 高阶几何原语与像素级逆向仿射变换内核。
    - **动态修饰 (Trait)**：拖尾残影、边缘电弧、FBM 侵蚀、星芒闪光等可叠加后处理层。
-   - **元素粒子 (Element)**：火、冰、雷、毒、虚空、圣光等物理微粒与声学材质。
-   - **7 阶色板 (Palette)**：明度单调递增的 7 阶像素色板，一键换色即可将同一白模切换为任意元素风格。
-2. **多曲线 & 范围分镜画板**
-   - **自由手绘平滑纠正**：绘制中实时稳笔滤波，松手后自动去回钩、无收缩平滑并以 Catmull-Rom 样条渲染，支持选择模式下拖动稀疏锚点与 `Ctrl+Z` / `Cmd+Z` 多步撤销。
-   - **圆 / 椭圆范围工具**：以圆心向外拖拽生成圆形（按住 `Shift`）或椭圆轮廓，支持中心平移、横纵半径缩放与自由角度旋转，专为地面法阵、冲击波、护盾等区域特效设计。
-   - **双模式拆分**：**「文生特效」**模式将多条轨迹/范围坐标、时间帧与自然语言备注直接打包驱动 `body-design` + `audio-design` Skill；**「预设笔触」**模式直接渲染并保存为可复用形态预设。
-3. **AI 文生特效 & 精准局部修改**
-   - 统一顶部「AI 配置」弹窗，支持 **本机 CLI**（自动检测 `claude` / `codex` / `gemini`）、**OpenAI 兼容 API** 与 **Anthropic 兼容 Messages API** 三通道及连通性测试。
-   - 支持 **快速 / 深度** 两档生成模式、SSE 实时进度流、一键取消、以及可选联读 `audio-design` Skill 生成专属 `audioFx()` 程序化 DSP 音效。
-   - 内置 `// @section` 代码区块索引与 `SEARCH/REPLACE` 局部补丁修改引擎，修改后自动备份支持一键撤销回退。
-   - 所有生成代码均经静态安全扫描 + 独立 Node `worker_threads` **5 帧沙箱视觉质量门禁**实跑验收，通过后零刷新热加载至节点库与画布。
-4. **遥测驱动三层程序化音效 (DSP)**
-   - 由视觉渲染帧自动输出 `impact / energy / headX / headY` 遥测曲线，实时烘焙 44.1kHz 立体声 WAV 音效，并在导出透明高清 MP4 时自动封装音画同步轨道。
-5. **Minecraft（NetEase / 基岩版）2D & 3D 导出桥接**
-   - 支持离线导出 2D 翻转书粒子（`vfx.mjs mc`）与 3D 参数化网格 + ES100/ES300 GLSL + 5-Pass 深度后处理 + Python 2.7 ModSDK 运行时（`vfx.mjs mc3d`），并在 Studio 内提供 `3D MC` 实时 WebGL1 预览切换。
+   - **元素粒子 (Element)**：纯白模无色物理微粒（浮力、抖动、破碎）与声学材质，颜色完全由独立色板连线解耦控制。
+   - **7 阶色板 (Palette)**：明度单调递增的 7 阶像素色板，一键换线即可切换全套技能配色。
+2. **60 套 `.vfxcard` PixelFX 参考卡生态 & 双轴画廊**
+   - 内置 **60 套**覆盖 10 大题材 × 4 大生命周期阶段（起势 12 / 过程 27 / 消散 17 / 完整复合 4）的白模动态参考卡，画廊引入 48 卡 LRU 帧缓存与视口懒渲染；支持选区一键存卡、便携 `.vfxcard.json` 导入导出与 `pixelfx` API-Firewall 外部片段适配。
+3. **时空契约复合 AI 锻造 + 「创造性 ↔ 相关性」四维滑动条**
+   - 统一支持 **本机 CLI**（自动扫描 `claude` / `codex` / `gemini` 与 `~/.claude/settings.json` 直连）、**OpenAI 兼容 API** 与 **Anthropic 兼容 Messages API**，内置快速/深度思考分流、实时详情抽屉、「立即出代码」接管与「基于已思考继续生成」。
+   - **Stage 1 时空契约 → Stage 2 并发锻造**：自动规划共享舞台坐标（原生适配当前 `W×H` 画布）、`zOrder` 遮挡序与活跃帧窗，按生命周期阶段定向绑定 `@参考卡` 源码；底部滑杆一杆联动模型温度、拓扑锁定、源码复刻深度与隐式配卡强度；所有代码经静态安全扫描 + 独立 Node Worker **5 帧像素审美与空间硬校验门禁**验收后热加载即时渲染。
+4. **多曲线 & 可旋转椭圆分镜画板**
+   - 自由手绘实时防抖与自动平滑拟合、贝塞尔曲线、可旋转圆/椭圆范围工具、单曲线独立备注与错峰时间轴，一键驱动 AI 沿轨迹与区域生成复合主体或保存可复用预设笔触。
+5. **专业 PNG 精灵图工坊、透明 MP4 与程序化物理 DSP 音效**
+   - 视觉渲染自动输出 `impact / energy / headX / headY` 遥测曲线，结合 `recipe-forge.js`（受 `earshot` 启发的多阶段物理建模合成）与 `sfxCheck` 确定性声学质检实时烘焙 44.1kHz 立体声 WAV；支持专业 PNG 精灵序列图导出工坊、WAV 导出与原比例非正方形高清透明 MP4 封装。
+6. **Minecraft（NetEase / 基岩版）2D & 3D 导出桥接 + Electron 桌面端**
+   - 支持离线导出 2D 翻转书粒子（`vfx.mjs mc`）与 3D 参数化网格 + ES100/ES300 GLSL + 5-Pass 深度后处理 + Python 2.7 ModSDK 运行时（`vfx.mjs mc3d`）；提供 Web HTTP 与 `electron-vite` 原生桌面端双运行形态，共享同一套运行时无关后端核心 (`vfx-studio/host/`)。
+
+---
+
+## 版本演进摘要 (Release Highlights)
+
+- **V2.9**：自由非正方形画布尺寸（`32..512` 任意 `W×H`、既有资产绝不裁边、AI Stage 1/2 与沙盒全链路原生适配、非正方形 MP4 导出）+ 专业 **PNG 精灵序列图导出工坊**（裁边策略 / 单帧或总图分辨率 / 自定义行列网格 / POT 对齐 / Nearest & Bilinear）。
+- **V2.8**：基于 MIT `patch-gg/pixelfx` 全面锻造 **60 套** 10 大题材 × 4 生命周期参考卡、混合像素内核 + `pixelfx-kit.js` 绘元库、底部 **「创造性 ↔ 相关性」** 四维滑动条、元素粒子节点卡片净化，以及彻底修复 AI 生成后后台烘焙竞态导致舞台未即时渲染的问题。
+- **V2.7 – V2.6**：`@参考卡` 源码零截断强继承与部件级定向绑定 (`sourceCardId`)、沙箱像素工艺防退化门禁、智能自动连色板、生命周期分类画廊与 4 大基础内置主体高工艺重写，以及 Stage 1 规划提速与断网/鉴权快速失败加固。
+- **V2.5 – V2.0**：全面重构为 React 19 + TypeScript + Zustand 哑光毛玻璃工作台与 Electron 桌面端；引入 48px 导航轨、悬停 `+` 无阻力连线、复合主体时空契约 (`vfx-composite-contract/1`)、共享舞台坐标体系、双栏多曲线标注画板、`.vfxcard` 生态、`earshot` 灵感 12 轨物理音效与 `sfxCheck` 声学门禁。
+- **社区 PR 合入**：PR #1（[@Moki-fit](https://github.com/Moki-fit)，Minecraft 2D/3D 桥接与 5-Pass 深度后处理）与 PR #2（[@ZYM-GAME](https://github.com/ZYM-GAME)，Codex 自定义 Provider HTTP/SSE 流式兼容）。
+
+完整按时间倒序的版本迭代与 Bug 修复日志请参阅 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
@@ -91,63 +100,71 @@
 
 ### 环境要求
 
-- **Node.js >= 20**（项目核心引擎与工作室服务端零 npm 依赖，无需 `npm install`）
-- **ffmpeg**（可选，仅导出 1024×1024 高清 MP4 时需要；PNG 序列帧与 WAV 导出无需 ffmpeg）
+- **Node.js >= 20**（核心引擎 `vfx-studio/sdk/` 与命令行工具零运行时 npm 依赖）
+- **ffmpeg**（可选，仅导出高清透明 MP4 时需要；PNG 精灵序列图与 WAV 音效导出无需 ffmpeg）
 - **AI 生成通道**（可选，以下任选其一）：
   - 本机已安装并登录 `claude` / `codex` / `gemini` CLI；或
-  - 在工作室弹窗设置中填写任意 OpenAI 兼容 API（Base URL / API Key / Model）。
+  - 在工作室左侧「设置」页面中填写任意 OpenAI 兼容或 Anthropic 兼容 API。
 
-### 环境检查与一键自动适配（Windows / macOS / Linux）
+### 1. 安装依赖、构建并启动 Web 工作台
 
 ```bash
 git clone https://github.com/AlanUncommon/anormal-vfx-pix.git
 cd anormal-vfx-pix
 
-# 1. 仅检查环境（Node 版本 / ESM 配置 / 资产完整性 / ffmpeg / AI 通道 / 端口）
-npm run doctor
+# 安装前端构建依赖并编译 V2 工作台界面
+npm install
+npm run build
 
-# 2. 自动补全适配环境（自动创建目录，并通过 winget/scoop/choco/brew 自动安装缺失的 ffmpeg）
-npm run setup
-
-# （可选）若需要同时安装本机 AI CLI，可指定 claude / codex / gemini：
-# node vfx-studio/sdk/cli/vfx.mjs setup --install-cli=claude
-```
-
-### 启动 VFX Studio
-
-```bash
+# 启动本地 VFX Studio 服务（自动兼容端口占用顺延）
 npm start
-# 或直接运行：node vfx-studio/server.mjs
 ```
 
-启动后浏览器访问：
+启动后在浏览器访问：
 
 ```text
 http://127.0.0.1:4180/app/
 ```
 
-### 快速上手流程
-
-1. **体验内置模板**：在左侧「工程文件」中打开任意 `.vfx.json`，右侧舞台即刻播放像素动画与同步音效。
-2. **自由组合节点**：切换到左侧「节点库」，将任意「形态对象 / 动态修饰 / 元素粒子 / 色板」拖入画布并连线，实时预览换色与叠加效果。
-3. **右键文生特效**：在画布空白处点击 **鼠标右键**（或点击底部输入框），选择生成类型并输入描述（如 `紫黑空间裂隙爆发`），自动生成并通过沙箱验收后直接热加载上画布。
-4. **多曲线分镜生成主体**：在节点库点击 `+ 自定义形态（打开多曲线画板）`，绘制方向轨迹与椭圆范围、拖动底部时间轴编排先后帧、填写每条备注（如 `无数飞剑沿着这个方向汇聚`），点击 **AI 生成特效主体** 即可在画板内实时预览与试听。
-5. **导出成品**：在右侧舞台面板点击导出 **PNG 序列帧图集**、**WAV 音效** 或 **1024×1024 透明高清 MP4**。
-
-> [!TIP]
-> **Codex 自定义 Provider 提示**：使用自定义 Codex provider 时，如果「测试连通性」提示响应流断开或重连，可在「AI 配置 → 本机 CLI → Codex」的 **Codex HTTP/SSE 自定义 provider** 中填写 Codex 配置里当前 `model_provider` 的 ID（例如 `custom`）。测试成功后保存，生成请求也会通过 HTTP/SSE 连接该 provider，且仅作用于工作室发起的 Codex 调用，不会改写本机 `~/.codex/config.toml`。
-
-### SDK 命令行校验
+### 2. 开发热重载、Electron 桌面端与自动化校验
 
 ```bash
-node vfx-studio/sdk/cli/vfx.mjs validate --all
+# 前端 Vite 开发热重载（配合 npm start 后端 API）
+npm run dev
+
+# 启动 Electron 桌面端开发预览 / 构建桌面产物 / 打包目录
+npm run electron:dev
+npm run electron:build
+npm run electron:pack
+
+# TypeScript 类型检查 + 全量自动化单元测试 (38 项)
+npm run typecheck
+npm test
+
+# 跨平台环境检测与自动修复（Windows / macOS / Linux，可自动安装 ffmpeg）
+npm run doctor
+npm run setup
 ```
 
-### 导出到我的世界（NetEase / 基岩版）
+### 3. 快速上手流程
 
-支持将任意 `.vfx.json` 离线导出为资源包可直接加载的 **2D 翻转书粒子**（垂直条带图集 + `particles/*.particle.json` + WAV 音效 + `sound_definitions` 增量合并），以及 **3D 参数化网格 + ES100/ES300 GLSL + 5-Pass 深度后处理（RP + BP）**：
+1. **体验内置模板**：展开左上角悬浮抽屉打开任意内置 `.vfx.json` 模板（如 `烈焰法球`、`黑洞奇点`、`3D 炽焰斩击`），右侧舞台即刻播放像素动画与同步音效。
+2. **无阻力四层连线**：悬停任意色板 / 元素 / 笔触 / 特性节点右侧，拖出 `+` 手柄接入目标主体节点；按 `F` 一键自动聚焦，左键拖框选中多主体可右键合并为复合节点。
+3. **参考卡联动 AI 锻造**：在左侧「参考库」浏览 60 套动态卡并一键 `@引用到工作台`，或直接在底部毛玻璃输入框键入 `@月牙` / `@剑` / `@雷落` 等触发词，调节 **「创造性 ↔ 相关性」** 滑杆，即可生成带时空契约与同步音效的复合像素特效。
+4. **自定义画布范围与多曲线分镜**：点击 2D 舞台右上角 `128×128 ▾` 自由切换 `128×384` 等非正方形尺寸（AI 生成同步适配）；或从节点库打开「多曲线造型画板」绘制轨迹与旋转椭圆驱动生成。
+5. **导出成品**：点击顶部绿色 **「导出」** 打开 **PNG 精灵序列图导出工坊**，自定义裁边、单帧/总图分辨率、行列网格、POT 对齐与采样算法；或一键导出 **WAV 音效**、**透明高清 MP4** 与 **MC 3D (RP+BP)**。
+
+> [!TIP]
+> **Codex 自定义 Provider 提示**：使用自定义 Codex provider 时，如果「测试连通性」提示响应流断开或重连，可在「设置 → AI 通道 → 本机 CLI → Codex」的 **Codex HTTP/SSE 自定义 provider** 中填写 Codex 配置里当前 `model_provider` 的 ID（例如 `custom`）。测试成功后保存，生成请求将以单次 `-c model_providers.<id>.supports_websockets=false` 通过 HTTP/SSE 连接，不会修改本机 `~/.codex/config.toml`。
+
+### 4. 零依赖 SDK CLI 与 Minecraft（NetEase / 基岩版）导出
+
+核心 SDK CLI 无需 `npm install`，有 Node.js >= 20 即可直接执行校验与离线批渲染：
 
 ```bash
+# 全量校验内置资产与模板音画一致性
+node vfx-studio/sdk/cli/vfx.mjs validate --all
+
 # 1. 导出单个 2D 翻转书粒子 → 暂存目录
 node vfx-studio/sdk/cli/vfx.mjs mc vfx-studio/sdk/templates/projectile_fireball.vfx.json out/mc --ns pixvfx --frame 64
 
@@ -160,28 +177,49 @@ node vfx-studio/sdk/cli/vfx.mjs mc3d vfx-studio/sdk/templates/mc3d_molten_slash.
 
 完整参数（`--pack`、`--anchor`、`--size`、`--fps`、`--material`、`--max-frame`）与 3D 着色器/后处理架构详见 [vfx-studio/docs/minecraft-bridge.md](vfx-studio/docs/minecraft-bridge.md)。
 
-更多版本迭代与 Bug 修复记录见 [CHANGELOG.md](CHANGELOG.md)。
-
 ---
 
 ## 目录结构
 
 ```text
 .
-├── vfx-studio/                     # VFX Studio 工作室与核心零依赖引擎
-│   ├── server.mjs                  # 本地 HTTP + 文件系统 + AI 生成 + MP4 导出服务
-│   ├── ai/                         # AI 文生特效管道、代码区块索引与 3 帧沙箱 Worker
-│   ├── app/                        # 前端可视化节点画布、多曲线画板、舞台预览与 Web Worker
-│   ├── sdk/                        # 零依赖纯 ESM 四层像素特效与 DSP 音效 SDK
-│   │   ├── core/                   # IndexSurface、贝塞尔/样条、管线、合成器、自定义形态引擎
-│   │   ├── assets/                 # 内置色板、元素粒子、动态修饰、条带笔触与爆发主体
-│   │   ├── audio/                  # 遥测驱动三层程序化 DSP 音频合成引擎
-│   │   ├── templates/              # 14 套内置战斗特效工程模板
-│   │   └── cli/                    # CLI 批量校验、渲染与 MC 资源包导出工具
-│   └── docs/                       # 像素特效设计原则 + Minecraft 桥接文档
+├── vfx-studio/                     # VFX Studio 工作室与核心零依赖像素引擎
+│   ├── server.mjs                  # Web HTTP 宿主入口（零运行时依赖，复用 host/core-handlers.mjs）
+│   ├── host/                       # 运行时无关 StudioHostBridge 接口与后端核心句柄
+│   ├── electron/                   # Electron Main + Preload IPC 桥与 vfx-asset:// 协议
+│   ├── ui/                         # V2 React 19 + TypeScript + Zustand 哑光毛玻璃工作台源码
+│   ├── ai/                         # AI 通道、context-engine、part-splitter、card-store、earshot-bridge 与 pixelfx 适配器
+│   ├── sdk/                        # 零依赖纯 ESM 四层像素特效、60 卡参考库与物理音效 SDK
+│   │   ├── core/                   # IndexSurface、pixelfx-kit、sprite-export、transform 仿射内核、vfx-file 与管线合成器
+│   │   ├── cards/                  # 60 套内置 .vfxcard 动态参考卡（4 生命周期 × 10 大题材）
+│   │   ├── assets/                 # 内置色板、无色元素粒子、动态修饰、条带笔触与旗舰爆发主体
+│   │   ├── audio/                  # recipe-forge 12 轨物理合音引擎、sfx-critic 声学质检与 DSP 内核
+│   │   ├── mc3d/                   # Minecraft 3D 参数化网格、ES100/ES300 GLSL、5-Pass 后处理与 WebGL1 舞台
+│   │   ├── templates/              # 18 套内置战斗与 3D MC 工程模板
+│   │   └── cli/                    # CLI 批量校验、无头渲染、doctor/setup 与 MC 资源包导出工具
+│   └── docs/                       # UI 规范 (ui-spec.md)、像素特效设计原则与 Minecraft 桥接文档
+├── tests/                          # 自动化单元与全链路回归测试 (node --test)
 ├── .agents/skills/                 # AI 锻造配套子 Skill（body/texture/trait/element/audio-design）
-└── docs/assets/                    # README 展示用动图与界面截图
+├── docs/assets/                    # README 展示用动图与 V2.9 高清界面截图
+├── NOTICE.md                       # 第三方开源许可声明与设计参考致谢
+├── CHANGELOG.md                    # 完整按时间倒序的版本更新与修复日志
+└── LICENSE                         # MIT License
 ```
+
+---
+
+## 开源参考与声明 (Open-Source Credits & Notices)
+
+本项目遵循透明、规范的开源归属原则，完整版权文本、移植边界与依赖许可清单详见 [NOTICE.md](NOTICE.md)：
+
+- **`patch-gg/pixelfx` & Hugo Duprez (Sprite Fusion)（MIT License）**：
+  - 上游仓库：<https://github.com/patch-gg/pixelfx> · 算法来源：<https://www.spritefusion.com/pixel-art-vfx>
+  - `vfx-studio/sdk/core/pixelfx-kit.js` 与 `vfx-studio/sdk/cards/*` 中标注 `"sourceType": "pixelfx-port"` 的 60 套内置参考卡，在 MIT 许可下移植适配了其程序化像素特效绘元、Bayer 4×4 有序抖动工作流、闭合弹道与确定性粒子/碎片模拟配方。
+  - **显式排除声明**：原仓库中非 MIT 许可的 `PatchPixel` 字体文件未包含、未引用亦未分发于本仓库任何位置。
+- **架构与设计理念参考（独立纯 JS 从零实现，无上游代码复制）**：
+  - **Priompt & DSPy / Ax**：启发了 `vfx-studio/ai/context-engine.mjs` 中的优先级 Token 预算、KV-Cache 静态前缀与 `L2 → L1 → L0` 渐进知识蒸馏设计。
+  - **Earshot（程序化物理音效工作流）**：启发了 `vfx-studio/sdk/audio/recipe-forge.js` 的四阶段物理声学合成配方与 `vfx-studio/ai/earshot-bridge.mjs` 的可选本机 CLI 桥接设计。
+- **前端与桌面端构建依赖**：核心引擎与服务端保持零运行时 npm 依赖；V2 工作台 UI 与 Electron 桌面端构建基于 **React**、**Zustand**、**Lucide React**、**Vite**、**TypeScript** 与 **Electron**（详见 [NOTICE.md](NOTICE.md)）。
 
 ---
 
@@ -191,7 +229,7 @@ node vfx-studio/sdk/cli/vfx.mjs mc3d vfx-studio/sdk/templates/mc3d_molten_slash.
 
 | 贡献者 | 主要贡献 |
 | :--- | :--- |
-| **[@AlanUncommon](https://github.com/AlanUncommon)** | 项目发起人与核心作者：四层白模像素特效引擎、程序化 DSP 音效引擎、VFX Studio 节点画布、多曲线/椭圆画板、统一 AI 锻造与 5 帧沙箱管线、跨平台 `doctor`/`setup` CLI |
+| **[@AlanUncommon](https://github.com/AlanUncommon)** | 项目发起人与核心作者：四层白模混合像素特效引擎、60 套参考卡生态、程序化物理 DSP 音效引擎、VFX Studio V2 节点工作台与桌面端、多曲线/椭圆画板、时空契约复合 AI 锻造与 5 帧沙箱门禁、自由画布与 PNG 精灵图工坊 |
 | **[@Moki-fit](https://github.com/Moki-fit)** | **PR #1**：集成 Minecraft（NetEase / 基岩版）2D 翻转书粒子导出（`vfx.mjs mc`）、3D 参数化网格 / ES100 GLSL / 5-Pass 深度后处理 / Python 2.7 ModSDK 导出管线（`vfx.mjs mc3d`）及 WebGL1 实时 `3D MC` 舞台预览 |
 | **[@ZYM-GAME](https://github.com/ZYM-GAME)** | **PR #2**：支持 Codex 自定义 provider 通过单次 `-c model_providers.<id>.supports_websockets=false` 切换 HTTP/SSE 流式连接，补充 provider ID 安全白名单校验、Codex 断流超时诊断提示与连通测试模型回显修正 |
 
@@ -199,13 +237,13 @@ node vfx-studio/sdk/cli/vfx.mjs mc3d vfx-studio/sdk/templates/mc3d_molten_slash.
 
 ## License
 
-MIT
+本项目采用 [MIT License](LICENSE) 开源；第三方组件与移植算法许可声明见 [NOTICE.md](NOTICE.md)。
 
 ---
 
 ## 交流群
 
-欢迎加入 **AnormalVFX 微信交流群**，交流像素特效创作、多曲线编排玩法、AI 通道配置与功能反馈：
+欢迎加入 **AnormalVFX 微信交流群**，交流像素特效创作、60 套参考卡与多曲线编排玩法、AI 通道配置与功能反馈：
 
 <div align="center">
   <img src="docs/assets/wechat_group_qr.jpg" alt="AnormalVFX 微信交流群二维码" width="260" />

@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "scythe_reap",
+  "name": "死神镰月暗斩",
+  "triggers": [
+    "镰斩",
+    "死神镰刀",
+    "暗月斩",
+    "scythe_reap",
+    "scythe"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "暗黑",
+    "镰刀",
+    "斩击",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "暗核重镰",
+  "paletteId": "elem_void",
+  "summary": "沉重巨大的暗核弯月横扫前方：黑曜暗腹配苍白寒刃，悬停片刻后从尾部撕裂成卷曲鬼雾与冷烟消散。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "dark_scythe_arc",
+      "name": "黑曜暗腹死神镰弧",
+      "material": "steel",
+      "timing": "0-20"
+    },
+    {
+      "role": "reap_vapour",
+      "name": "卷曲冷雾与鬼火残息",
+      "material": "wind",
+      "timing": "5-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

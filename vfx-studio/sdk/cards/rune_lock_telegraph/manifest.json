@@ -1,0 +1,52 @@
+{
+  "format": "vfx-card/1",
+  "id": "rune_lock_telegraph",
+  "name": "落点锁敌战术预警",
+  "triggers": [
+    "预警",
+    "锁敌",
+    "准星",
+    "落点预警",
+    "rune_lock_telegraph",
+    "telegraph"
+  ],
+  "tags": [
+    "起势",
+    "预警",
+    "Boss",
+    "锁敌",
+    "战术",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "arcane",
+  "subCategory": "锁敌预警",
+  "paletteId": "crimson",
+  "summary": "高精度战术锁敌地面预警盘：外圈虚线危险环展开，四角锁定准星急剧向中心扣合收紧并触发双拍红白高频警示闪烁。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "warning_disk",
+      "name": "地面危险警示透视盘",
+      "material": "arcane",
+      "timing": "0-19"
+    },
+    {
+      "role": "lock_brackets",
+      "name": "四角扣合锁定准星与脉冲",
+      "material": "steel",
+      "timing": "1-19"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

@@ -20,13 +20,17 @@ npm-debug.log*
 .env.*
 vfx-studio/projects/
 
-# Exports, Archives & Legacy Prototypes
+# Exports, Archives & Build Outputs
 out/
+dist-electron/
+vfx-studio/ui-dist/
 vfx-studio/promo/
 *.zip
 *.skill
 vfx-canvas/
 /*.ts
+!vite.config.ts
+!electron.vite.config.ts
 /*_prompt.md
 /*_spec.json
 

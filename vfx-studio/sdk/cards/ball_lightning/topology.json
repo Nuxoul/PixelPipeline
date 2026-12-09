@@ -1,0 +1,39 @@
+{
+  "groupRole": "ball_lightning",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "orb_core",
+      "name": "脉动等离子雷球与外射电弧",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "orb_wake",
+      "name": "游走光屑尾迹与触地放电",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 14,
+      "frameEnd": 23,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      78,
+      76
+    ],
+    "impactPoint": [
+      60,
+      66
+    ],
+    "groundY": 104
+  }
+}

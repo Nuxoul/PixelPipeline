@@ -1,0 +1,39 @@
+{
+  "groupRole": "fire_ring",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 4,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "scorch_ring",
+      "name": "地面焦灼火环波前",
+      "zOrder": 16,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 22,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "ring_flames",
+      "name": "波前跃动火舌与残烟",
+      "zOrder": 34,
+      "frameStart": 2,
+      "peakFrame": 9,
+      "frameEnd": 24,
+      "audioMaterial": "fire"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      84
+    ],
+    "impactPoint": [
+      64,
+      84
+    ],
+    "groundY": 84
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "groupRole": "chain_lightning",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 7,
+    "dissipateFrame": 21
+  },
+  "parts": [
+    {
+      "role": "chain_arcs",
+      "name": "三段跃迁主电链与接地支流",
+      "zOrder": 34,
+      "frameStart": 0,
+      "peakFrame": 7,
+      "frameEnd": 19,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "chain_nodes",
+      "name": "节点爆闪星芒与电火星",
+      "zOrder": 46,
+      "frameStart": 1,
+      "peakFrame": 8,
+      "frameEnd": 21,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      114,
+      52
+    ],
+    "impactPoint": [
+      114,
+      52
+    ],
+    "groundY": 96
+  }
+}

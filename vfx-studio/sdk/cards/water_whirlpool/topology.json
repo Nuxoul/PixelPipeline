@@ -1,0 +1,39 @@
+{
+  "groupRole": "water_whirlpool",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "vortex_water",
+      "name": "对数螺旋泡沫水涡与深眼",
+      "zOrder": 18,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "foam_flecks",
+      "name": "旋入白沫细丝与闪耀水光",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      68
+    ],
+    "impactPoint": [
+      64,
+      68
+    ],
+    "groundY": 96
+  }
+}

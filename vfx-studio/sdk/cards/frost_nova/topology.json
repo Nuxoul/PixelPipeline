@@ -1,0 +1,48 @@
+{
+  "groupRole": "frost_nova",
+  "beats": {
+    "anticipationFrame": 4,
+    "impactFrame": 8,
+    "dissipateFrame": 29
+  },
+  "parts": [
+    {
+      "role": "frost_charge",
+      "name": "旋聚六瓣雪花与寒霜地毯",
+      "zOrder": 18,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 27,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "crystal_rings",
+      "name": "三圈 3D 分面冰晶绽放",
+      "zOrder": 32,
+      "frameStart": 6,
+      "peakFrame": 12,
+      "frameEnd": 28,
+      "audioMaterial": "ice"
+    },
+    {
+      "role": "ice_shards_snow",
+      "name": "飞溅冰碴、星芒与寒雾",
+      "zOrder": 44,
+      "frameStart": 6,
+      "peakFrame": 10,
+      "frameEnd": 29,
+      "audioMaterial": "ice"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      82
+    ],
+    "impactPoint": [
+      64,
+      82
+    ],
+    "groundY": 100
+  }
+}

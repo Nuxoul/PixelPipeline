@@ -1,0 +1,39 @@
+{
+  "groupRole": "rune_lock_telegraph",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 13,
+    "dissipateFrame": 19
+  },
+  "parts": [
+    {
+      "role": "warning_disk",
+      "name": "地面危险警示透视盘",
+      "zOrder": 14,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 19,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "lock_brackets",
+      "name": "四角扣合锁定准星与脉冲",
+      "zOrder": 28,
+      "frameStart": 1,
+      "peakFrame": 13,
+      "frameEnd": 19,
+      "audioMaterial": "steel"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      86
+    ],
+    "impactPoint": [
+      64,
+      86
+    ],
+    "groundY": 96
+  }
+}

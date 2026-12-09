@@ -1,0 +1,56 @@
+{
+  "format": "vfx-card/1",
+  "id": "double_cross_slash",
+  "name": "双刃交叉连斩",
+  "triggers": [
+    "交叉斩",
+    "十字斩",
+    "双斩",
+    "double_cross_slash",
+    "double_slash"
+  ],
+  "tags": [
+    "过程",
+    "近战",
+    "连斩",
+    "交叉",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "melee",
+  "subCategory": "交叉连斩",
+  "paletteId": "crimson",
+  "summary": "下劈与反手上挑迅速交汇成 X 字：闭合瞬间双刃同闪炽白，交点炸出 8 向星芒与火星，留存虚线斩痕。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "slash_a",
+      "name": "第一段斜下斩弧",
+      "material": "steel",
+      "timing": "0-15"
+    },
+    {
+      "role": "slash_b",
+      "name": "第二段反手交叉弧",
+      "material": "steel",
+      "timing": "2-17"
+    },
+    {
+      "role": "cross_burst",
+      "name": "交点星爆与火星",
+      "material": "steel",
+      "timing": "4-19"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

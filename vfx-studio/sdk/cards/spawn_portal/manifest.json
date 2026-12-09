@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "spawn_portal",
+  "name": "次元传送地裂阵",
+  "triggers": [
+    "传送裂隙",
+    "传送门",
+    "召唤门",
+    "spawn_portal",
+    "portal"
+  ],
+  "tags": [
+    "起势",
+    "科幻",
+    "召唤",
+    "传送门",
+    "裂隙",
+    "pixelfx"
+  ],
+  "category": "status",
+  "phase": "anticipation",
+  "themeCategory": "water_nature_scifi",
+  "subCategory": "召唤传送",
+  "paletteId": "amethyst",
+  "summary": "复刻 patch-gg/pixelfx 召唤传送门：地面撕开旋转涡流裂口，涌出紫雾、火花与升腾光缕喷泉，召唤完成后猛然扭转闭合。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "portal_rift",
+      "name": "地面旋转暗核传送裂口",
+      "material": "arcane",
+      "timing": "0-26"
+    },
+    {
+      "role": "portal_fountain",
+      "name": "喷涌升腾光缕紫烟与星火",
+      "material": "wind",
+      "timing": "3-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

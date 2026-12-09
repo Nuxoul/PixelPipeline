@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "plasma_explosion",
+  "name": "等离子电弧能量爆",
+  "triggers": [
+    "等离子爆",
+    "等离子",
+    "能量爆",
+    "plasma_explosion",
+    "plasma"
+  ],
+  "tags": [
+    "消散",
+    "爆炸",
+    "科幻",
+    "能量",
+    "电弧",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "等离子爆裂",
+  "paletteId": "elem_thunder",
+  "summary": "无烟蓝紫纯能爆裂：白闪膨胀为中空减薄等离子壳层、双倾角景深冲击环、球表游走锯齿电弧与星屑迸射。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "plasma_shell",
+      "name": "膨胀减薄等离子能量壳",
+      "material": "lightning",
+      "timing": "0-19"
+    },
+    {
+      "role": "plasma_arcs",
+      "name": "倾角冲击环与表层电弧",
+      "material": "lightning",
+      "timing": "1-21"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

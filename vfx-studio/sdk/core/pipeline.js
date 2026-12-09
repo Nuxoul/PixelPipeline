@@ -1,10 +1,9 @@
 /**
- * Unified Multi-Layer VFX Pipeline (V6.3 — Performance Optimized)
- * - Hoists Bézier ribbon construction outside the frame loop
- * - Reuses scratch IndexSurface for body spatial transforms (zero per-frame alloc)
- * - Lazy BFS distance-field computation (skips unnecessary computeFields passes)
- * - Optional per-layer LRU frame cache (changing Layer A skips re-baking Layer B/C)
- * - Fast single-frame preview `renderClipFrame()` for 60fps interactive dragging
+ * Unified Multi-Layer VFX Pipeline (V7 — Multi-Part Affine Transforms & Incremental Preview)
+ * - Unified pixel-space affine transforms (x, y, scaleX, scaleY, rotationDeg, pivot, flip) across ALL layer kinds
+ * - Identity fast-path skips intermediate scratch surface copy
+ * - Reports tight per-layer pixel `bounds` in telemetry for Stage Transform Gizmo
+ * - Fast FNV-1a layer cache key + single-frame incremental preview `renderSingleFramePreview()`
  */
 import { IndexSurface } from "./index-surface.js";
 import { ArcCurve } from "./bezier.js";
@@ -14,6 +13,13 @@ import { renderBeamFrame } from "./beam.js";
 import { renderEmitterFrame } from "./emitter.js";
 import { renderCustomShapeFrame } from "./custom-shape.js";
 import { composeSurface } from "./compositor.js";
+import {
+  isIdentityTransform,
+  measureSurfaceBounds,
+  normalizeTransform,
+  transformPoint,
+  warpIndexSurface
+} from "./transform.js";
 import { clamp, easeOutCubic, easeInOutCubic, mulberry32 } from "./math.js";
 
 export const TRAIT_STAGES = ["trail", "surface", "deform", "overlay"];
@@ -75,7 +81,9 @@ function blendOver(dst, src) {
   }
 }
 
-function prepareLayer(layer, registry) {
+function prepareLayer(layer, registry, project) {
+  const W = project?.stage?.width || 128;
+  const H = project?.stage?.height || 128;
   const basePal = resolveLayerPalette(layer, registry);
   const baseElement = layer.elementId ? registry.get("element", layer.elementId) : null;
   const baseElementPal = layer.elementPaletteId ? (registry.get("palette", layer.elementPaletteId)?.rgb || null) : null;
@@ -99,8 +107,16 @@ function prepareLayer(layer, registry) {
   const motionCurve = (motionObj && motionObj.points?.length === 4 && (motionObj.enabled || layer.projectile?.path === "curve"))
     ? new ArcCurve(motionObj.points)
     : null;
+  const srcW = isBody ? (Number(body?.stageWidth) > 0 ? Number(body.stageWidth) : 128) : W;
+  const srcH = isBody ? (Number(body?.stageHeight) > 0 ? Number(body.stageHeight) : 128) : H;
+  const baseTf = normalizeTransform(layer.transform, layer, srcW, srcH);
   const hasStateful = traits.some(t => STATEFUL_TRAITS.has(t.def.id));
-  return { layer, kind, isBody, isRibbon, body, tex, ribbon, motionObj, motionCurve, basePal, baseElement, baseElementPal, traits, hasStateful };
+  return {
+    layer, kind, isBody, isRibbon, body, tex, ribbon,
+    srcW, srcH,
+    motionObj, motionCurve, baseTf,
+    basePal, baseElement, baseElementPal, traits, hasStateful
+  };
 }
 
 function applyMotionEasing(u, easing) {
@@ -111,81 +127,69 @@ function applyMotionEasing(u, easing) {
   return t;
 }
 
-function renderPreparedLayerFrame(prep, f, project, surf, tmpSurf, layerStates, outFront, outBack, registry) {
-  const { layer, kind, isBody, body, tex, ribbon, motionObj, motionCurve, basePal, baseElement, baseElementPal, traits } = prep;
+function drawBaseLayerShape(prep, f, project, targetSurf, registry) {
+  const { layer, kind, isBody, body, tex, ribbon, motionObj, motionCurve } = prep;
   const { width: W, height: H } = project.stage;
   const fps = project.clip.fps || 24;
   let tele = null;
   let impact = 0;
   let life = 0;
+  let motionDx = 0;
+  let motionDy = 0;
 
-  surf.clear();
   if (kind === "custom_shape") {
-    tele = renderCustomShapeFrame(surf, layer, registry, f);
+    if (layer.frameStart != null && f < layer.frameStart) return null;
+    if (layer.frameEnd != null && f > layer.frameEnd) return null;
+    tele = renderCustomShapeFrame(targetSurf, layer, registry, f);
     if (!tele) return null;
     life = clamp(f / Math.max(1, project.clip.frameCount - 1));
     impact = tele.impact || 0;
   } else if (kind === "projectile") {
-    tele = renderProjectileFrame(surf, layer, tex, f, motionCurve);
+    tele = renderProjectileFrame(targetSurf, layer, tex, f, motionCurve);
     if (!tele) return null;
     const fS = layer.frameStart ?? 1;
     const fE = Math.max(fS + 1, layer.frameEnd ?? 15);
     life = clamp((f - fS) / Math.max(1, fE - fS));
     impact = tele.impact || 0;
   } else if (kind === "beam") {
-    tele = renderBeamFrame(surf, layer, tex, f);
+    tele = renderBeamFrame(targetSurf, layer, tex, f);
     if (!tele) return null;
     const fS = layer.frameStart ?? 1;
     const tot = Math.max(4, (layer.chargeFrames ?? 4) + (layer.holdFrames ?? 8) + (layer.fadeFrames ?? 5));
     life = clamp((f - fS) / tot);
     impact = tele.impact || 0;
   } else if (kind === "emitter") {
-    tele = renderEmitterFrame(surf, layer, f, project.clip.frameCount, motionCurve);
+    if (layer.frameStart != null && f < layer.frameStart) return null;
+    if (layer.frameEnd != null && f > layer.frameEnd) return null;
+    tele = renderEmitterFrame(targetSurf, layer, f, project.clip.frameCount, motionCurve);
     if (!tele) return null;
     life = ((f % Math.max(1, project.clip.frameCount)) / Math.max(1, project.clip.frameCount));
     impact = tele.impact || 0;
   } else if (isBody) {
     if (!body) return null;
-    const localT = (f - (layer.frameStart || 0)) / fps;
-    if (localT < 0 || localT > body.durationSec) return null;
-    life = clamp(localT / Math.max(0.01, body.durationSec));
-    let ox = layer.offsetX || 0;
-    let oy = layer.offsetY || 0;
+    const fStart = layer.frameStart || 0;
+    if (f < fStart) return null;
+    if (layer.frameEnd != null && f > layer.frameEnd) return null;
+    const tScale = clamp(layer.timeScale ?? 1, 0.25, 4);
+    const dur = Math.max(0.05, body.durationSec || 0.8);
+    let localT;
+    if (layer.fitToWindow && layer.frameEnd != null && layer.frameEnd > fStart) {
+      const span = Math.max(1, layer.frameEnd - fStart);
+      const u = clamp((f - fStart) / span, 0, 1);
+      localT = clamp(u * dur * tScale, 0, dur);
+      life = u;
+    } else {
+      localT = ((f - fStart) / fps) * tScale;
+      if (localT < 0 || localT > body.durationSec) return null;
+      life = clamp(localT / Math.max(0.01, body.durationSec));
+    }
     if (motionCurve && motionObj?.enabled) {
       const mu = applyMotionEasing(life, motionObj.easing);
       const mp = motionCurve.at(mu);
-      ox += mp.x - W * 0.5;
-      oy += mp.y - H * 0.5;
+      motionDx = mp.x - W * 0.5;
+      motionDy = mp.y - H * 0.5;
     }
-    const sc = clamp(layer.scale ?? 1, 0.25, 2.5);
-    if (ox === 0 && oy === 0 && Math.abs(sc - 1) < 0.01) {
-      tele = body.draw(surf, localT) || null;
-    } else {
-      tmpSurf.clear();
-      tele = body.draw(tmpSurf, localT) || null;
-      if (tele) {
-        const cx = W * 0.5, cy = H * 0.5;
-        const inv = 1 / sc;
-        for (let y = 1; y < H - 1; y++) {
-          const sy = Math.round((y - cy - oy) * inv + cy);
-          if (sy < 1 || sy >= H - 1) continue;
-          const sRow = sy * W, dRow = y * W;
-          for (let x = 1; x < W - 1; x++) {
-            const sx = Math.round((x - cx - ox) * inv + cx);
-            if (sx < 1 || sx >= W - 1) continue;
-            const si = sRow + sx;
-            const lv = tmpSurf.level[si];
-            if (lv > 0) surf.put(x, y, lv, tmpSurf.flowX[si], tmpSurf.flowY[si], -1, tmpSurf.zone[si]);
-            if (tmpSurf.light[si] > 0.05) surf.light[dRow + x] += tmpSurf.light[si];
-          }
-        }
-        tele = {
-          ...tele,
-          headX: clamp((tele.headX - cx) * sc + cx + ox, 0, W),
-          headY: clamp((tele.headY - cy) * sc + cy + oy, 0, H)
-        };
-      }
-    }
+    tele = body.draw(targetSurf, localT) || null;
     if (!tele) return null;
     impact = tele.impact || 0;
   } else {
@@ -193,11 +197,52 @@ function renderPreparedLayerFrame(prep, f, project, surf, tmpSurf, layerStates, 
     const ll = layerLife(layer, f);
     life = ll.life;
     const tl = tex.timeline(life, ll.revealFrac);
-    tele = rasterizeRibbon(surf, ribbon, tex, tl, { seed: layer.seed, zSplit: layer.zSplit });
+    tele = rasterizeRibbon(targetSurf, ribbon, tex, tl, { seed: layer.seed, zSplit: layer.zSplit });
     if (!tele) return null;
     impact = f === layer.peakFrame ? 1 : (f === layer.peakFrame + 1 ? 0.65 : 0);
   }
 
+  return { tele, impact, life, motionDx, motionDy };
+}
+
+function renderPreparedLayerFrame(prep, f, project, surf, tmpSurf, layerStates, outFront, outBack, registry) {
+  const { layer, baseTf, basePal, baseElement, baseElementPal, traits, srcW, srcH } = prep;
+  const { width: W, height: H } = project.stage;
+  const hasMotionOffset = prep.isBody && prep.motionCurve && prep.motionObj?.enabled;
+  const sizeMismatch = srcW !== W || srcH !== H;
+  const needsWarp = sizeMismatch || hasMotionOffset || !isIdentityTransform(baseTf);
+
+  surf.clear();
+  let drawn;
+  if (!needsWarp) {
+    drawn = drawBaseLayerShape(prep, f, project, surf, registry);
+    if (!drawn) return null;
+  } else {
+    const srcSurf = sizeMismatch
+      ? (prep._srcSurf && prep._srcSurf.w === srcW && prep._srcSurf.h === srcH ? prep._srcSurf : (prep._srcSurf = new IndexSurface(srcW, srcH)))
+      : tmpSurf;
+    srcSurf.clear();
+    drawn = drawBaseLayerShape(prep, f, project, srcSurf, registry);
+    if (!drawn) return null;
+    const centerDx = sizeMismatch ? (W - srcW) * 0.5 : 0;
+    const centerDy = sizeMismatch ? (H - srcH) * 0.5 : 0;
+    const effTf = {
+      ...baseTf,
+      x: baseTf.x + centerDx + (hasMotionOffset ? drawn.motionDx : 0),
+      y: baseTf.y + centerDy + (hasMotionOffset ? drawn.motionDy : 0)
+    };
+    warpIndexSurface(srcSurf, surf, effTf);
+    const [hx, hy] = transformPoint(drawn.tele.headX ?? srcW * 0.5, drawn.tele.headY ?? srcH * 0.5, effTf);
+    const avgScale = (Math.abs(effTf.scaleX) + Math.abs(effTf.scaleY)) * 0.5;
+    drawn.tele = {
+      ...drawn.tele,
+      headX: clamp(hx, 0, W),
+      headY: clamp(hy, 0, H),
+      maxWidth: drawn.tele.maxWidth ? drawn.tele.maxWidth * avgScale : undefined
+    };
+  }
+
+  const { tele, impact, life } = drawn;
   const palettes = [basePal];
   const ctxBase = { frame: f, life, impact, seed: layer.seed || 101, tele, stage: project.stage };
   let fieldsDirty = true;
@@ -231,24 +276,58 @@ function renderPreparedLayerFrame(prep, f, project, surf, tmpSurf, layerStates, 
     fieldsDirty = true;
   }
 
+  const bounds = measureSurfaceBounds(surf);
   composeSurface(surf, palettes, outFront, outBack, 0.85);
-  return { layerId: layer.id, frame: f, impact, ...tele };
+  return {
+    layerId: layer.id,
+    parentCompositeId: layer.parentCompositeId || null,
+    frame: f,
+    impact,
+    bounds,
+    ...tele
+  };
 }
 
-function layerCacheKey(layer, W, H, N, fps, registry) {
+function hashStringFNV1a(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function layerCacheKey(layer, W, H, N, fps, registry, extraTag = "") {
   const pal = resolveLayerPalette(layer, registry);
-  return `${W}x${H}@${N}/${fps}|${JSON.stringify(layer)}|${pal[3]?.join(",") || ""}`;
+  const sig = `${W}x${H}@${N}/${fps}|${JSON.stringify(layer)}|${pal[3]?.join(",") || ""}${extraTag ? `|${extraTag}` : ""}`;
+  return `${layer.id}:${sig.length}:${hashStringFNV1a(sig)}`;
+}
+
+function orderLayersByZ(rawLayers) {
+  const hasExplicitZ = rawLayers.some(l => Number.isFinite(Number(l.zOrder)));
+  if (!hasExplicitZ) return rawLayers;
+  return rawLayers
+    .map((l, idx) => ({ l, idx, z: Number.isFinite(Number(l.zOrder)) ? Number(l.zOrder) : 30 }))
+    .sort((a, b) => (a.z - b.z) || (a.idx - b.idx))
+    .map(x => x.l);
 }
 
 /**
  * Full-clip deterministic render. Pass an optional `layerCache` Map to reuse
  * unchanged sibling layers across edits (LRU bounded to 48 entries).
  */
+/**
+ * @param {any} project
+ * @param {any} registry
+ * @param {any} [layerCache]
+ */
 export function renderClip(project, registry, layerCache = null) {
   const { width: W, height: H } = project.stage;
   const N = project.clip.frameCount;
   const fps = project.clip.fps || 24;
-  const layers = project.layers.filter(l => !l.hidden);
+  const rawLayers = orderLayersByZ(project.layers.filter(l => !l.hidden));
+  const hasSolo = rawLayers.some(l => l.solo);
+  const layers = hasSolo ? rawLayers.filter(l => l.solo) : rawLayers;
 
   const surf = new IndexSurface(W, H);
   const tmpSurf = new IndexSurface(W, H);
@@ -263,7 +342,7 @@ export function renderClip(project, registry, layerCache = null) {
     let cached = key ? layerCache.get(key) : null;
 
     if (!cached) {
-      const prep = prepareLayer(layer, registry);
+      const prep = prepareLayer(layer, registry, project);
       const layerStates = {};
       const lFrames = new Array(N);
       const lTele = [];
@@ -287,7 +366,6 @@ export function renderClip(project, registry, layerCache = null) {
         }
       }
     } else if (layerCache && key) {
-      // Touch LRU
       layerCache.delete(key);
       layerCache.set(key, cached);
     }
@@ -305,33 +383,82 @@ export function renderClip(project, registry, layerCache = null) {
 }
 
 /**
- * Ultra-fast single-frame preview for interactive curve/target/slider dragging.
- * Only renders `targetFrame` (plus up to 3 warm-up frames for stateful trail traits).
+ * Ultra-fast single-frame incremental preview for interactive Gizmo / slider dragging (< 1-3ms).
+ * Reuses per-(layer, frame) cached RGBA buffers when `frameLayerCache` is supplied.
  */
-export function renderClipFrame(project, registry, targetFrame) {
+/**
+ * @param {any} project
+ * @param {any} registry
+ * @param {number} targetFrame
+ * @param {any} [frameLayerCache]
+ */
+export function renderSingleFramePreview(project, registry, targetFrame, frameLayerCache = null) {
   const { width: W, height: H } = project.stage;
   const N = project.clip.frameCount;
+  const fps = project.clip.fps || 24;
   const fTarget = clamp(targetFrame, 0, N - 1);
-  const layers = project.layers.filter(l => !l.hidden);
+  const rawLayers = orderLayersByZ(project.layers.filter(l => !l.hidden));
+  const hasSolo = rawLayers.some(l => l.solo);
+  const layers = hasSolo ? rawLayers.filter(l => l.solo) : rawLayers;
+
   const surf = new IndexSurface(W, H);
   const tmpSurf = new IndexSurface(W, H);
   const front = new Uint8ClampedArray(W * H * 4);
   const back = new Uint8ClampedArray(W * H * 4);
+  const layerBoundsById = {};
+  const telemetry = [];
 
   for (const layer of layers) {
-    const prep = prepareLayer(layer, registry);
-    const layerStates = {};
-    if (prep.hasStateful) {
-      const startF = Math.max(layer.frameStart || 0, fTarget - 3);
-      for (let f = startF; f < fTarget; f++) {
-        // Warm up afterimage ring buffer without compositing intermediate frames
+    const fKey = frameLayerCache ? layerCacheKey(layer, W, H, N, fps, registry, `f=${fTarget}`) : null;
+    let entry = fKey ? frameLayerCache.get(fKey) : null;
+
+    if (!entry) {
+      const prep = prepareLayer(layer, registry, project);
+      const layerStates = {};
+      if (prep.hasStateful) {
+        const startF = Math.max(layer.frameStart || 0, fTarget - 3);
         const dummyF = new Uint8ClampedArray(W * H * 4);
         const dummyB = new Uint8ClampedArray(W * H * 4);
-        renderPreparedLayerFrame(prep, f, project, surf, tmpSurf, layerStates, dummyF, dummyB, registry);
+        for (let f = startF; f < fTarget; f++) {
+          renderPreparedLayerFrame(prep, f, project, surf, tmpSurf, layerStates, dummyF, dummyB, registry);
+        }
+      }
+      const lf = new Uint8ClampedArray(W * H * 4);
+      const lb = new Uint8ClampedArray(W * H * 4);
+      const tele = renderPreparedLayerFrame(prep, fTarget, project, surf, tmpSurf, layerStates, lf, lb, registry);
+      entry = { front: lf, back: lb, tele };
+      if (frameLayerCache && fKey) {
+        frameLayerCache.set(fKey, entry);
+        if (frameLayerCache.size > 128) {
+          const oldest = frameLayerCache.keys().next().value;
+          frameLayerCache.delete(oldest);
+        }
       }
     }
-    renderPreparedLayerFrame(prep, fTarget, project, surf, tmpSurf, layerStates, front, back, registry);
+
+    if (entry.tele) {
+      blendOver(front, entry.front);
+      blendOver(back, entry.back);
+      telemetry.push(entry.tele);
+      if (entry.tele.bounds) {
+        layerBoundsById[layer.id] = entry.tele.bounds;
+        if (layer.parentCompositeId) {
+          const prev = layerBoundsById[layer.parentCompositeId];
+          const b = entry.tele.bounds;
+          layerBoundsById[layer.parentCompositeId] = prev
+            ? {
+                minX: Math.min(prev.minX, b.minX),
+                minY: Math.min(prev.minY, b.minY),
+                maxX: Math.max(prev.maxX, b.maxX),
+                maxY: Math.max(prev.maxY, b.maxY)
+              }
+            : { ...b };
+        }
+      }
+    }
   }
 
-  return { front, back };
+  return { width: W, height: H, front, back, telemetry, layerBoundsById };
 }
+
+export const renderClipFrame = renderSingleFramePreview;

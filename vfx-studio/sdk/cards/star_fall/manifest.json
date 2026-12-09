@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "star_fall",
+  "name": "群星陨落天罚",
+  "triggers": [
+    "星陨天降",
+    "星陨",
+    "流星雨",
+    "star_fall",
+    "starfall"
+  ],
+  "tags": [
+    "过程",
+    "奥术",
+    "星辰",
+    "天降",
+    "AOE",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "arcane",
+  "subCategory": "群星天降",
+  "paletteId": "aurum",
+  "summary": "5 颗炽亮星辰拖曳长长星辉拖尾错峰斜坠地面，每颗落地皆触发白闪星爆、透视地面星环与四溅金芒火花。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "falling_stars",
+      "name": "五颗错峰流星与星辉长尾",
+      "material": "wind",
+      "timing": "0-21"
+    },
+    {
+      "role": "star_impacts",
+      "name": "落星地面星环与迸射火花",
+      "material": "arcane",
+      "timing": "4-28"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

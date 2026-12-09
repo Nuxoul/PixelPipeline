@@ -1,12 +1,36 @@
 /**
- * .vfx.json file format helpers: create, validate, and legacy migration.
- * Pure Pixel VFX node-graph contract shared by Studio App, server.mjs, and CLI.
+ * .vfx.json file format helpers: create, compile, validate, and legacy migration.
+ * Pure Pixel VFX node-graph contract shared by Studio App, server.mjs, Electron Host, and CLI.
  */
 import { ELEMENT_IDS, PIPELINE_MODES, PIXEL_NODE_TYPES } from "./categories.js";
+import { composeTransform, DEFAULT_TRANSFORM, normalizeTransform } from "./transform.js";
+import { BEAM_DEFAULTS, beamTotalFrames } from "./beam.js";
+import { PROJECTILE_DEFAULTS } from "./projectile.js";
+import { EMITTER_DEFAULTS } from "./emitter.js";
 import mcShaders from "../assets/mc-shaders/index.js";
 import mcPostFx from "../assets/mc-postfx/index.js";
 
 export const VFX_FILE_FORMAT = "vfx-file/1";
+
+export const MIN_STAGE_DIM = 32;
+export const MAX_STAGE_DIM = 512;
+
+/**
+ * @param {any} [stage]
+ * @returns {{ width: number, height: number }}
+ */
+export function normalizeStageSize(stage = null) {
+  const clampEven = (raw, fallback = 128) => {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    const clamped = Math.max(MIN_STAGE_DIM, Math.min(MAX_STAGE_DIM, Math.round(n)));
+    return Math.max(MIN_STAGE_DIM, Math.min(MAX_STAGE_DIM, Math.round(clamped / 2) * 2));
+  };
+  return {
+    width: clampEven(stage?.width, 128),
+    height: clampEven(stage?.height, 128)
+  };
+}
 
 function randId() {
   return Math.random().toString(36).slice(2, 10);
@@ -48,6 +72,7 @@ export function makeDefaultRibbonNode(id = "n_ribbon_1", x = 340, y = 120, name 
       frameEnd: 15,
       peakFrame: 10,
       zSplit: { enabled: false, at: 0.42, backFirst: true },
+      transform: { ...DEFAULT_TRANSFORM },
       geometry: {
         mode: "center",
         center: [[108, 108], [104, 24], [24, 16], [16, 86]],
@@ -84,6 +109,7 @@ export function makeDefaultProjectileNode(id = "n_proj_1", x = 340, y = 120, nam
       headRadius: 6,
       trailLen: 0.42,
       seed: 203,
+      transform: { ...DEFAULT_TRANSFORM },
       motion: makeDefaultMotion("projectile", false)
     }
   };
@@ -108,7 +134,8 @@ export function makeDefaultBeamNode(id = "n_beam_1", x = 340, y = 120, name = "�
       jagged: 0.15,
       pulseFreq: 2.0,
       endFlare: true,
-      seed: 307
+      seed: 307,
+      transform: { ...DEFAULT_TRANSFORM }
     }
   };
 }
@@ -130,6 +157,7 @@ export function makeDefaultEmitterNode(id = "n_emit_1", x = 340, y = 120, name =
       size: 2.2,
       center: [64, 68],
       seed: 409,
+      transform: { ...DEFAULT_TRANSFORM },
       motion: makeDefaultMotion("emitter", false)
     }
   };
@@ -160,6 +188,261 @@ export function makeDefaultMcPostFxNode(id = "n_post_1", assetId = "mc_bloom", x
     y,
     bypass: false,
     data: { assetId: def.id, params }
+  };
+}
+
+function resolveElementPalette(graph, byId, elemNodeId) {
+  const pw = graph.wires.find(x => x.to === elemNodeId && x.port === "palette");
+  const pn = pw ? byId.get(pw.from) : null;
+  return (pn && !pn.bypass && pn.type === "palette") ? (pn.data?.assetId || null) : null;
+}
+
+export function collectLayerNodeInputs(graph, byId, targetId) {
+  const incoming = graph.wires.filter(w => w.to === targetId);
+  let textureId = "crescent_blade";
+  let paletteId = null;
+  let elementId = null;
+  let elementPaletteId = null;
+  let shaderId = null;
+  let shaderParams = null;
+  const traits = [];
+  for (const w of incoming) {
+    const src = byId.get(w.from);
+    if (!src || src.bypass) continue;
+    if (w.port === "texture" && src.type === "texture") textureId = src.data?.assetId || "crescent_blade";
+    else if (w.port === "palette" && src.type === "palette") paletteId = src.data?.assetId || null;
+    else if (w.port === "shader" && src.type === "mc_shader") {
+      shaderId = src.data?.assetId || null;
+      shaderParams = { ...(src.data?.params || {}) };
+    } else if (w.port === "element" && src.type === "element") {
+      elementId = src.data?.assetId || null;
+      elementPaletteId = resolveElementPalette(graph, byId, src.id);
+    } else if (w.port === "trait" && src.type === "trait") {
+      const ew = graph.wires.find(x => x.to === src.id && x.port === "element");
+      const en = ew ? byId.get(ew.from) : null;
+      const validEl = en && !en.bypass && en.type === "element";
+      traits.push({
+        instanceId: src.id,
+        traitId: src.data?.assetId,
+        elementId: validEl ? en.data?.assetId : null,
+        paletteId: validEl ? resolveElementPalette(graph, byId, en.id) : null,
+        params: { ...(src.data?.params || {}) }
+      });
+    }
+  }
+  return { textureId, paletteId, elementId, elementPaletteId, shaderId, shaderParams, traits };
+}
+
+/**
+ * Single Canonical Graph-to-Clip Compiler shared by Studio App, React UI, Worker, and CLI.
+ * Normalizes `layer.transform` across all layer types and carries optional `groupId` / `role`.
+ */
+export function compileVfxFile(fileObj, registry = null) {
+  const graph = fileObj?.graph || { nodes: [], wires: [] };
+  const byId = new Map(graph.nodes.map(n => [n.id, n]));
+  const layers = [];
+  const stage = normalizeStageSize(fileObj?.stage);
+  const fps = fileObj?.playback?.fps || 24;
+  let frameCount = fileObj?.playback?.frames || 20;
+
+  const pushCompiledLayer = (n, inp, parentTransform = null, parentMeta = null) => {
+    if (!n || n.bypass) return;
+    const d = n.data || {};
+    let tfRefW = stage.width;
+    let tfRefH = stage.height;
+    if (n.type === "body") {
+      const def = registry?.get("body", d.assetId || "hit_burst");
+      tfRefW = Number(def?.stageWidth) > 0 ? Number(def.stageWidth) : 128;
+      tfRefH = Number(def?.stageHeight) > 0 ? Number(def.stageHeight) : 128;
+    }
+    const localTf = normalizeTransform(d.transform, d, tfRefW, tfRefH);
+    const mergedTf = parentTransform ? composeTransform(parentTransform, localTf, tfRefW, tfRefH) : localTf;
+    const commonMeta = {
+      groupId: d.groupId || parentMeta?.groupId || null,
+      parentCompositeId: parentMeta?.parentCompositeId || null,
+      role: d.role || null,
+      zOrder: Number.isFinite(Number(d.zOrder)) ? Number(d.zOrder) : (parentMeta?.zOrder ?? 30),
+      solo: Boolean(d.solo || parentMeta?.solo),
+      audioRecipe: d.audioRecipe || parentMeta?.audioRecipe || null,
+      transform: mergedTf
+    };
+
+    if (n.type === "custom_shape") {
+      const curves = d.curves || [];
+      for (const c of curves) frameCount = Math.max(frameCount, (c.frameEnd ?? 12) + 3);
+      if (d.frameCount) frameCount = Math.max(frameCount, d.frameCount);
+      if (d.frameEnd !== undefined) frameCount = Math.max(frameCount, Number(d.frameEnd) + 2);
+      layers.push({
+        id: n.id,
+        kind: "custom_shape",
+        name: d.name || "自定义形态",
+        hidden: false,
+        seed: d.seed || 501,
+        paletteId: inp.paletteId,
+        elementId: inp.elementId,
+        elementPaletteId: inp.elementPaletteId,
+        frameStart: d.frameStart,
+        frameEnd: d.frameEnd,
+        curves,
+        traits: inp.traits,
+        ...commonMeta
+      });
+    } else if (n.type === "ribbon" || n.type === "curve") {
+      const hasTexWire = Boolean(inp.textureId && inp.textureId !== "crescent_blade") || graph.wires.some(w => w.to === n.id && w.port === "texture");
+      const fEnd = d.frameEnd ?? 15;
+      frameCount = Math.max(frameCount, fEnd + 3);
+      layers.push({
+        id: n.id,
+        kind: "ribbon",
+        name: d.name || "条带斩击",
+        hidden: false,
+        seed: d.seed || 101,
+        textureId: hasTexWire ? inp.textureId : (d.brushId || inp.textureId || "crescent_blade"),
+        paletteId: inp.paletteId,
+        elementId: inp.elementId,
+        elementPaletteId: inp.elementPaletteId,
+        frameStart: d.frameStart ?? 5,
+        frameEnd: fEnd,
+        peakFrame: d.peakFrame ?? 10,
+        zSplit: d.zSplit || { enabled: false, at: 0.42, backFirst: true },
+        geometry: d.geometry || makeDefaultRibbonNode().data.geometry,
+        traits: inp.traits,
+        ...commonMeta
+      });
+    } else if (n.type === "projectile") {
+      const hasTex = Boolean(inp.textureId && inp.textureId !== "crescent_blade") || graph.wires.some(w => w.to === n.id && w.port === "texture");
+      const fEnd = d.frameEnd ?? PROJECTILE_DEFAULTS.frameEnd;
+      frameCount = Math.max(frameCount, fEnd + 4);
+      layers.push({
+        id: n.id,
+        kind: "projectile",
+        name: d.name || "弹道飞行",
+        hidden: false,
+        seed: d.seed || PROJECTILE_DEFAULTS.seed,
+        textureId: hasTex ? inp.textureId : null,
+        paletteId: inp.paletteId,
+        elementId: inp.elementId,
+        elementPaletteId: inp.elementPaletteId,
+        projectile: d,
+        motion: d.motion || null,
+        frameStart: d.frameStart ?? PROJECTILE_DEFAULTS.frameStart,
+        frameEnd: fEnd,
+        traits: inp.traits,
+        ...commonMeta
+      });
+    } else if (n.type === "beam") {
+      const hasTex = Boolean(inp.textureId && inp.textureId !== "crescent_blade") || graph.wires.some(w => w.to === n.id && w.port === "texture");
+      const fStart = d.frameStart ?? BEAM_DEFAULTS.frameStart;
+      frameCount = Math.max(frameCount, fStart + beamTotalFrames(d) + 2);
+      layers.push({
+        id: n.id,
+        kind: "beam",
+        name: d.name || "激光射线",
+        hidden: false,
+        seed: d.seed || BEAM_DEFAULTS.seed,
+        textureId: hasTex ? inp.textureId : null,
+        paletteId: inp.paletteId,
+        elementId: inp.elementId,
+        elementPaletteId: inp.elementPaletteId,
+        beam: d,
+        frameStart: fStart,
+        chargeFrames: d.chargeFrames ?? BEAM_DEFAULTS.chargeFrames,
+        holdFrames: d.holdFrames ?? BEAM_DEFAULTS.holdFrames,
+        fadeFrames: d.fadeFrames ?? BEAM_DEFAULTS.fadeFrames,
+        traits: inp.traits,
+        ...commonMeta
+      });
+    } else if (n.type === "emitter") {
+      if (d.frameEnd !== undefined) frameCount = Math.max(frameCount, Number(d.frameEnd) + 1);
+      layers.push({
+        id: n.id,
+        kind: "emitter",
+        name: d.name || "循环状态",
+        hidden: false,
+        seed: d.seed || EMITTER_DEFAULTS.seed,
+        paletteId: inp.paletteId,
+        elementId: inp.elementId,
+        elementPaletteId: inp.elementPaletteId,
+        frameStart: d.frameStart,
+        frameEnd: d.frameEnd,
+        emitter: d,
+        motion: d.motion || null,
+        traits: inp.traits,
+        ...commonMeta
+      });
+    } else if (n.type === "body") {
+      const bodyId = d.assetId || "hit_burst";
+      const def = registry?.get("body", bodyId);
+      const bodyFrames = Math.max(12, Math.round((def?.durationSec || 0.8) * fps));
+      const fStart = d.frameStart ?? 0;
+      const explicitEnd = d.frameEnd !== undefined ? Number(d.frameEnd) : null;
+      frameCount = Math.max(frameCount, explicitEnd !== null ? explicitEnd + 1 : fStart + bodyFrames);
+      layers.push({
+        id: n.id,
+        kind: "body",
+        name: d.name || def?.name || bodyId,
+        hidden: false,
+        seed: d.seed || 109,
+        bodyId,
+        paletteId: inp.paletteId,
+        elementId: inp.elementId,
+        elementPaletteId: inp.elementPaletteId,
+        frameStart: fStart,
+        frameEnd: explicitEnd,
+        peakFrame: d.peakFrame !== undefined ? Number(d.peakFrame) : null,
+        fitToWindow: Boolean(d.fitToWindow),
+        timeScale: d.timeScale ?? 1,
+        offsetX: d.offsetX ?? 0,
+        offsetY: d.offsetY ?? 0,
+        scale: d.scale ?? 1,
+        motion: d.motion || null,
+        traits: inp.traits,
+        ...commonMeta
+      });
+    }
+  };
+
+  for (const n of graph.nodes) {
+    if (n.bypass) continue;
+    if (n.type === "composite") {
+      const parentInp = collectLayerNodeInputs(graph, byId, n.id);
+      const parentTf = normalizeTransform(n.data?.transform, n.data, stage.width, stage.height);
+      const contractTotal = Number(n.data?.contract?.totalFrames);
+      if (Number.isFinite(contractTotal) && contractTotal > 0) {
+        frameCount = Math.max(frameCount, contractTotal);
+      }
+      const parentMeta = {
+        groupId: n.data?.groupId || n.id,
+        parentCompositeId: n.id,
+        zOrder: Number.isFinite(Number(n.data?.zOrder)) ? Number(n.data.zOrder) : 30,
+        solo: Boolean(n.data?.solo),
+        audioRecipe: n.data?.audioRecipe || null
+      };
+      const children = Array.isArray(n.data?.children) ? n.data.children : [];
+      const sortedChildren = children
+        .map((ch, idx) => ({ ch, idx, z: Number.isFinite(Number(ch?.data?.zOrder)) ? Number(ch.data.zOrder) : 30 }))
+        .sort((a, b) => (a.z - b.z) || (a.idx - b.idx))
+        .map(x => x.ch);
+      for (const ch of sortedChildren) {
+        pushCompiledLayer(ch, parentInp, parentTf, parentMeta);
+      }
+    } else {
+      pushCompiledLayer(n, collectLayerNodeInputs(graph, byId, n.id));
+    }
+  }
+
+  // Stable deterministic zOrder sort across all compiled layers
+  const orderedLayers = layers
+    .map((l, idx) => ({ l, idx, z: Number.isFinite(Number(l.zOrder)) ? Number(l.zOrder) : 30 }))
+    .sort((a, b) => (a.z - b.z) || (a.idx - b.idx))
+    .map(x => x.l);
+
+  return {
+    id: fileObj?.id || "clip",
+    name: fileObj?.name || "未命名特效",
+    stage,
+    clip: { frameCount: Math.min(96, frameCount), fps },
+    layers: orderedLayers
   };
 }
 
@@ -273,7 +556,7 @@ export function createVfxFile(presetOrOpts = "curve", maybeOpts = {}) {
     const palId = preset === "aoe" ? "crimson" : "aurum";
     defaultGraph = {
       nodes: [
-        { id: "n_body_1", type: "body", x: 340, y: 120, data: { assetId: bodyId, frameStart: 0, offsetX: 0, offsetY: 0, scale: 1.0 } },
+        { id: "n_body_1", type: "body", x: 340, y: 120, data: { assetId: bodyId, frameStart: 0, offsetX: 0, offsetY: 0, scale: 1.0, transform: { ...DEFAULT_TRANSFORM } } },
         { id: "n_pal_1", type: "palette", x: 70, y: 140, data: { assetId: palId } }
       ],
       wires: [
@@ -314,6 +597,8 @@ export function createVfxFile(presetOrOpts = "curve", maybeOpts = {}) {
     },
     graph: defaultGraph,
     stage: {
+      width: normalizeStageSize(opts.stage).width,
+      height: normalizeStageSize(opts.stage).height,
       scene: opts.stage?.scene || "cathedral",
       target: opts.stage?.target || "dummy",
       zoom: opts.stage?.zoom ?? 2,

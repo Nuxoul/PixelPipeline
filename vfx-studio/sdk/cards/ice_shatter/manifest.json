@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "ice_shatter",
+  "name": "玄冰碎裂崩解",
+  "triggers": [
+    "碎冰崩裂",
+    "碎冰",
+    "破冰",
+    "ice_shatter"
+  ],
+  "tags": [
+    "消散",
+    "寒冰",
+    "碎裂",
+    "冰块",
+    "受击",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "ice",
+  "subCategory": "碎冰崩解",
+  "paletteId": "elem_ice",
+  "summary": "多面冰晶块受击震颤并蔓延锯齿裂纹，白闪炸开为旋转弹跳的亮暗冰块与飘散寒雾尘浪。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "ice_block",
+      "name": "震颤开裂多面冰晶核",
+      "material": "ice",
+      "timing": "0-9"
+    },
+    {
+      "role": "shatter_chunks",
+      "name": "爆散旋转冰块与寒雾",
+      "material": "ice",
+      "timing": "5-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

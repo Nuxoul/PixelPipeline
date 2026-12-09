@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "parry_clash",
+  "name": "格挡弹反金芒",
+  "triggers": [
+    "格挡弹反",
+    "弹反",
+    "拼刀",
+    "parry_clash",
+    "parry"
+  ],
+  "tags": [
+    "消散",
+    "拼刀",
+    "弹反",
+    "火花",
+    "金芒",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "explosion_impact",
+  "subCategory": "拼刀弹反",
+  "paletteId": "aurum",
+  "summary": "双刃交锋瞬爆 X 字白刃闪光、清脆四角大星芒与断裂圆环，随后向斜上方喷涌扇形金色火花瀑布并弹地熄灭。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "parry_flash",
+      "name": "X 字拼刀光刃与大星芒",
+      "material": "steel",
+      "timing": "0-11"
+    },
+    {
+      "role": "gold_sparks",
+      "name": "扇形金色火星瀑布",
+      "material": "steel",
+      "timing": "0-20"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

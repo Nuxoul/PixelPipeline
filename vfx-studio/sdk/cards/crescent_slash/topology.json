@@ -1,0 +1,48 @@
+{
+  "groupRole": "crescent_slash",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 4,
+    "dissipateFrame": 18
+  },
+  "parts": [
+    {
+      "role": "echo_arc",
+      "name": "内层刀风回声弧",
+      "zOrder": 20,
+      "frameStart": 1,
+      "peakFrame": 5,
+      "frameEnd": 14,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "main_slash",
+      "name": "主弯月白刃斩弧",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 16,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "slash_sparks",
+      "name": "斩末星芒与弹跳火星",
+      "zOrder": 45,
+      "frameStart": 2,
+      "peakFrame": 5,
+      "frameEnd": 18,
+      "audioMaterial": "steel"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      93,
+      66
+    ],
+    "impactPoint": [
+      87,
+      73
+    ],
+    "groundY": 96
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "holy_pillar",
+  "name": "天穹圣阳扇光柱",
+  "triggers": [
+    "圣光之柱",
+    "圣光柱",
+    "天穹圣光",
+    "圣阳光柱",
+    "holy_pillar"
+  ],
+  "tags": [
+    "过程",
+    "圣光",
+    "光柱",
+    "光束",
+    "大招",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "holy",
+  "subCategory": "天穹圣阳",
+  "paletteId": "elem_holy",
+  "summary": "天顶如虹膜般绽开炽亮圣阳，7 道扇形圣光束自天穹汇聚倾泻至地面圣印、脉动闪耀后优雅合拢升空。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "sun_iris",
+      "name": "天顶圣阳虹膜与刻度光芒",
+      "material": "arcane",
+      "timing": "0-26"
+    },
+    {
+      "role": "fan_shafts",
+      "name": "七道扇形汇聚圣光柱",
+      "material": "arcane",
+      "timing": "2-27"
+    },
+    {
+      "role": "floor_sigil_holy",
+      "name": "地面汇聚圣印与飘升星尘",
+      "material": "arcane",
+      "timing": "6-27"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

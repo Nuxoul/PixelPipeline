@@ -1,0 +1,48 @@
+{
+  "groupRole": "meteor_strike",
+  "beats": {
+    "anticipationFrame": 3,
+    "impactFrame": 9,
+    "dissipateFrame": 29
+  },
+  "parts": [
+    {
+      "role": "meteor_fall",
+      "name": "天降燃烧陨岩与彗尾",
+      "zOrder": 32,
+      "frameStart": 0,
+      "peakFrame": 8,
+      "frameEnd": 11,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "meteor_blast",
+      "name": "陨星撞地白闪与烈焰菇云",
+      "zOrder": 36,
+      "frameStart": 8,
+      "peakFrame": 11,
+      "frameEnd": 29,
+      "audioMaterial": "fire"
+    },
+    {
+      "role": "meteor_crater",
+      "name": "灼热陨坑、气浪与飞石",
+      "zOrder": 18,
+      "frameStart": 8,
+      "peakFrame": 12,
+      "frameEnd": 29,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      72,
+      100
+    ],
+    "impactPoint": [
+      72,
+      100
+    ],
+    "groundY": 100
+  }
+}

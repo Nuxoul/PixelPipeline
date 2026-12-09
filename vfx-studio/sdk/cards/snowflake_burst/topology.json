@@ -1,0 +1,39 @@
+{
+  "groupRole": "snowflake_burst",
+  "beats": {
+    "anticipationFrame": 1,
+    "impactFrame": 4,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "frost_pop_ring",
+      "name": "冷霜白闪起爆环",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 3,
+      "frameEnd": 13,
+      "audioMaterial": "ice"
+    },
+    {
+      "role": "drifting_flakes",
+      "name": "旋转飘落六臂雪花群",
+      "zOrder": 42,
+      "frameStart": 2,
+      "peakFrame": 8,
+      "frameEnd": 24,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      58
+    ],
+    "impactPoint": [
+      64,
+      58
+    ],
+    "groundY": 96
+  }
+}

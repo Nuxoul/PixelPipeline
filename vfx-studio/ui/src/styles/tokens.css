@@ -1,0 +1,118 @@
+/* VFX Studio V2.5 Design Tokens — Frosted Glass Architecture (Dark & Light, Zero Emoji) */
+:root {
+  /* Core Surfaces */
+  --bg-canvas: #141414;
+  --bg-canvas-dot: #222222;
+  --bg-surface-1: #191919; /* Grey/10 */
+  --bg-surface-2: #242424;
+  --bg-surface-2b: #262626; /* Grey/15 */
+  --bg-surface-3: #333333; /* Grey/20 */
+  --bg-input: #121212;
+
+  /* Frosted Glass Surfaces */
+  --glass-bg-card: rgba(26, 26, 30, 0.72);
+  --glass-bg-panel: rgba(21, 21, 25, 0.78);
+  --glass-bg-elevated: rgba(26, 27, 32, 0.80);
+  --glass-bg-backdrop: rgba(8, 9, 12, 0.54);
+  --glass-border: rgba(255, 255, 255, 0.095);
+  --glass-highlight: rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+
+  /* Transparent 2D Stage Alpha Checkerboard */
+  --stage-checker-a: #15161a;
+  --stage-checker-b: #1c1d22;
+
+  /* Architectural 1px Hairlines */
+  --border-subtle: #262626;
+  --border-strong: #2e2e2e;
+  --border-focus: #4c4c4d; /* Grey/30 */
+
+  /* Typography */
+  --text-1: #ffffff;
+  --text-2: #e6e6e6; /* Grey/90 */
+  --text-3: #98989a; /* Grey/60 */
+  --text-dim: #666668; /* Grey/40 */
+
+  /* Brand Accent (Green/50-70) */
+  --accent-lime: #9eff00;
+  --accent-lime-hover: #b1ff33;
+  --accent-lime-soft: rgba(158, 255, 0, 0.14);
+  --accent-lime-border: rgba(158, 255, 0, 0.48);
+  --accent-ink: #191919;
+
+  /* Badge Corner Glow (from reference UI card icon boxes) */
+  --badge-glow: linear-gradient(229deg, rgba(158, 255, 0, 0.18) 0%, rgba(158, 255, 0, 0) 58%), #242424;
+
+  /* Semantic Status & Port Hues (Restrained, High-Contrast on #191919) */
+  --port-texture: #a8b3cf;
+  --port-palette: #c4a7e7;
+  --port-element: #e09f67;
+  --port-trait: #6ca6f8;
+  --port-shader: #e5b567;
+  --port-part: #9eff00;
+
+  --ok: #86d3b2;
+  --warn: #e5b567;
+  --danger: #e56b6f;
+  --danger-soft: rgba(229, 107, 111, 0.14);
+
+  /* Radii & Fonts */
+  --r-lg: 10px;
+  --r-md: 8px;
+  --r-sm: 6px;
+  --font-ui: "Barlow", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Crisp Architectural Light Theme */
+:root[data-theme="light"] {
+  --bg-canvas: #eef0f4;
+  --bg-canvas-dot: #d0d5dd;
+  --bg-surface-1: #ffffff;
+  --bg-surface-2: #f4f6f8;
+  --bg-surface-2b: #eaedf2;
+  --bg-surface-3: #dfe4ec;
+  --bg-input: #f8fafc;
+
+  /* Frosted Glass Surfaces (Light) */
+  --glass-bg-card: rgba(255, 255, 255, 0.76);
+  --glass-bg-panel: rgba(255, 255, 255, 0.82);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.86);
+  --glass-bg-backdrop: rgba(15, 23, 42, 0.30);
+  --glass-border: rgba(15, 23, 42, 0.11);
+  --glass-highlight: rgba(255, 255, 255, 0.75);
+  --glass-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+
+  /* Transparent 2D Stage Alpha Checkerboard (Light) */
+  --stage-checker-a: #f0f2f6;
+  --stage-checker-b: #e2e6ee;
+
+  --border-subtle: #e2e6ee;
+  --border-strong: #cdd4e0;
+  --border-focus: #98a2b3;
+
+  --text-1: #111827;
+  --text-2: #344054;
+  --text-3: #667085;
+  --text-dim: #98a2b3;
+
+  --accent-lime: #4d7c0f;
+  --accent-lime-hover: #3f6212;
+  --accent-lime-soft: rgba(77, 124, 15, 0.12);
+  --accent-lime-border: rgba(77, 124, 15, 0.45);
+  --accent-ink: #ffffff;
+
+  --badge-glow: linear-gradient(229deg, rgba(77, 124, 15, 0.12) 0%, rgba(77, 124, 15, 0) 60%), #f2f5f8;
+
+  --port-texture: #475569;
+  --port-palette: #7c3aed;
+  --port-element: #ea580c;
+  --port-trait: #2563eb;
+  --port-shader: #b45309;
+  --port-part: #4d7c0f;
+
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.12);
+}

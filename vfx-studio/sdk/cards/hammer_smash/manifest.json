@@ -1,0 +1,56 @@
+{
+  "format": "vfx-card/1",
+  "id": "hammer_smash",
+  "name": "泰坦重锤砸地",
+  "triggers": [
+    "重锤",
+    "砸地",
+    "锤击",
+    "hammer_smash",
+    "smash"
+  ],
+  "tags": [
+    "过程",
+    "武斗",
+    "重锤",
+    "震地",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "weapon_martial",
+  "subCategory": "重锤震地",
+  "paletteId": "aurum",
+  "summary": "重锤化作向下俯冲的楔形动态抹影猛砸地面：爆出白闪光芒、能量力场穹顶、辐射地裂、高抛翻滚巨岩与贴地烟尘。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "hammer_wedge",
+      "name": "重锤下砸楔形动势",
+      "material": "wind",
+      "timing": "0-12"
+    },
+    {
+      "role": "force_dome",
+      "name": "力场冲击穹顶与地裂",
+      "material": "impact",
+      "timing": "4-22"
+    },
+    {
+      "role": "smash_rubble",
+      "name": "高抛翻滚岩块与滚尘",
+      "material": "impact",
+      "timing": "5-24"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

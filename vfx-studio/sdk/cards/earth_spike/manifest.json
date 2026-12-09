@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "earth_spike",
+  "name": "岩突地刺破土",
+  "triggers": [
+    "地刺岩突",
+    "地刺",
+    "岩刺",
+    "土刺",
+    "earth_spike"
+  ],
+  "tags": [
+    "过程",
+    "自然",
+    "岩石",
+    "地刺",
+    "冲击",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "water_nature_scifi",
+  "subCategory": "大地岩突",
+  "paletteId": "aurum",
+  "summary": "地面先闪裂隆起，中央巨型多面棱岩主刺与左右副刺猛然破土冲出、炸飞石块烟尘，定格后龟裂崩塌碎落。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "earth_crack",
+      "name": "发光地裂与喷涌尘浪",
+      "material": "impact",
+      "timing": "0-25"
+    },
+    {
+      "role": "stone_spikes",
+      "name": "三簇 3D 分面巨型岩刺",
+      "material": "impact",
+      "timing": "4-23"
+    },
+    {
+      "role": "rock_rubble",
+      "name": "高抛翻滚碎岩与瓦砾",
+      "material": "impact",
+      "timing": "5-26"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

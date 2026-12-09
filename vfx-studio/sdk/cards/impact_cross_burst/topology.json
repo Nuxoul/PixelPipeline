@@ -1,0 +1,39 @@
+{
+  "groupRole": "impact_cross_burst",
+  "beats": {
+    "anticipationFrame": 0,
+    "impactFrame": 2,
+    "dissipateFrame": 17
+  },
+  "parts": [
+    {
+      "role": "crit_star",
+      "name": "暴击锯齿爆星与暗核过冲",
+      "zOrder": 42,
+      "frameStart": 0,
+      "peakFrame": 2,
+      "frameEnd": 11,
+      "audioMaterial": "impact"
+    },
+    {
+      "role": "flying_arcs",
+      "name": "断裂冲击飞弧与弹跳碎屑",
+      "zOrder": 36,
+      "frameStart": 1,
+      "peakFrame": 4,
+      "frameEnd": 17,
+      "audioMaterial": "steel"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

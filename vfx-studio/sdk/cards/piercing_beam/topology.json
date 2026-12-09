@@ -1,0 +1,48 @@
+{
+  "groupRole": "piercing_beam",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 5,
+    "dissipateFrame": 22
+  },
+  "parts": [
+    {
+      "role": "muzzle_charge",
+      "name": "炮口聚能竖环与反冲闪光",
+      "zOrder": 28,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 18,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "laser_shaft",
+      "name": "炽白激波菱结贯星主光束",
+      "zOrder": 36,
+      "frameStart": 2,
+      "peakFrame": 6,
+      "frameEnd": 21,
+      "audioMaterial": "lightning"
+    },
+    {
+      "role": "beam_splash",
+      "name": "末端过载星爆与反溅粒子",
+      "zOrder": 46,
+      "frameStart": 3,
+      "peakFrame": 7,
+      "frameEnd": 22,
+      "audioMaterial": "lightning"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      112,
+      64
+    ],
+    "impactPoint": [
+      112,
+      64
+    ],
+    "groundY": 96
+  }
+}

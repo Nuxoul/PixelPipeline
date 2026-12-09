@@ -1,0 +1,48 @@
+{
+  "groupRole": "sword",
+  "beats": {
+    "anticipationFrame": 4,
+    "impactFrame": 12,
+    "dissipateFrame": 24
+  },
+  "parts": [
+    {
+      "role": "orbit_swords",
+      "name": "天穹垂直环绕小飞剑",
+      "zOrder": 20,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 15,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "giant_sword",
+      "name": "太虚圣光巨剑贯落",
+      "zOrder": 32,
+      "frameStart": 2,
+      "peakFrame": 12,
+      "frameEnd": 24,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "sword_impact",
+      "name": "落剑地面剑环与弹跳火星",
+      "zOrder": 42,
+      "frameStart": 11,
+      "peakFrame": 12,
+      "frameEnd": 24,
+      "audioMaterial": "impact"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      102
+    ],
+    "impactPoint": [
+      64,
+      102
+    ],
+    "groundY": 102
+  }
+}

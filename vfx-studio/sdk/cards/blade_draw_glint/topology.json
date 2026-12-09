@@ -1,0 +1,39 @@
+{
+  "groupRole": "blade_draw_glint",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 8,
+    "dissipateFrame": 15
+  },
+  "parts": [
+    {
+      "role": "draw_charge",
+      "name": "刀镡聚气旋流",
+      "zOrder": 20,
+      "frameStart": 0,
+      "peakFrame": 6,
+      "frameEnd": 10,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "draw_glint",
+      "name": "非对称居合寒芒",
+      "zOrder": 40,
+      "frameStart": 5,
+      "peakFrame": 8,
+      "frameEnd": 15,
+      "audioMaterial": "steel"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      52,
+      66
+    ],
+    "impactPoint": [
+      52,
+      66
+    ],
+    "groundY": 96
+  }
+}

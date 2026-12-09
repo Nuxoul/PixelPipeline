@@ -1,0 +1,57 @@
+{
+  "format": "vfx-card/1",
+  "id": "meteor_strike",
+  "name": "天降陨星炎爆",
+  "triggers": [
+    "陨石",
+    "陨星",
+    "天降火球",
+    "meteor_strike",
+    "meteor"
+  ],
+  "tags": [
+    "完整复合",
+    "火焰",
+    "陨石",
+    "爆炸",
+    "天降",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "composite",
+  "themeCategory": "fire",
+  "subCategory": "天降陨星",
+  "paletteId": "elem_fire",
+  "summary": "燃烧巨岩拖曳烈焰彗尾自左上天穹斜砸地面：瞬间白闪、膨胀翻滚火球柱、高抛燃块与岩屑、灼热陨坑渐冷成烟。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "meteor_fall",
+      "name": "天降燃烧陨岩与彗尾",
+      "material": "wind",
+      "timing": "0-11"
+    },
+    {
+      "role": "meteor_blast",
+      "name": "陨星撞地白闪与烈焰菇云",
+      "material": "fire",
+      "timing": "8-29"
+    },
+    {
+      "role": "meteor_crater",
+      "name": "灼热陨坑、气浪与飞石",
+      "material": "impact",
+      "timing": "8-29"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

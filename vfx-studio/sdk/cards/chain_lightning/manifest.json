@@ -1,0 +1,50 @@
+{
+  "format": "vfx-card/1",
+  "id": "chain_lightning",
+  "name": "三段弹射连锁闪电",
+  "triggers": [
+    "连锁闪电",
+    "电链",
+    "跳电",
+    "chain_lightning"
+  ],
+  "tags": [
+    "过程",
+    "雷电",
+    "连锁",
+    "弹射",
+    "多目标",
+    "pixelfx"
+  ],
+  "category": "attack",
+  "phase": "process",
+  "themeCategory": "lightning",
+  "subCategory": "连锁弹射",
+  "paletteId": "elem_thunder",
+  "summary": "高压电弧自左侧释放，依次跃迁贯穿 3 个受击节点并同步向下接地放电，高频抖动闪耀后齐声崩断。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "chain_arcs",
+      "name": "三段跃迁主电链与接地支流",
+      "material": "lightning",
+      "timing": "0-19"
+    },
+    {
+      "role": "chain_nodes",
+      "name": "节点爆闪星芒与电火星",
+      "material": "lightning",
+      "timing": "1-21"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}

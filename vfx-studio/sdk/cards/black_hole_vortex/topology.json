@@ -1,0 +1,39 @@
+{
+  "groupRole": "black_hole_vortex",
+  "beats": {
+    "anticipationFrame": 2,
+    "impactFrame": 12,
+    "dissipateFrame": 23
+  },
+  "parts": [
+    {
+      "role": "accretion_lens",
+      "name": "引力弯曲吸积盘与黑曜视界",
+      "zOrder": 30,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "arcane"
+    },
+    {
+      "role": "infall_debris",
+      "name": "螺旋吸入流光与潮汐拉丝碎岩",
+      "zOrder": 40,
+      "frameStart": 0,
+      "peakFrame": 12,
+      "frameEnd": 23,
+      "audioMaterial": "wind"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      64
+    ],
+    "impactPoint": [
+      64,
+      64
+    ],
+    "groundY": 96
+  }
+}

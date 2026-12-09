@@ -1,0 +1,48 @@
+{
+  "groupRole": "crimson_cross_finale",
+  "beats": {
+    "anticipationFrame": 4,
+    "impactFrame": 11,
+    "dissipateFrame": 27
+  },
+  "parts": [
+    {
+      "role": "finale_windup",
+      "name": "居合奇点聚气寒芒",
+      "zOrder": 20,
+      "frameStart": 0,
+      "peakFrame": 4,
+      "frameEnd": 9,
+      "audioMaterial": "wind"
+    },
+    {
+      "role": "finale_cross",
+      "name": "猩红交叉双绝斩",
+      "zOrder": 32,
+      "frameStart": 6,
+      "peakFrame": 11,
+      "frameEnd": 19,
+      "audioMaterial": "steel"
+    },
+    {
+      "role": "finale_aftermath",
+      "name": "爆星气浪与烟烬消散",
+      "zOrder": 44,
+      "frameStart": 10,
+      "peakFrame": 13,
+      "frameEnd": 27,
+      "audioMaterial": "fire"
+    }
+  ],
+  "anchors": {
+    "originPoint": [
+      64,
+      60
+    ],
+    "impactPoint": [
+      64,
+      60
+    ],
+    "groundY": 100
+  }
+}

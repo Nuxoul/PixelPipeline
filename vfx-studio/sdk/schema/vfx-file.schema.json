@@ -59,14 +59,38 @@
               "type": {
                 "type": "string",
                 "enum": [
-                  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter",
+                  "custom_shape", "ribbon", "curve", "body", "projectile", "beam", "emitter", "composite",
                   "texture", "trait", "element", "palette", "mc_shader", "mc_postfx"
                 ]
               },
               "x": { "type": "number" },
               "y": { "type": "number" },
               "bypass": { "type": "boolean" },
-              "data": { "type": "object" }
+              "data": {
+                "type": "object",
+                "properties": {
+                  "groupId": { "type": ["string", "null"] },
+                  "role": { "type": ["string", "null"] },
+                  "zOrder": { "type": "number" },
+                  "peakFrame": { "type": ["number", "null"] },
+                  "fitToWindow": { "type": "boolean" },
+                  "contract": { "type": ["object", "null"] },
+                  "transform": {
+                    "type": "object",
+                    "properties": {
+                      "x": { "type": "number" },
+                      "y": { "type": "number" },
+                      "scaleX": { "type": "number" },
+                      "scaleY": { "type": "number" },
+                      "rotationDeg": { "type": "number" },
+                      "pivotX": { "type": "number" },
+                      "pivotY": { "type": "number" },
+                      "flipX": { "type": "boolean" },
+                      "flipY": { "type": "boolean" }
+                    }
+                  }
+                }
+              }
             }
           }
         },

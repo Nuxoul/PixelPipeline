@@ -1,0 +1,51 @@
+{
+  "format": "vfx-card/1",
+  "id": "zap_hit",
+  "name": "瞬触电击受击",
+  "triggers": [
+    "电击受击",
+    "电击",
+    "触电",
+    "zap_hit",
+    "zap"
+  ],
+  "tags": [
+    "消散",
+    "雷电",
+    "受击",
+    "高频",
+    "火花",
+    "pixelfx"
+  ],
+  "category": "impact",
+  "phase": "dissipation",
+  "themeCategory": "lightning",
+  "subCategory": "电击受击",
+  "paletteId": "elem_thunder",
+  "summary": "紧凑凌厉的触电受击：短促电弧切入命中点并过载纠缠成锯齿电结，周围绽开羊齿状电灼纹、跳闪火星与臭氧薄烟。",
+  "sourceType": "pixelfx-port",
+  "author": "Anormal PixelFX Craft",
+  "recommendedParts": [
+    {
+      "role": "zap_knot",
+      "name": "过载锯齿电结与电灼纹",
+      "material": "lightning",
+      "timing": "0-13"
+    },
+    {
+      "role": "ozone_sparks",
+      "name": "跳闪火星与臭氧青烟",
+      "material": "lightning",
+      "timing": "1-15"
+    }
+  ],
+  "files": {
+    "cot": "design-cot.md",
+    "topology": "topology.json",
+    "src": [
+      "src/reference.js"
+    ]
+  },
+  "tokenEstimateL1": 120,
+  "updatedAt": "2026-12-07T20:00:00.000Z"
+}
