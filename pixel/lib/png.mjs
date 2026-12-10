@@ -28,13 +28,19 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-export function encodePng(w, h, rgba) {
+export function encodePng(w, h, rgba) { return pngOf(w, h, zlib.deflateSync(rawOf(w, h, rgba), { level: 9 })); }
+/** the same bytes, compressed on another thread (several pages at once) */
+export async function encodePngAsync(w, h, rgba) { const raw = rawOf(w, h, rgba); return pngOf(w, h, await new Promise((ok, no) => zlib.deflate(raw, { level: 9 }, (err, b) => (err ? no(err) : ok(b))))); }
+function rawOf(w, h, rgba) {
   const raw = Buffer.alloc(h * (1 + w * 4));
   const src = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength);
   for (let y = 0; y < h; y++) {
     raw[y * (1 + w * 4)] = 0;
     src.copy(raw, y * (1 + w * 4) + 1, y * w * 4, (y + 1) * w * 4);
   }
+  return raw;
+}
+function pngOf(w, h, data) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(w, 0);
   ihdr.writeUInt32BE(h, 4);
@@ -42,7 +48,7 @@ export function encodePng(w, h, rgba) {
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", ihdr),
-    chunk("IDAT", zlib.deflateSync(raw, { level: 9 })),
+    chunk("IDAT", data),
     chunk("IEND", Buffer.alloc(0))
   ]);
 }

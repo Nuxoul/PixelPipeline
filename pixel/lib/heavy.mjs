@@ -9,6 +9,7 @@
  *   retry(f)                the same for an async f that only reads until it calls commit(): a whole question of an AI (mcp-routes.mjs)
  *   commit()                from here on something is written or paid for: not from the start again, what is still missing is done here. (undoable, start … call it)
  *   cold(err)               in a catch: this is only "not known yet", it must go on up
+ *   apart(f)                f not as a part of the question it was started in
  *   as(page, f)             who asks: pages come first. turn(): an AI waits here, one piece at a time, and whatever the pages want goes in between
  */
 import os from "node:os";
@@ -162,6 +163,8 @@ export function commit() {
 // ─── pages first ───────────────────────────────────────────────────────────────
 
 export const as = (page, f) => who.run({ page }, f);
+/** f on its own, not as a part of the question that started it (a job that goes on after the answer: lib/atlas-job.mjs) */
+export const apart = f => who.exit(() => tries.exit(f));
 const line = [];
 let going = false;
 function step() { const f = line.shift(); if (!f) { going = false; return; } f(); setImmediate(step); }

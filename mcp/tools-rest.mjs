@@ -98,10 +98,27 @@ export const REST_TOOLS = [
     }
   },
   {
-    name: "pack_atlas", description: "合批 / 图集：packs several library assets (pictures, weapons, characters with every animation frame) onto as few big pictures as possible, with the slicing data for the engines. Returns the folder and the first page. Animations go in as last baked: bake first after changes. Replaces the last atlas of that name.",
+    name: "pack_atlas", description: "合批 / 图集：packs several library assets (pictures, weapons, characters with every animation frame) onto as few big pictures as possible, with the slicing data for the engines. Returns the folder and the first page. Animations go in as last baked: bake first after changes. Replaces the last atlas of that name. A big batch (a hundred characters with every frame) takes a minute or two: progress is reported, and cancelling the call stops it.",
     inputSchema: obj({ assets: words("names or ids from library"), engines: { type: "array", items: { type: "string", enum: ["unity", "godot", "roblox", "generic"] }, description: "without: all four" }, name: str("file name, better in English"), max_size: int("longest side of a page: 256 to 4096, 1024"), padding: int("pixels between pictures"), power_of_two: bool("sides of 256, 512, …"), first_frame_only: bool("of every animation"), pixels_per_unit: int("Unity"), godot_folder: str("res://…") }, ["assets"]),
-    async run(s, a, signal) {
-      const r = await s.pixel("/api/mcp/atlas", { body: { ...pass(a, "assets", "name", "max_size", "padding", "power_of_two", "first_frame_only", "pixels_per_unit", "godot_folder"), engines: a.engines?.length ? a.engines : ["unity", "godot", "roblox", "generic"] }, signal });
+    async run(s, a, signal, progress) {
+      let r = await s.pixel("/api/mcp/atlas", { body: { ...pass(a, "assets", "name", "max_size", "padding", "power_of_two", "first_frame_only", "pixels_per_unit", "godot_folder"), engines: a.engines?.length ? a.engines : ["unity", "godot", "roblox", "generic"], start: true }, signal });
+      // (a workbench from before answers at once with the result)
+      if (r.job) {
+        let j = r.job, n = 0, said = "";
+        const stop = () => s.pixel(`/api/atlas/job/${j.id}/stop`, { body: {} }).catch(() => null);
+        signal?.addEventListener("abort", stop, { once: true });
+        try {
+          while (j.state === "waiting" || j.state === "running") {
+            if (j.text !== said) { said = j.text; progress?.(++n, j.text); }
+            await new Promise(ok => setTimeout(ok, 1500));
+            if (signal?.aborted) throw no("Cancelled. The atlas was stopped; the last one of that name is untouched.");
+            j = (await s.pixel(`/api/atlas/job/${j.id}`, { signal })).job;
+          }
+        } finally { signal?.removeEventListener("abort", stop); }
+        if (j.state === "stopped") throw no("The atlas was stopped (by the user or by you). The last one of that name is untouched.");
+        if (j.state !== "done") throw no(`The atlas failed: ${j.error || "?"}`);
+        r = j.result;
+      }
       return { text: `Packed ${r.pictures} pictures${r.animations ? ` (${r.animations} animations)` : ""} of ${r.assets.length} assets onto ${r.pages.length} page${r.pages.length > 1 ? "s" : ""} (${r.pages.map(p => p.join("x")).join(", ")}), ${r.fill}% full. ${r.files} files in\n${r.folder}${r.effects.length ? `\nEffects: ${r.effects.join(", ")}` : ""}${notes(r.warnings)}`, images: r.png ? [r.png] : [] };
     }
   },

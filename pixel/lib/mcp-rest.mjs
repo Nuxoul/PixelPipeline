@@ -25,6 +25,7 @@ import { actionsFor, figureOf, posesFor, posesAhead, bakedState, revOf, sameAsSe
 import { noteChange } from "./changes.mjs";
 import { isThing, nearThing } from "../shared/held.js";
 import { POST as CELLS } from "./mcp-cells.mjs";
+import { commit } from "./heavy.mjs";
 
 const readJson = (file, or) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return or; } };
 const writeJson = (file, obj) => { const tmp = `${file}.tmp${process.pid}`; try { fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), "utf8"); move(tmp, file); } catch (e) { const err = ["EPERM", "EBUSY", "EACCES"].includes(e.code) ? fail(423, "文件正被别的程序占着，什么都没改，等一下再试") : e; fs.rmSync(tmp, { force: true }); throw err; } };
@@ -106,6 +107,12 @@ function ownOne(items, b, word) {
 }
 
 // ─── the tables ────────────────────────────────────────────────────────────────
+
+/** what an AI is told about a finished 合批 */
+function atlasAnswer(r, assets) {
+  const s = r.summary, page = r.files.find(f => f.endsWith(".png"));
+  return { folder: r.outDir, files: r.files.length, assets: assets.map(a => one(a.name)), pictures: s.sprites, animations: s.animations, pages: s.pages.map(p => [p.w, p.h]), fill: s.fill, effects: s.effects || [], warnings: s.warnings || [], ...(page ? { png: enlarged(decodePng(fs.readFileSync(path.join(r.outDir, page))), null, 4).png } : {}) };
+}
 
 export const GET = {
   library(ctx, q) {
@@ -242,8 +249,10 @@ export const POST = {
     if (given(b.max_size)) { if (![256, 512, 1024, 2048, 4096].includes(+b.max_size)) throw fail(400, "max_size 是 256、512、1024、2048 或 4096"); options.maxSize = +b.max_size; }
     if (b.power_of_two !== undefined) options.pow2 = Boolean(b.power_of_two);
     if (b.first_frame_only) options.frames = "first";
-    const r = await ctx.exportAtlas(assets.map(a => a.id), { ...options, name: fileName(b.name) || "atlas" }), s = r.summary, page = r.files.find(f => f.endsWith(".png"));
-    return { folder: r.outDir, files: r.files.length, assets: assets.map(a => one(a.name)), pictures: s.sprites, animations: s.animations, pages: s.pages.map(p => [p.w, p.h]), fill: s.fill, effects: s.effects || [], warnings: s.warnings || [], ...(page ? { png: enlarged(decodePng(fs.readFileSync(path.join(r.outDir, page))), null, 4).png } : {}) };
+    // start: → { job } at once (a hundred characters take a minute or two: the MCP server follows it, GET /api/atlas/job/<id>)
+    const ids = assets.map(a => a.id), o = { ...options, name: fileName(b.name) || "atlas" }, shape = r => atlasAnswer(r, assets);
+    if (b.start) { commit(); const { startAtlas, atlasJob } = await import("./atlas-job.mjs"); return { job: atlasJob(startAtlas(ctx, ids, o, { shape }).id) }; }
+    return shape(await ctx.exportAtlas(ids, o));
   },
 
   async style(ctx, b) {

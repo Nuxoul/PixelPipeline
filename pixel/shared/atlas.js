@@ -14,7 +14,9 @@
  *            their own files next to it (fx-export.js). effects: Map key → { clip, front, back, wav }. No fx = every file exactly as before
  *     grip:  a weapon picture's grip { x, y } (pixels) — used for single-picture assets
  *     aim:   where that weapon points in its own picture (degrees clockwise, 0 = right, -45 = up-right; missing = 0)
- *   options: { targets, padding, maxSize, pow2, frames: "all" | "first", unity: { pixelsPerUnit }, godot: { resDir } }
+ *   options: { targets, padding, maxSize, pow2, frames: "all" | "first", unity: { pixelsPerUnit }, godot: { resDir }, lazy }
+ *   lazy: the pictures come as { draw() → rgba } instead of rgba, the big texts as { make() → text }: made when they are written (big batches: hundreds of pages)
+ *   A frame may also be { w, h, px } (lib/atlas-build.mjs: only the part of it that isn't all zeros, see pixelsOf)
  */
 import {
   unityTextureMeta, hash128, asciiId, safeFileName, cleanExportHands, cleanGrip, gripPivot, unityHandLocal, addUnityHandCurves,
@@ -30,9 +32,11 @@ const num = v => +(+v).toFixed(6);
 // ─── packing (MaxRects, best short side fit) ──────────────────────────────────
 
 function maxRectsPack(rects, W, H) {
-  let free = [{ x: 0, y: 0, w: W, h: H }];
+  let free = [{ x: 0, y: 0, w: W, h: H }], fw = W, fh = H;
   const placed = [];
   for (const r of rects) {
+    // (nothing free is that wide or that high: the same answer as looking at every free rect, much faster for a big batch)
+    if (r.w > fw || r.h > fh) { placed.push(null); continue; }
     let best = null, bs = Infinity, bl = Infinity;
     for (const f of free) {
       if (r.w <= f.w && r.h <= f.h) {
@@ -53,6 +57,8 @@ function maxRectsPack(rects, W, H) {
     }
     // drop free rects contained in others
     free = next.filter((a, i) => !next.some((b, j) => j !== i && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h && (j < i || a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h)));
+    fw = 0; fh = 0;
+    for (const f of free) { if (f.w > fw) fw = f.w; if (f.h > fh) fh = f.h; }
   }
   return placed;
 }
@@ -63,7 +69,7 @@ const nextPow2 = v => { let p = 1; while (p < v) p *= 2; return p; };
  * Pack rects {w, h} (already including padding) into pages of at most maxSize.
  * returns [{ w, h, items: [{ index, x, y }] }]
  */
-export function packPages(rects, { maxSize = 1024, pow2 = true, padding = 0 } = {}) {
+export function packPages(rects, { maxSize = 1024, pow2 = true, padding = 0, tick = null } = {}) {
   const order = rects.map((r, i) => ({ ...r, i })).sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h);
   for (const r of order) if (r.w + padding > maxSize || r.h + padding > maxSize) throw new Error(`有一张图（${r.w - padding}x${r.h - padding}）比合批的最大边长 ${maxSize} 还大`);
   const pages = [];
@@ -96,6 +102,7 @@ export function packPages(rects, { maxSize = 1024, pow2 = true, padding = 0 } = 
     for (const it of items) { const r = rects[it.index]; usedW = Math.max(usedW, it.x + r.w); usedH = Math.max(usedH, it.y + r.h); }
     pages.push({ w: pow2 ? nextPow2(usedW) : usedW, h: pow2 ? nextPow2(usedH) : usedH, items });
     left = rest;
+    tick?.(pages.length, left.length);
   }
   return pages;
 }
@@ -114,7 +121,7 @@ function collectSprites(items, framesMode) {
     if (!multi) {
       const f = it.animations[0].frames[0];
       const grip = cleanGrip(it.asset.grip);
-      sprites.push({ name: base, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, pivot, ...(grip ? { grip } : {}) });
+      sprites.push({ name: base, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, ...(f.px ? { px: f.px } : {}), pivot, ...(grip ? { grip } : {}) });
       if (grip) weapons.push({ name: base, grip, aim: cleanAim(it.asset.aim), flip: null });
       continue;
     }
@@ -124,7 +131,7 @@ function collectSprites(items, framesMode) {
       const hands = cleanExportHands(a.hands, a.frames.length);
       const names = frames.map((f, i) => {
         const nm = unique(`${animName}_${i}`);
-        sprites.push({ name: nm, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, pivot, ...(hands ? { hand: hands[i] } : {}) });
+        sprites.push({ name: nm, asset: it.asset.name, w: f.w, h: f.h, rgba: f.rgba, ...(f.px ? { px: f.px } : {}), pivot, ...(hands ? { hand: hands[i] } : {}) });
         return nm;
       });
       if (framesMode === "first") continue;
@@ -140,7 +147,7 @@ function collectSprites(items, framesMode) {
     for (const L of ["back", "front"]) {
       anim.layers[L] = layers[L].map((f, i) => {
         const nm = unique(`${anim.frames[i]}_${L}`);
-        sprites.push({ name: nm, asset, w: f.w, h: f.h, rgba: f.rgba, pivot, layer: L, of: anim.frames[i] });
+        sprites.push({ name: nm, asset, w: f.w, h: f.h, rgba: f.rgba, ...(f.px ? { px: f.px } : {}), pivot, layer: L, of: anim.frames[i] });
         return nm;
       });
     }
@@ -149,15 +156,24 @@ function collectSprites(items, framesMode) {
   const flips = weapons.map(w => {
     const s = sprites.find(x => x.name === w.name);
     w.flip = unique(`${w.name}_flip`);
-    return { ...s, name: w.flip, rgba: mirrorRgba(s.rgba, s.w, s.h), grip: { x: +(s.w - s.grip.x).toFixed(6), y: s.grip.y } };
+    const { px: _, ...plain } = s;
+    return { ...plain, name: w.flip, rgba: mirrorRgba(pixelsOf(s), s.w, s.h), grip: { x: +(s.w - s.grip.x).toFixed(6), y: s.grip.y } };
   });
   return { sprites, anims, weapons, flips };
 }
 
+/** a frame's pixels: px = { x, y, w, h, rgba } is the part of it that isn't all zeros (the rest is) */
+export function pixelsOf(s) {
+  if (s.rgba || !s.px) return s.rgba;
+  const out = new Uint8ClampedArray(s.w * s.h * 4), p = s.px;
+  for (let y = 0; y < p.h; y++) out.set(p.rgba.subarray(y * p.w * 4, (y + 1) * p.w * 4), ((p.y + y) * s.w + p.x) * 4);
+  return out;
+}
 function drawPage(page, sprites) {
   const rgba = new Uint8ClampedArray(page.w * page.h * 4);
   for (const it of page.items) {
-    const s = sprites[it.index];
+    const s = sprites[it.index], p = !s.rgba && s.px;
+    if (p) { for (let y = 0; y < p.h; y++) rgba.set(p.rgba.subarray(y * p.w * 4, (y + 1) * p.w * 4), ((it.y + p.y + y) * page.w + it.x + p.x) * 4); continue; }
     for (let y = 0; y < s.h; y++) rgba.set(s.rgba.subarray(y * s.w * 4, (y + 1) * s.w * 4), ((it.y + y) * page.w + it.x) * 4);
   }
   return rgba;
@@ -412,7 +428,7 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
   // Roblox pages also hold the mirrored weapons (ImageLabels can't mirror); of layered frames only the two layers
   // (the sprite with the frame's own name is the back layer, fronts = the picture over it)
   const backOf = new Map(sprites.filter(s => s.layer === "back").map(s => [s.of, s])), fronts = sprites.filter(s => s.layer === "front");
-  const layeredRoblox = hasLayers ? sprites.filter(s => s.layer !== "back").map(s => (backOf.has(s.name) ? { ...s, rgba: backOf.get(s.name).rgba } : s)) : sprites;
+  const layeredRoblox = hasLayers ? sprites.filter(s => s.layer !== "back").map(s => (backOf.has(s.name) ? { ...s, rgba: backOf.get(s.name).rgba, px: backOf.get(s.name).px } : s)) : sprites;
   const spritesRoblox = flips.length ? [...layeredRoblox, ...flips] : layeredRoblox;
   const hasHands = sprites.some(s => s.hand), hasScale = anyScale(anims);
   const anyHidden = anims.some(a => a.hands?.some(h => h.hidden));
@@ -424,8 +440,8 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
 
   const makePages = (max, list) => {
     const rects = list.map(s => ({ w: s.w + o.padding, h: s.h + o.padding }));
-    const pages = packPages(rects, { maxSize: max, pow2: o.pow2, padding: o.padding });
-    return pages.map((p, k) => ({ ...p, file: pages.length > 1 ? `${id}_${k + 1}.png` : `${id}.png`, rgba: drawPage(p, list) }));
+    const pages = packPages(rects, { maxSize: max, pow2: o.pow2, padding: o.padding, tick: o.say && ((n, left) => o.say({ step: "pack", i: list.length - left, n: list.length, pages: n })) });
+    return pages.map((p, k) => ({ ...p, file: pages.length > 1 ? `${id}_${k + 1}.png` : `${id}.png`, ...(o.lazy ? { draw: () => drawPage(p, list) } : { rgba: drawPage(p, list) }) }));
   };
   // Roblox shrinks images larger than 1024, so its pages never exceed 1024
   const robloxOwn = o.targets.includes("roblox") && (o.maxSize > 1024 || flips.length > 0 || hasLayers);
@@ -443,19 +459,21 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
     const used = list.reduce((s, sp) => s + sp.w * sp.h, 0);
     return Math.round(used / pages.reduce((s, p) => s + p.w * p.h, 0) * 100);
   };
-  const byName = new Map(sprites.map(s => [s.name, s]));
+  const byName = new Map(sprites.map(s => [s.name, s])), indexOf = new Map(sprites.map((s, i) => [s.name, i]));
 
   for (const t of o.targets) {
+    o.say?.({ step: "data", target: t });
     const pages = t === "roblox" ? pagesRoblox : pagesMain;
     const list = t === "roblox" ? spritesRoblox : sprites;
     const loc = where(pages);
     const dir = t === "generic" ? "generic" : `${t}/${id}`;
-    for (const p of pages) files.push({ path: `${dir}/${p.file}`, kind: "image", width: p.w, height: p.h, rgba: p.rgba });
+    for (const p of pages) files.push({ path: `${dir}/${p.file}`, kind: "image", width: p.w, height: p.h, ...(p.draw ? { draw: p.draw } : { rgba: p.rgba }) });
 
     if (t === "generic") {
       const gen = fx && genericFx(fx, anims, { dir: "generic", gap: o.padding, scale: 1 }), fxOf = a => gen?.fxOf({ id: a.name, fps: Math.max(0.001, +a.fps || 1) });
       if (gen) files.push(...gen.files);
       const layerOf = new Map(layerAnims.flatMap(a => a.frames.map((f, i) => [f, { back: a.layers.back[i], front: a.layers.front[i] }])));
+      const pixelAnimations = anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames, ...(a.hands ? { hands: a.hands } : {}), ...(a.layers ? { layers: a.layers } : {}), ...(fxOf(a) ? { fx: fxOf(a) } : {}) }));
       pages.forEach((p, k) => {
         const frames = {};
         sprites.forEach((s, i) => {
@@ -465,10 +483,10 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
         });
         const json = {
           frames,
-          animations: Object.fromEntries(anims.filter(a => a.frames.every(f => loc.get(sprites.findIndex(s => s.name === f)).page === k)).map(a => [a.name, a.frames])),
+          animations: Object.fromEntries(anims.filter(a => a.frames.every(f => loc.get(indexOf.get(f)).page === k)).map(a => [a.name, a.frames])),
           meta: {
             app: "PixelPipeline", image: p.file, format: "RGBA8888", size: { w: p.w, h: p.h }, scale: "1", pages: pages.map(q => q.file),
-            pixelAnimations: anims.map(a => ({ name: a.name, fps: a.fps, loop: a.loop, frames: a.frames, ...(a.hands ? { hands: a.hands } : {}), ...(a.layers ? { layers: a.layers } : {}), ...(fxOf(a) ? { fx: fxOf(a) } : {}) })),
+            pixelAnimations,
             ...(gen ? { effects: gen.effects, fxSpace: FX_SPACE } : {}),
             ...(hasHands ? { handSpace: HAND_SPACE } : {}),
             ...(hasScale ? { scaleSpace: SCALE_SPACE } : {}),
@@ -476,7 +494,8 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
             ...(weapons.length ? { pixelGrips: Object.fromEntries(weapons.map(w => [w.name, w.grip])), pixelAims: Object.fromEntries(weapons.map(w => [w.name, w.aim])), gripSpace: GRIP_SPACE } : {})
           }
         };
-        files.push({ path: `generic/${p.file.replace(/\.png$/, ".json")}`, kind: "text", text: JSON.stringify(json, null, 2) });
+        // (every page has all the animations: hundreds of pages are made into text only when they are written)
+        files.push({ path: `generic/${p.file.replace(/\.png$/, ".json")}`, kind: "text", ...(o.lazy ? { make: () => JSON.stringify(json, null, 2) } : { text: JSON.stringify(json, null, 2) }) });
       });
       summary.targets.push({ target: "generic", pages: pages.map(p => [p.w, p.h]), fill: fill(pages) });
     }
@@ -574,7 +593,7 @@ export function buildAtlasExport({ name, items, effects = null, options = {} }) 
           let n = 0;
           for (const a of list) {
             const fr = pick(a).map(fn => {
-              const i = sprites.findIndex(s => s.name === fn), L = loc.get(i), s = sprites[i];
+              const i = indexOf.get(fn) ?? -1, L = loc.get(i), s = sprites[i];
               const sid = `AtlasTexture_${n++}`;
               subs.push(`[sub_resource type="AtlasTexture" id="${sid}"]\natlas = ExtResource("${L.page + 1}_tex")\nregion = Rect2(${L.x}, ${L.y}, ${s.w}, ${s.h})\n`);
               return `{\n"duration": 1.0,\n"texture": SubResource("${sid}")\n}`;

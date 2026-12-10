@@ -66,6 +66,14 @@ export function openAtlasDialog(assets) {
       goBtn));
 
   openBtn.addEventListener("click", () => api("/api/open-folder", { method: "POST", body: { relDir } }).catch(e => toast(e.message, "err")));
+  // how far it is: one line, a bar, and 停下. Closing the window doesn't stop it: it says when it is done
+  const line = h("span", { class: "grow" }), bar = h("progress", { class: "atlas-bar", max: 1, value: 0 }), stopBtn = h("button", { class: "btn sm", "data-act": "atlas-stop" }, "停下");
+  const doing = h("div", { class: "atlas-doing callout hidden", "data-state": "idle" }, h("span", { class: "spinner" }), h("div", { class: "stack-sm grow" }, h("div", { class: "row center" }, line, stopBtn), bar));
+  result.before(doing);
+  let job = null, open = true;
+  m.onClose = () => { open = false; };
+  stopBtn.addEventListener("click", async () => { if (!job) return; stopBtn.disabled = true; try { await api(`/api/atlas/job/${job}/stop`, { method: "POST", body: {} }); } catch (e) { toast(e.message, "err"); } });
+
   goBtn.addEventListener("click", async () => {
     const targets = ["generic", "roblox", "unity", "godot"].filter(id => m.body.querySelector(`[name=${id}]`).checked);
     if (!targets.length) return toast("至少选一个目标", "err");
@@ -75,16 +83,29 @@ export function openAtlasDialog(assets) {
     };
     localStorage.setItem(LS, JSON.stringify(options));
     goBtn.disabled = true; goBtn.textContent = "合批中…";
+    result.classList.add("hidden"); openBtn.classList.add("hidden");
+    doing.classList.remove("hidden"); doing.dataset.state = "running"; stopBtn.disabled = false; line.textContent = "开始合批…"; bar.removeAttribute("value");
     try {
-      const r = await api("/api/atlas", { method: "POST", body: { assetIds: assets.map(a => a.id), options } });
+      let j = (await api("/api/atlas", { method: "POST", body: { assetIds: assets.map(a => a.id), options, start: true } })).job;
+      job = j.id;
+      // (asked every second, also when he has gone to another page meanwhile)
+      for (let miss = 0; j.state === "waiting" || j.state === "running";) {
+        line.textContent = `${j.text}（${Math.round(j.sec)} 秒）`;
+        if (j.n) bar.value = Math.min(1, j.i / j.n); else bar.removeAttribute("value");
+        await new Promise(r => setTimeout(r, 800));
+        try { j = (await (await fetch(`/api/atlas/job/${job}`)).json()).job || { state: "failed", error: "这个合批已经不在了（工作台重启过）。再点一次「开始合批」" }; miss = 0; } catch { if (++miss > 20) throw new Error("连不上工作台了。看看它是不是关了，再点一次「开始合批」"); }
+      }
+      if (j.state === "stopped") { doing.classList.add("hidden"); toast("合批停下了，上次合批的文件没动", "ok"); return; }
+      if (j.state !== "done") throw new Error(j.error || "合批没做完");
+      const r = j.result, s = r.summary;
       relDir = r.relDir;
-      const s = r.summary;
-      result.innerHTML = `<div><b>合批完成</b>：${s.sprites} 张小图${s.animations ? `、${s.animations} 段动画` : ""} → ${s.pages.length} 张大图（${s.pages.map(p => `${p.w}×${p.h}`).join("、")}），占满 ${s.fill}%</div>` +
-        `<div class="muted small">${r.files.length} 个文件 → <code>${esc(r.outDir)}</code></div>` +
+      doing.classList.add("hidden");
+      result.innerHTML = `<div><b>合批完成</b>：${s.sprites} 张小图${s.animations ? `、${s.animations} 段动画` : ""} → ${s.pages.length} 张大图（${s.pages.slice(0, 6).map(p => `${p.w}×${p.h}`).join("、")}${s.pages.length > 6 ? " …" : ""}），占满 ${s.fill}%，用了 ${Math.round(j.sec)} 秒</div>` +
+        `<div class="muted small">${r.files.length} 个文件，在 <code>${esc(r.outDir)}</code></div>` +
         (s.effects?.length ? `<div class="muted small">带了特效：${s.effects.map(n => `「${esc(n)}」`).join("")}</div>` : "") +
         (s.warnings || []).map(w => `<div class="small">注意：${esc(w)}</div>`).join("");
-      // every page, enlarged by a whole number so the pixels stay sharp
-      const pics = r.previews?.length ? r.previews : r.preview ? [r.preview] : [];
+      // the first pages, enlarged by a whole number so the pixels stay sharp (all of them are in the folder)
+      const all = r.previews?.length ? r.previews : r.preview ? [r.preview] : [], pics = all.slice(0, 6);
       const t = Date.now();
       pics.forEach((src, k) => {
         const img = h("img", { class: "px atlas-preview", src: `${src}?t=${t}` });
@@ -94,15 +115,23 @@ export function openAtlasDialog(assets) {
           img.style.width = `${img.naturalWidth * z}px`;
           img.title = `${img.naturalWidth}×${img.naturalHeight}${z > 1 ? `，放大 ${z} 倍显示` : ""}`;
         });
-        if (pics.length > 1) result.append(h("div", { class: "muted small" }, `第 ${k + 1} 张`));
+        if (all.length > 1) result.append(h("div", { class: "muted small" }, `第 ${k + 1} 张`));
         result.append(h("div", { class: "checker pic-box atlas-page" }, img));
       });
+      if (all.length > pics.length) result.append(h("div", { class: "muted small" }, `还有 ${all.length - pics.length} 张，在文件夹里`));
       result.classList.remove("hidden");
       openBtn.classList.remove("hidden");
-      toast("合批好了", "ok");
+      if (open) toast("合批好了", "ok");
+      else toast(`合批好了：${s.pages.length} 张大图，在 ${r.outDir}`, "ok", { label: "打开文件夹", act: "atlas-open", run: () => api("/api/open-folder", { method: "POST", body: { relDir } }) });
     } catch (e) {
-      toast(`合批失败：${e.message}`, "err");
+      doing.classList.add("hidden");
+      toast(`合批没做成：${e.message}`, "err");
+      if (!open) return;
+      result.innerHTML = "";
+      result.append(h("div", { class: "callout err", "data-note": "atlas-failed" }, icon("warn", 14), h("span", {}, `合批没做成：${e.message}`)));
+      result.classList.remove("hidden");
     } finally {
+      job = null;
       goBtn.disabled = false;
       goBtn.innerHTML = "";
       goBtn.append(icon("layers", 14), "开始合批");

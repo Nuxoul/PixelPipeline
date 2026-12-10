@@ -111,7 +111,7 @@ export function cleanExportHands(list, count) {
 export function cleanLayers(layers, frames) {
   if (!layers || typeof layers !== "object" || !Array.isArray(frames) || !frames.length) return null;
   const ok = list => Array.isArray(list) && list.length === frames.length &&
-    list.every((f, i) => f && f.rgba && f.w === frames[i].w && f.h === frames[i].h && f.rgba.length === f.w * f.h * 4);
+    list.every((f, i) => f && (f.rgba ? f.rgba.length === f.w * f.h * 4 : Boolean(f.px)) && f.w === frames[i].w && f.h === frames[i].h);
   return ok(layers.back) && ok(layers.front) ? { back: layers.back, front: layers.front } : null;
 }
 

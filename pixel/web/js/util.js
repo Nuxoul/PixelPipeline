@@ -174,11 +174,12 @@ export function modal(title, { wide = false, onClose, escClose = true } = {}) {
     const idx = openModals.indexOf(entry);
     if (idx >= 0) openModals.splice(idx, 1);
     mask.remove();
-    onClose?.();
+    (ret.onClose || onClose)?.();
   }
   openModals.push(entry);
   document.body.append(mask);
-  return { el: box, body, close };
+  const ret = { el: box, body, close, onClose: null };
+  return ret;
 }
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));

@@ -37,7 +37,9 @@ async function callTool(params, signal) {
   const say = (text, isError) => ({ content: [{ type: "text", text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut off at ${MAX_TEXT} characters)` : text }], ...(isError ? { isError: true } : {}) });
   if (bad) return say(`${tool.name}: ${bad}`, true);
   try {
-    const r = await tool.run(session, args, signal), out = say(typeof r === "string" ? r : r.text, false);
+    // (a tool that takes long says how far it is, when the client asked for that)
+    const token = params._meta?.progressToken, progress = token === undefined ? null : (n, message) => write({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: n, message } });
+    const r = await tool.run(session, args, signal, progress), out = say(typeof r === "string" ? r : r.text, false);
     for (const png of r.images || []) out.content.push({ type: "image", data: png, mimeType: "image/png" });
     return out;
   } catch (err) {

@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import * as C from "../shared/character.js";
 import * as D from "../shared/char-draw.js";
 import { cleanHand, handToFrame } from "../shared/hands.js";
@@ -112,6 +113,22 @@ async function wordOf(ctx, id) {
   return h.digest("hex");
 }
 const settled = new Map();   // id → { word, kept, warnings }
+// (合批 of a hundred characters right after the start would look at every one of them for a minute: what was found is kept on the disk too,
+//  for this version of the program only: another one looks again)
+const CODE = (() => { const h = createHash("sha1"), root = path.join(path.dirname(fileURLToPath(import.meta.url)), ".."); for (const d of ["lib", "shared"]) { try { for (const n of fs.readdirSync(path.join(root, d)).sort()) { const s = fs.statSync(path.join(root, d, n)); h.update(`${d}/${n} ${s.size} ${s.mtimeMs};`); } } catch { h.update(`${d}?`); } } return h.digest("hex"); })();
+let keptAt = null, saving = 0;
+const keptFile = ctx => path.join(ctx.DATA_DIR, ".cache", "ready.json");
+function remembered(ctx) {
+  if (keptAt) return;
+  keptAt = keptFile(ctx);
+  const j = readJson(keptAt, null);
+  if (j?.code === CODE && j.words && typeof j.words === "object") for (const [k, v] of Object.entries(j.words)) if (!settled.has(k) && typeof v?.word === "string") settled.set(k, v);
+}
+function remember() {
+  if (!keptAt || saving) return;
+  saving = setTimeout(() => { saving = 0; try { fs.mkdirSync(path.dirname(keptAt), { recursive: true }); const t = `${keptAt}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify({ code: CODE, words: Object.fromEntries(settled) })); fs.renameSync(t, keptAt); } catch (err) { console.warn("ready cache:", err.message); } }, 2000);
+  saving.unref?.();
+}
 
 const must = (ctx, id) => { const a = ctx.store.readAsset(id); if (!a) throw fail(404, "找不到这个素材"); return a; };
 
@@ -120,7 +137,9 @@ const must = (ctx, id) => { const a = ctx.store.readAsset(id); if (!a) throw fai
 export const makeReady = (ctx, id, { actions = null, only = false, most } = {}) => inLine(id, async () => {
   const was = must(ctx, id);
   if (only) actions = [...new Set((was.animations || []).map(a => a.actionId))];
-  const word = !actions && await wordOf(ctx, id), had = word && settled.get(id);
+  // (only, 合批: the same, it only bakes what is there already)
+  remembered(ctx);
+  const key = only ? `only:${id}` : id, word = (!actions || only) && await wordOf(ctx, id), had = word && (settled.get(key)?.word === word ? settled.get(key) : only && settled.get(id));   // (all of it was as it is now: what is there, too)
   if (had?.word === word) return { baked: [], kept: had.kept, warnings: had.warnings, wrote: false, asset: ctx.store.readAsset(id) };
   const dir = ctx.store.assetDir(id), baked = new Set();
   let last = { kept: [], warnings: [] };
@@ -134,7 +153,8 @@ export const makeReady = (ctx, id, { actions = null, only = false, most } = {}) 
   const wrote = await syncAsset(ctx, id, { only }), names = new Map(actionsFor(ctx, id).map(a => [a.id, a.name]));
   const kept = last.kept.map(k => ({ ...k, name: names.get(k.action) || k.action }));
   // (only what was looked at and found to be so: something written = the next one looks once more)
-  if (!actions && !wrote && !baked.size) settled.set(id, { word, kept, warnings: last.warnings || [] }); else settled.delete(id);
+  if (word && !wrote && !baked.size) settled.set(key, { word, kept, warnings: last.warnings || [] }); else settled.delete(key);
+  remember();
   return { baked: [...baked], kept, warnings: last.warnings || [], wrote: wrote || baked.size > 0, asset: ctx.store.readAsset(id) };
 }, most);
 

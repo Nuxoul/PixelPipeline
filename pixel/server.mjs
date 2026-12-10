@@ -218,34 +218,32 @@ function writeExport(outDir, targets, files) {
   return p;
 }
 
-/** 合批：several library assets → atlas pages + per-engine slicing data under exports/atlas_<name>/ */
+/** 合批：several library assets → atlas pages + per-engine slicing data under exports/atlas_<name>/ (lib/atlas-job.mjs; this waits for it) */
 async function exportAtlas(assetIds, options) {
-  const assets = (assetIds || []).map(id => store.readAsset(id)).filter(Boolean);
-  if (!assets.length) throw Object.assign(new Error("没选素材"), { status: 400 });
-  const name = String(options.name || "").trim() || "atlas";
-  const base = `atlas_${safeFileName(name)}`;
-  const outDir = path.join(store.paths.exports, base);
-  if (!isInside(store.paths.exports, outDir)) throw Object.assign(new Error("名字不合法"), { status: 400 });
-  const targets = (options.targets || ATLAS_TARGETS).filter(t => ATLAS_TARGETS.includes(t));
-  const { effects, notes } = options.frames === "first" ? { notes: [] } : await effectsOf(assets);
   commit();
-  const r = await ask("atlas", assets.map(packed), { name, effects, options: { ...options, targets } });
-  if (notes.length) r.summary.warnings = [...(r.summary.warnings || []), ...notes];
-  const written = await writeExport(outDir, targets, r.files);
-  // the pages of the first target (all of them, an atlas can be several pictures)
-  const pngs = written.filter(f => f.endsWith(".png"));
-  const dirOf = f => f.slice(0, f.lastIndexOf("/"));
-  const enc = p => p.split("/").map(encodeURIComponent).join("/");
-  const previews = pngs.filter(f => dirOf(f) === dirOf(pngs[0] || "")).map(f => `/data/exports/${enc(base)}/${enc(f)}`);
-  return {
-    outDir, relDir: path.relative(DATA_DIR, outDir).replace(/\\/g, "/"), files: written, summary: r.summary,
-    preview: previews[0] || null, previews
-  };
+  return (await import("./lib/atlas-job.mjs")).startAtlas(ctx, assetIds || [], options || {}).end;
 }
+/** a finished 合批 (written into tmp) in its place: the engines' folders of the last one are replaced, in the line of the other exports */
+function placeExport(outDir, targets, tmp) {
+  // (Windows: a folder that is being looked at may refuse for a moment)
+  const move = async (from, to) => { for (let k = 0; ; k++) { try { fs.renameSync(from, to); return; } catch (err) { if (k > 20) throw err; await new Promise(r => setTimeout(r, 250)); } } };
+  const run = async () => {
+    fs.mkdirSync(outDir, { recursive: true });
+    // the old ones are moved aside and deleted afterwards, on another thread: tens of thousands of files
+    const old = path.join(tmp, ".old");
+    fs.mkdirSync(old, { recursive: true });
+    for (const e of new Set([...targets, ...fs.readdirSync(tmp).filter(x => x !== ".old")])) if (fs.existsSync(path.join(outDir, e))) await move(path.join(outDir, e), path.join(old, e));
+    for (const e of fs.readdirSync(tmp)) if (e !== ".old") await move(path.join(tmp, e), path.join(outDir, e));
+  }, p = exporting.then(run, run);
+  exporting = p.catch(() => null);
+  return p;
+}
+const ATLAS_TMP = path.join(DATA_DIR, ".atlas-tmp");
+fs.rmSync(ATLAS_TMP, { recursive: true, force: true });
 
 // ─── api ───────────────────────────────────────────────────────────────────────
 
-const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, exportAsset, DATA_DIR, vfxUrl: VFX_URL, loadPresets, loadStyles, saveStyles, styleRefDir, exportAtlas };
+const ctx = { store, sendJson, readJsonBody, pngFromDataUrl, assetAnimations, exportAsset, DATA_DIR, vfxUrl: VFX_URL, loadPresets, loadStyles, saveStyles, styleRefDir, exportAtlas, atlas: { packed, effectsOf, place: placeExport, tmpRoot: ATLAS_TMP } };
 
 async function handleApi(req, res, url) {
   const p = url.pathname, m = req.method || "GET";
@@ -341,11 +339,14 @@ async function handleApi(req, res, url) {
 
   if (p === "/api/exports" && m === "GET") return sendJson(res, 200, { ok: true, items: (await import("./lib/exports.mjs")).listExports(ctx) });
   if (p === "/api/atlas" && m === "POST") {
-    const b = await readJsonBody(req);
-    // (characters as they are now: the pages have no button for it any more)
-    for (const id of Array.isArray(b.assetIds) ? b.assetIds : []) if (store.readAsset(id)?.animations?.length && fs.existsSync(path.join(store.assetDir(id), "char", "work.json"))) await (await import("./lib/ready.mjs")).makeReady(ctx, id, { only: true }).catch(err => console.error(err));
-    return sendJson(res, 200, { ok: true, ...await exportAtlas(b.assetIds, b.options || {}) });
+    // start: → { job } at once, the page asks how far it is (GET /api/atlas/job/<id>). Without: the answer when it is done
+    const b = await readJsonBody(req), J = await import("./lib/atlas-job.mjs");
+    const job = J.startAtlas(ctx, Array.isArray(b.assetIds) ? b.assetIds : [], b.options || {}, { ready: true });
+    if (b.start) return sendJson(res, 200, { ok: true, job: J.atlasJob(job.id) });
+    return sendJson(res, 200, { ok: true, ...await job.end });
   }
+  { const jm = /^\/api\/atlas\/job\/([\w-]+)(\/stop)?$/.exec(p);
+    if (jm) { const J = await import("./lib/atlas-job.mjs"), v = jm[2] && m === "POST" ? J.stopAtlas(jm[1]) : J.atlasJob(jm[1]); return v ? sendJson(res, 200, { ok: true, job: v }) : sendJson(res, 404, { ok: false, error: "这个合批已经不在了（工作台重启过，或者是半小时以前的）" }); } }
 
   if (p === "/api/open-folder" && m === "POST") {
     const b = await readJsonBody(req);
